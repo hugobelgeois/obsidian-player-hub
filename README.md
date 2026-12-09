@@ -1,0 +1,242 @@
+# Player Hub
+
+Player Hub puts your notes on your players' phones. Each player opens a page in their browser, sees their character note as tabs, and can change it: HP, inventory, coins, whatever the page lets them change. Changes are saved straight into the vault.
+
+The plugin knows no game system. It is a skeleton: you choose which notes become pages, and what each tab shows. Game rules (money, capacity, trade, loot…) live in editable scripts. The plugin ships an example kit of them.
+
+- [Getting started](#getting-started)
+- [Make a new page](#make-a-new-page)
+- [Design a tab](#design-a-tab)
+- [Elements](#elements)
+- [Expressions, texts and styles](#expressions-texts-and-styles)
+- [Scripts on elements](#scripts-on-elements)
+- [Statblock parts](#statblock-parts-fantasy-statblocks)
+- [Parts that read an action](#parts-that-read-an-action)
+- [Example: a character sheet tab](#example-a-character-sheet-tab)
+- [Other settings](#other-settings)
+
+## Getting started
+
+1. Turn the plugin on. Open **Settings → Player Hub**.
+2. In **Phone pages**, open the **Character** page and choose the folder of your character notes.
+3. Open the DM view: the people icon in the ribbon, or the command **Player Hub: Open DM session**. Start the server.
+4. Players scan the QR code with their phone (same Wi-Fi), then type a name.
+5. In the DM view, under **Devices**, link each phone to its character note.
+
+Phone can't connect? Windows Firewall must allow Obsidian on this network: set the Wi-Fi to *Private*, and allow Obsidian when Windows asks.
+
+## Make a new page
+
+A **page** is a folder of notes shown on the phone. It has its own entry in the phone's ☰ menu, and in the bottom bar if it has an icon. Every note of the folder can be opened as that page.
+
+1. **Settings → Player Hub → Phone pages → Add a page template.**
+2. Open the new page and set:
+   - **Name**: shown in the ☰ menu.
+   - **Icon**, then tick the box next to it to show the page in the bottom bar. The arrow moves it left in the bar.
+   - **Folder**: its notes are the page's notes. The switch next to it includes subfolders.
+   - **Who sees its notes**:
+     - *Each player: only their own linked note*, for per-player pages;
+     - *Every player: all its notes*, for shared pages such as rules, a bestiary or quests.
+   - **Tabs**: the title level that splits a note into tabs (`##` by default).
+3. Below, every title found in the folder's notes is listed, plus *Top of the note*, the text before the first title. For each one:
+   - the **switch** shows or hides that tab;
+   - **Edit** opens the visual editor: what this tab shows on the phone (see below);
+   - the **eraser** removes the tab's layout: the tab goes back to showing its text as in the vault.
+
+A tab with no layout simply shows its text, rendered like Obsidian renders it. That is often all a page needs.
+
+Notes whose name contains the text of **Ignore notes containing** (Settings → General → Notes) are skipped, e.g. `Template`.
+
+## Design a tab
+
+**Edit** on a tab opens the layout editor. It has three columns:
+
+| Column | What it holds |
+| --- | --- |
+| Left | Elements you can add. For a statblock part, also the statblock's fields. **Click** one to add it to the selection, or **drag** it into the middle column. |
+| Middle | The tab's **parts**, top to bottom, and the elements in each. Drag elements to reorder them: drop on the top or bottom edge of a row to place it before or after; drop in the middle of a group, row or list to put it inside. **Add a part** is at the bottom. |
+| Right | Settings of what is selected. |
+
+Every change is saved at once, and the phones reload the tab.
+
+### Parts
+
+A tab is made of **parts**, drawn one below the other. A part has:
+
+- **Data**: what its elements read.
+  - *Nothing*: texts, buttons, the note's text…
+  - *The statblock in the tab*: the first `statblock` code block under the tab's title (see [Statblock parts](#statblock-parts-fantasy-statblocks)).
+  - *An action's result*: what an action script returns (see [Parts that read an action](#parts-that-read-an-action)).
+- **Only on the player's own note**: hide it on notes of other characters.
+- **Show when**: an [expression](#expressions-texts-and-styles); the part is drawn only when it is true.
+- **Setup script** (optional): runs before the elements. What it returns is available to the elements as `part`.
+- **CSS** (optional): the look of the classes you use in the elements' **Style**.
+
+**Add a part** offers:
+- an empty part;
+- a statblock part;
+- the examples: *Text*, *Equipment*, *Bag*, *Bank, stashes and shops*;
+- a copy of any part of another tab.
+
+**Reset** (↺ on a part made from an example) puts the example back.
+
+## Elements
+
+| Element | Shows | Main settings |
+| --- | --- | --- |
+| **Group** | Its elements stacked. | Title. Style `card` for a card. |
+| **Row** | Its elements side by side. | |
+| **Grid** | Its elements in columns. | Columns (empty: as many as fit). |
+| **Collapse** | A title that opens to show its elements. | Title, open at first. |
+| **Tabs** | One tab per element inside; the element's title is the tab's name. | |
+| **List** | Its elements repeated for each entry of a list; inside, `item` is the entry. | Entries, look (lines, grid, stacked), keep when, tabs by, tab order, "All" tab, text next to the tabs, text when empty. |
+| **Text** | A text, with `{expressions}`. | Text. |
+| **Field** | A value with its label. | Value, display (label: value, label above, value only), text when empty, **Editable**. |
+| **Table** | A list of values, or of rows, under headers. | Value, headers (comma separated). |
+| **Bar** | A value out of a maximum. | Value, maximum. |
+| **Image** | An image of the vault, by file name or link (`Dara.webp`, `[[Maps/Town.png]]`). | Image. |
+| **Icon** | SVG markup (e.g. an item's type icon). | SVG markup. |
+| **Button** | A button. Its script says what a tap does. | Label, script. |
+| **Note text** | The tab's text, as in the vault. Its buttons and checkboxes work on the player's own note. | Hide statblocks. |
+| **Script** | Whatever its script draws. | Script, or a `.js` file of the vault. |
+
+A field with no value and no "When empty" text is hidden.
+
+Every element also has **Show when**, **Style** and an optional **Script**.
+
+## Expressions, texts and styles
+
+**Value**, **Entries**, **Show when**, **Keep when** and **Tabs by** are JavaScript expressions, read with the part's data:
+
+| Write | Means |
+| --- | --- |
+| `hp`, `stats[0]`, `learnings` | A field of the statblock (statblock parts), or a name of the action's result (`me.purse`, `equipment`). |
+| `data` | All of the part's data. |
+| `item`, `index`, `parent` | Inside a list: the entry, its position in the whole list, and the entry of the list around this one. |
+| `part` | What the setup script returned: `part.places`, `part.tabCap(tab)`. |
+| `note`, `editable` | The note's path, and whether it is the player's own note. |
+
+A name the data lacks reads as nothing instead of an error, so `hp` works on a note with no `hp`.
+
+In **Text**, **Label**, **Title** and **Style**, anything between braces is an expression:
+- `Level {lvl}`
+- `{me.used} / {me.max} {unit}`
+- `{item.qty}×`
+- `{hp > 10 ? 'Healthy' : 'Hurt'}`
+
+**Style** takes these words:
+
+| Words | Look |
+| --- | --- |
+| `card` | A card. |
+| `title` | A small uppercase title. |
+| `muted`, `small`, `big`, `bold`, `accent` | Text looks. |
+| `h1`, `h2`, `h3` | Heading sizes. |
+| `right`, `center` | Text alignment. |
+| `end` | Pushed to the right of a row. |
+| `wide` | Takes the free space of a row. |
+| `tag` | A pill. |
+
+Any other word is a class for the part's CSS: write `ph-slot` in the Style and `.ph-slot { … }` in the part's CSS.
+
+Expression problems are listed under the part on the phone (*N problem(s) in …*), so you can see what went wrong.
+
+## Scripts on elements
+
+A script on an element runs once the element is drawn, and only concerns that element. It gets `ctx`:
+
+| `ctx.` | |
+| --- | --- |
+| `el` | The element. |
+| `value` | Its value. |
+| `item`, `parent`, `index` | In a list: the entry, the outer entry, its position. |
+| `data` | The part's data. |
+| `part` | What the setup script returned. |
+| `tap(fn)` | Runs `fn` when the element is tapped. |
+| `drag(data, label)` | Hold the element to drag `data` onto a drop target of any part. |
+| `drop({ accept, drop })` | Makes the element a drop target. `accept(data)` says yes or no; `drop(data)` runs on release. |
+| `set(value)` | Writes the element's statblock field into the note. |
+| `get(action, args)` | What an action returns (cached, shared by the parts on screen). |
+| `call(action, args)` | Runs an action for this player; its `{ message }` is shown. |
+| `ui.sheet({...})` | A panel over the page: title, text, fields, inputs, buttons. |
+| `ui.pickPlayer({...})` | Asks which player. |
+| `ui.text(el, html)` | Shows HTML like a note. |
+| `ui.style(css)` | Adds CSS. |
+| `h(tag, props, ...children)` | Makes an element. |
+| `toast(text)`, `roll("1d20+3")` | A message; dice thrown on screen. |
+| `store.get(k)`, `store.set(k, v)` | Values kept on this phone. |
+| `redraw()` | Draws the part again. |
+| `markdown`, `setMarkdown(text)`, `save()` | The tab's text, and changing it. |
+
+A button that rolls a check:
+
+```js
+ctx.tap(() => ctx.roll("1d20 + " + Math.floor((ctx.data.stats[0] - 10) / 2)));
+```
+
+An item line that opens its sheet and can be dragged (from the Bag example):
+
+```js
+ctx.tap(() => ctx.part.select(ctx.item));
+ctx.drag({ from: "bag", item: ctx.item }, ctx.item.name);
+```
+
+A script may return a function: it is called when the part is drawn again or goes away.
+
+## Statblock parts (Fantasy Statblocks)
+
+A part whose data is *the statblock in the tab* reads the first `statblock` code block under the tab's title:
+
+````
+## Personnage
+```statblock
+layout: Aerethios - Player
+name: Dara
+hp: 50
+stats: [6, 20, 20, 16, 7]
+```
+````
+
+In the part's settings, choose its **Fantasy Statblocks layout**. Its fields then appear on the left of the editor, each ready as the element that suits it: a table with its headers, an image, a list of name and description, a heading. Drag them where you want.
+
+**Place all its fields** adds the whole layout at once, arranged as Fantasy Statblocks arranges it: groups, inline rows, headings, properties, tables, traits, image, collapse. Its JavaScript blocks have no equivalent and are skipped; the editor says how many. For values those scripts calculate, add a Text with an expression, or an element with a script.
+
+Turn on **Editable** on a field to let the player change it. Tapping the value on the phone opens a small panel, and the new value is written into the note's statblock. The rest of the YAML stays as written.
+
+Put a **Note text** element with **Hide statblocks** in the same tab to show the rest of the tab's text without the statblock again.
+
+## Parts that read an action
+
+Actions are scripts run inside Obsidian (Settings → Scripts → Actions). A part whose data is *an action's result* calls it when it is drawn. It is drawn again whenever a note the action read changes, in Obsidian or from another phone.
+
+The kit's `inventory` action returns the player's inventory, their equipment slots, and what the DM opened (bank, stashes, shops). The example parts *Equipment*, *Bag* and *Bank, stashes and shops* are built on it. Copy them into a tab, or open them in the editor to see how they work: lists of `me.items`, small element scripts, and a setup script that builds the item and coin sheets.
+
+To show data of your own, write an action that returns it, then make a part that reads it.
+
+## Example: a character sheet tab
+
+1. Phone pages → Character → **Personnage** → **Edit**.
+2. **Add a part → Statblock part**. Choose the layout *Aerethios - Player*.
+3. Either click **Place all its fields**, or drag fields from the left:
+   1. Add a **Group** with Style `card`. Drag `name` into it, and set its Style to `h1`.
+   2. Add a **Row** in the group. Drag `hp` and `mp` into it. Select `hp` and turn on **Editable**.
+   3. Drag `stats` below the row: it becomes a table with the layout's headers.
+   4. Drag `learnings` into a **Collapse** titled *Learnings*.
+4. Select the existing *Text* part and drag it below. On its **Note text** element, turn on **Hide statblocks**.
+
+The phone now shows the sheet, and HP can be changed from the phone.
+
+## Other settings
+
+- **General**
+  - **Notes**: ignored note names, and the log note that scripts write to.
+  - **Vault browser**: which folders and notes players can read from the ☰ button. Links in pages open there, but only to notes allowed here; others show as plain text.
+  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them.
+  - **Server**: its port, starting it with Obsidian, forgetting all devices.
+- **Scripts**
+  - *Libraries*: shared code, loaded with `require("name")`.
+  - *Actions*: what parts call.
+  - *Block views*: draw code blocks (`inventory`, `merchant`, `loot`…) in Obsidian.
+  - Examples from the kit can be added again or reset.
+- **Session switches**: what the DM opens during a session, in the DM view's Session tab (town, merchants, bank, stashes…). Scripts read them as `hub.values`.
+- Command **Player Hub: Reload scripts** runs every script again after editing their files outside Obsidian.

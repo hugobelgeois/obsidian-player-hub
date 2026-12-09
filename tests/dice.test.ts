@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findDice, roll } from "../src/web/dice";
-import { seededRng } from "../src/model/expr";
+import { seededRng } from "../src/kit/lib/expr";
 
 const f = (t: string) => findDice(t).map((d) => [t.slice(d.start, d.end), d.formula]);
 

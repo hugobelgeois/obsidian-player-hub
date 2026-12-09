@@ -1,6 +1,6 @@
 /** How a page note splits into tabs, following its template's rules. Pure: unit tested. */
 import { frontmatterEnd, headings, normHeading } from "../vault/markdown";
-import type { PageTemplate, TabDisplay, TabRule, TabType } from "../settings";
+import type { PageTemplate, TabLayout, TabRule } from "../settings";
 
 export interface TabPlan {
   /** "intro" for the top of the note, else `h:<title>` (with `#2`... for repeated titles). */
@@ -9,7 +9,8 @@ export interface TabPlan {
   title: string;
   /** The heading text as written ("" for the top of the note). */
   heading: string;
-  type: TabType;
+  /** The tab's layout; without one, the tab shows its text as in the vault. */
+  layout?: TabLayout;
   rule?: TabRule;
   /** Offsets of the tab's own body (after its heading line). Saved by script tabs. */
   bodyStart: number;
@@ -46,8 +47,11 @@ export function matchRule(rules: TabRule[], title: string): TabRule | undefined 
   });
 }
 
-/** The tabs of a note: the top of the note, then each title at the template's tab level. */
-export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel" | "otherTitles">, noteTitle: string): TabPlan[] {
+/**
+ * The tabs of a note: the top of the note, then each title at the template's tab level. Every title
+ * is a tab unless a rule hides it; a rule's layout says what the tab shows.
+ */
+export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel">, noteTitle: string, layouts: TabLayout[] = []): TabPlan[] {
   const fm = frontmatterEnd(text);
   const level = t.tabLevel || 2;
   const marks = headings(text).filter((h) => h.level === level);
@@ -61,16 +65,10 @@ export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel
     const plain = headingText(seg.heading);
     const rule = matchRule(t.rules, plain);
     const intro = seg.heading === "";
-    const display: TabDisplay = rule?.display ?? (intro ? "tab" : t.otherTitles);
-    if (display === "hidden") continue;
-    const type = rule?.type ?? "page";
-    // An empty top of the note is no tab, unless a rule gives it a type.
-    if (intro && !text.slice(seg.bodyStart, seg.end).trim() && !rule) continue;
-    const prev = tabs[tabs.length - 1];
-    if (display === "inside" && prev) {
-      prev.ranges.push([seg.start, seg.end]);
-      continue;
-    }
+    if (rule?.display === "hidden") continue;
+    const layout = rule?.layout ? layouts.find((l) => l.id === rule.layout) : undefined;
+    // An empty top of the note is no tab, unless a rule gives it a layout.
+    if (intro && !text.slice(seg.bodyStart, seg.end).trim() && !layout) continue;
     const base = intro ? "intro" : `h:${plain}`;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
@@ -78,12 +76,11 @@ export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel
       id: n > 1 ? `${base}#${n}` : base,
       title: rule?.label?.trim() || (intro ? noteTitle : plain),
       heading: seg.heading,
-      type,
+      layout,
       rule,
       bodyStart: seg.bodyStart,
       bodyEnd: seg.end,
-      // A title "inside" with nothing before it is its own tab, heading line included.
-      ranges: [[display === "inside" ? seg.start : seg.bodyStart, seg.end]],
+      ranges: [[seg.bodyStart, seg.end]],
     });
   }
   return tabs;

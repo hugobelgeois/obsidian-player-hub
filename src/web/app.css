@@ -112,56 +112,6 @@ body.player-hub-web {
   color: var(--text-on-accent);
   border-color: transparent;
 }
-.ph-bar {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--background-modifier-border);
-  overflow: hidden;
-  margin-top: 6px;
-}
-.ph-bar > div {
-  height: 100%;
-  background: var(--interactive-accent);
-}
-.ph-bar.full > div {
-  background: var(--text-error);
-}
-.ph-items {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.ph-items li {
-  border-bottom: 1px solid var(--background-modifier-border);
-}
-.ph-itembtn {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 11px 4px;
-  background: none;
-  border: 0;
-  box-shadow: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  height: auto;
-}
-.ph-items li:last-child {
-  border-bottom: 0;
-}
-.ph-qty {
-  min-width: 2.2em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-.ph-name {
-  flex: 1;
-}
 .ph-tag {
   font-size: 0.75em;
   padding: 2px 7px;
@@ -172,10 +122,6 @@ body.player-hub-web {
 .ph-tag.eq {
   background: var(--interactive-accent);
   color: var(--text-on-accent);
-}
-.ph-price {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 .ph-sheet-bg {
   position: fixed;
@@ -706,47 +652,6 @@ body.player-hub-web { overflow-x: hidden; }
   color: var(--text-muted);
   margin-bottom: 8px;
 }
-.ph-slots {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 8px;
-}
-.ph-slot {
-  border: 1px dashed var(--background-modifier-border);
-  border-radius: 10px;
-  padding: 8px;
-  min-height: 64px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
-}
-.ph-slot.filled {
-  border-style: solid;
-  background: var(--background-secondary);
-}
-.ph-slot.shared .ph-slot-item {
-  opacity: 0.6;
-}
-.ph-slot-name {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-faint);
-}
-.ph-slot-empty {
-  color: var(--text-faint);
-  font-style: italic;
-  font-size: 14px;
-}
-.ph-slot-item {
-  all: unset;
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--text-normal);
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
 .ph-draggable {
   -webkit-user-select: none;
   user-select: none;
@@ -810,46 +715,8 @@ body.ph-dragging * {
 .ph-html table:not(.statblock *) td {
   min-width: 5em;
 }
-
-/* ---------- equipment type icon and value on item lines ---------- */
-.ph-type-icon {
-  display: inline-flex;
-  vertical-align: -2px;
-  margin-right: 6px;
-  color: var(--text-muted);
-}
-.ph-type-icon svg {
-  width: 16px;
-  height: 16px;
-}
-.ph-summary {
-  margin-left: auto;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  font-size: 0.9em;
-  color: var(--text-accent);
-}
-.ph-slot-item {
-  display: flex !important;
-  flex-direction: column;
-  gap: 2px;
-}
-.ph-slot-item .ph-summary {
-  margin-left: 0;
-  font-size: 12px;
-}
-.ph-item-sheet {
+.ph-sheet-page {
   margin: 8px 0 10px;
-}
-.ph-tab-cap {
-  margin-left: auto;
-  flex: none;
-  align-self: center;
-  padding-left: 8px;
-  color: var(--text-muted);
-  font-size: 0.85em;
-  white-space: nowrap;
 }
 .ph-hidden {
   display: none !important;

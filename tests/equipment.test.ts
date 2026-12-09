@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { evaluateFormula, type FormulaEnv, type FormulaItem } from "../src/model/formula";
-import { setTopLevelKeys } from "../src/model/sheet";
-import { equipInSlot, typeFor, unequip, autoSlot, slotContents, type EquipType } from "../src/model/equipment";
-import { removeItem, type StackEntry } from "../src/model/items";
+import { evaluateFormula, type FormulaEnv, type FormulaItem } from "../src/kit/lib/formula";
+import { setTopLevelKeys } from "../src/kit/lib/sheet";
+import { equipInSlot, typeFor, unequip, autoSlot, slotContents, type EquipType } from "../src/kit/lib/equipment";
+import { removeItem, type StackEntry } from "../src/kit/lib/items";
 
 const STATS: Record<string, number> = { strength: 20, dexterity: 10 };
 const ALIASES: Record<string, string> = { force: "strength", dexterite: "dexterity", "dextérité": "dexterity" };

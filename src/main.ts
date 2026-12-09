@@ -1,68 +1,101 @@
-import { Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
+import { MarkdownRenderChild, Plugin, TFile, type MarkdownPostProcessorContext, type WorkspaceLeaf } from "obsidian";
 import { Hub } from "./hub";
-import { Actions } from "./session/actions";
 import { Pages } from "./pages/registry";
 import { HubServer } from "./server/server";
-import { parseRuleset, DEFAULT_RULESET } from "./model/ruleset";
-import { DEFAULT_EQUIPMENT, DEFAULT_SETTINGS, MODES, MODULE_IDS, newPlayerTemplate, newTemplate, type HubSettings, type Mode } from "./settings";
-import { registerBlocks } from "./ui/blocks";
+import { newPlayerTemplate, type HubSettings } from "./settings";
+import { loadSettings } from "./migrate";
+import { Scripts, langsOf } from "./scripts/runtime";
 import { DmView, DM_VIEW } from "./ui/DmView";
 import { HubSettingsTab } from "./ui/SettingsTab";
-import { MigrationModal } from "./ui/Migration";
 import { cssIndex } from "./render/html";
-import { normHeading } from "./vault/markdown";
+
+/** A code block drawn by a block view script; drawn again when notes or the session change. */
+class ScriptBlock extends MarkdownRenderChild {
+  private drawing = false;
+  private again = false;
+
+  constructor(
+    el: HTMLElement,
+    private plugin: PlayerHubPlugin,
+    private lang: string,
+    private source: string,
+    private ctx: MarkdownPostProcessorContext,
+  ) {
+    super(el);
+  }
+
+  onload() {
+    const redraw = () => void this.draw();
+    for (const ev of ["session", "changed", "scripts"]) this.registerEvent(this.plugin.hub.on(ev, redraw));
+    void this.draw();
+  }
+
+  /** Draws off-screen, then swaps: the block doesn't flicker while its script runs. */
+  private async draw() {
+    if (this.drawing) {
+      this.again = true;
+      return;
+    }
+    this.drawing = true;
+    try {
+      const next = createDiv();
+      await this.plugin.scripts.renderBlock(this.lang, this.source, next, {
+        lang: this.lang,
+        path: this.ctx.sourcePath,
+        save: (text) => this.save(text),
+      });
+      this.containerEl.replaceChildren(...Array.from(next.childNodes));
+    } finally {
+      this.drawing = false;
+      if (this.again) {
+        this.again = false;
+        void this.draw();
+      }
+    }
+  }
+
+  /** Replaces the block's text in its note. */
+  private async save(text: string) {
+    const info = this.ctx.getSectionInfo(this.containerEl);
+    const f = this.plugin.app.vault.getAbstractFileByPath(this.ctx.sourcePath);
+    if (!info || !(f instanceof TFile)) throw new Error("This block can't be saved from here.");
+    await this.plugin.app.vault.process(f, (t) => {
+      const lines = t.split("\n");
+      const body = text.replace(/\n$/, "");
+      lines.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...(body ? body.split("\n") : []));
+      return lines.join("\n");
+    });
+  }
+}
 
 export default class PlayerHubPlugin extends Plugin {
   settings!: HubSettings;
   hub!: Hub;
-  actions!: Actions;
+  scripts!: Scripts;
   server!: HubServer;
   pages!: Pages;
   private refreshTimer: number | null = null;
   /** Changed note paths and when they last changed, sent to phones in one batch. */
   private changedPaths = new Map<string, number>();
+  private changedTimer: number | null = null;
+  private modifyTimers = new Map<string, number>();
+  /** Block languages with a code block processor (Obsidian can't remove one). */
+  private blockLangs = new Set<string>();
 
   async onload() {
-    const saved = (await this.loadData()) as Partial<HubSettings> | null;
-    this.settings = {
-      ...DEFAULT_SETTINGS,
-      ...saved,
-      devices: saved?.devices ?? {},
-      templates: saved?.templates ?? [],
-      equipment: { ...structuredClone(DEFAULT_EQUIPMENT), ...(saved?.equipment ?? {}) },
-      vaultAccess: saved?.vaultAccess ?? {},
-      categoryTabs: saved?.categoryTabs ?? [],
-      rules: structuredClone(DEFAULT_RULESET),
-      // Before modules, every feature was on.
-      modules: saved ? (saved.modules ?? [...MODULE_IDS]) : [],
-      session: { ...structuredClone(DEFAULT_SETTINGS.session), ...(saved?.session ?? {}) },
-    };
-    // "Bank" tabs are now part of the Inventory tab.
-    for (const t of this.settings.templates) for (const r of t.rules) if ((r.type as string) === "bank") r.type = "inventory";
-    // Older settings had a single `mode`.
-    const legacy = (saved?.session as { mode?: string } | undefined)?.mode;
-    if (!Array.isArray(this.settings.session.modes)) this.settings.session.modes = [];
-    if (legacy && MODES.includes(legacy as Mode) && !saved?.session?.modes) this.settings.session.modes = [legacy as Mode];
-    delete (this.settings.session as { mode?: string }).mode;
-
-    // Rules: filled in with any value added since they were saved.
-    try {
-      if (saved?.rules) this.settings.rules = parseRuleset(saved.rules);
-    } catch {
-      this.settings.rules = saved!.rules as never;
-    }
+    const saved = (await this.loadData()) as Record<string, unknown> | null;
+    this.settings = loadSettings(saved);
 
     this.hub = new Hub(this.app, this.settings, () => this.saveData(this.settings));
-    this.actions = new Actions(this.hub);
-    const pages = new Pages(this.hub, this.actions);
-    this.pages = pages;
-    this.server = new HubServer(this.hub, this.actions, pages, () => this.hub.trigger("devices"));
+    this.scripts = new Scripts(this.hub, { refresh: () => this.server.broadcast("refresh", {}) });
+    this.pages = new Pages(this.hub, () => this.scripts.defs("blocks").flatMap(langsOf));
+    this.server = new HubServer(this.hub, this.scripts, this.pages, () => this.hub.trigger("devices"));
 
-    registerBlocks(this, this.hub, this.actions);
-    this.registerView(DM_VIEW, (leaf: WorkspaceLeaf) => new DmView(leaf, this.hub, this.actions, this.server, () => this.server.broadcast("me", {})));
-    this.addSettingTab(new HubSettingsTab(this.app, this, this.hub, pages, () => this.reload()));
+    this.registerBlockViews();
+    this.registerView(DM_VIEW, (leaf: WorkspaceLeaf) => new DmView(leaf, this.hub, this.scripts, this.server, () => this.server.broadcast("me", {})));
+    this.addSettingTab(new HubSettingsTab(this.app, this, this.hub, this.pages, this.scripts, () => this.scriptsChanged()));
 
-    // Session changes (mode, merchants, links): phones reload their menu and page.
+    // Session changes (switches, active players, links): phones reload their menu and page.
     this.registerEvent(
       this.hub.on("session", () => {
         this.server.broadcast("me", {});
@@ -77,36 +110,13 @@ export default class PlayerHubPlugin extends Plugin {
       name: "Start/stop the player server",
       callback: async () => (this.server.running ? this.server.stop() : this.server.start()),
     });
-    this.addCommand({ id: "reload", name: "Reload rules and catalog", callback: () => void this.reload() });
-    this.addCommand({ id: "migrate", name: "Migrate player notes", callback: () => new MigrationModal(this.hub).open() });
-    this.addCommand({
-      id: "update-sheets",
-      name: "Update character sheets from equipment",
-      callback: async () => {
-        for (const c of this.hub.characters()) await this.hub.equipment.applySheet(c.path).catch((e) => console.error(e));
-        new Notice("Character sheets updated.");
-      },
-    });
+    this.addCommand({ id: "reload", name: "Reload scripts", callback: () => this.scriptsChanged() });
 
     // Theme, snippets or plugin styles changed: rebuild the CSS index used for phone pages.
     this.registerEvent(this.app.workspace.on("css-change", () => cssIndex.invalidate()));
 
     this.app.workspace.onLayoutReady(async () => {
-      // The rules used to be a ruleset file: import it once.
-      if (!saved?.rules) {
-        const path = saved?.rulesetPath ?? "Player Hub/ruleset.yaml";
-        try {
-          await this.hub.importRules(path);
-          new Notice(`Player Hub: rules imported from ${path}. They are now edited in the plugin settings; the file is no longer used.`, 10000);
-        } catch {
-          /* no ruleset file: default rules */
-        }
-        delete this.settings.rulesetPath;
-        await this.saveData(this.settings);
-      }
-      await this.reload();
       await this.hub.rebuildIndex();
-      await this.migrateToTemplates();
       await this.ensurePlayerTemplate();
       this.registerVaultEvents();
       if (this.settings.autoStartServer) await this.server.start();
@@ -115,6 +125,27 @@ export default class PlayerHubPlugin extends Plugin {
 
   async onunload() {
     await this.server?.stop();
+  }
+
+  /** A code block processor for each language a block view draws. */
+  registerBlockViews() {
+    for (const d of this.scripts.defs("blocks"))
+      for (const lang of langsOf(d)) {
+        if (this.blockLangs.has(lang)) continue;
+        this.blockLangs.add(lang);
+        try {
+          this.registerMarkdownCodeBlockProcessor(lang, (src, el, ctx) => ctx.addChild(new ScriptBlock(el, this, lang, src, ctx)));
+        } catch (e) {
+          console.error(`Player Hub: can't draw "${lang}" blocks`, e);
+        }
+      }
+  }
+
+  /** Scripts were edited in the settings: blocks are drawn again and phones reload. */
+  scriptsChanged() {
+    this.registerBlockViews();
+    this.hub.trigger("scripts");
+    this.server.broadcast("refresh", {});
   }
 
   /** There is always a player page; its folder is where the characters are. */
@@ -135,25 +166,19 @@ export default class PlayerHubPlugin extends Plugin {
     await this.saveData(s);
   }
 
-  private async reload() {
-    await this.hub.loadRuleset();
-    await this.hub.rebuildCatalog();
-    this.hub.trigger("session");
-  }
-
   private registerVaultEvents() {
     const vault = this.app.vault;
     const touched = (path: string) => {
-      if (this.hub.catalog.inFolder(path, this.settings.objectFolder)) this.hub.scheduleCatalog();
       this.queueRefresh(path);
+      this.queueChanged();
+      if (this.scripts.isScriptFile(path)) this.scriptsChanged();
     };
     this.registerEvent(
       vault.on("modify", (f) => {
         if (!(f instanceof TFile)) return;
         void this.hub.indexFile(f);
         touched(f.path);
-        // Stats or equipment edited by hand: the equipment fields of the sheet follow.
-        if (this.hub.characters().some((c) => c.path === f.path)) this.queueSheet(f.path);
+        this.queueModified(f.path);
       }),
     );
     this.registerEvent(
@@ -170,28 +195,32 @@ export default class PlayerHubPlugin extends Plugin {
         touched(f.path);
       }),
     );
-    // Frontmatter of item notes is only known after the metadata cache updates.
-    this.registerEvent(
-      this.app.metadataCache.on("changed", (f) => {
-        if (this.hub.catalog.inFolder(f.path, this.settings.objectFolder)) this.hub.scheduleCatalog();
-      }),
-    );
+    // Frontmatter is only known after the metadata cache updates.
+    this.registerEvent(this.app.metadataCache.on("changed", () => this.queueChanged()));
   }
 
-  private sheetTimers = new Map<string, number>();
-  private queueSheet(path: string) {
-    if (!this.settings.equipment.mappings.length) return;
-    window.clearTimeout(this.sheetTimers.get(path));
-    this.sheetTimers.set(
+  /** Actions' onModify(path), once a note stops changing for a moment. */
+  private queueModified(path: string) {
+    window.clearTimeout(this.modifyTimers.get(path));
+    this.modifyTimers.set(
       path,
       window.setTimeout(() => {
-        this.sheetTimers.delete(path);
-        void this.hub.equipment.applySheet(path).catch((e) => console.error("Player Hub: sheet update failed", e));
-      }, 1000),
+        this.modifyTimers.delete(path);
+        void this.scripts.modified(path);
+      }, 500),
     );
   }
 
-  /** Batches note changes and tells phones to reload their page. */
+  /** Notes changed: block views draw again (once for a burst of changes). */
+  private queueChanged() {
+    if (this.changedTimer !== null) window.clearTimeout(this.changedTimer);
+    this.changedTimer = window.setTimeout(() => {
+      this.changedTimer = null;
+      this.hub.trigger("changed");
+    }, 400);
+  }
+
+  /** Batches note changes and tells phones to reload what they show from them. */
   private queueRefresh(path: string) {
     if (!this.isRelevant(path)) return;
     this.changedPaths.set(path, Date.now());
@@ -204,45 +233,11 @@ export default class PlayerHubPlugin extends Plugin {
     }, 250);
   }
 
-  /**
-   * The phone menu used to be one page per `##` heading of the player notes. It becomes a
-   * "Character" template on the players folder: the headings are now its tabs, and those the
-   * ruleset or the old menu made inventory/bank pages keep that type.
-   */
-  private async migrateToTemplates() {
-    const s = this.settings;
-    const legacy = s.pageIcons ?? [];
-    if (s.templates.length || !s.playersFolder) {
-      if (s.pageIcons) {
-        delete s.pageIcons;
-        await this.saveData(s);
-      }
-      return;
-    }
-    const t = newTemplate(s.playersFolder);
-    t.name = "Character";
-    t.visibility = "own";
-    t.subfolders = s.includeSubfolders;
-    t.icon = legacy.find((e) => e.icon)?.icon ?? "user";
-    const titles = (await this.pages.titles(t)).map((x) => x.title);
-    for (const title of titles) {
-      const old = legacy.find((e) => normHeading(e.title) === normHeading(title));
-      const cfg = this.hub.rules.pages.find((p) => p.headings.some((h) => h && normHeading(h) === normHeading(title)));
-      const type = old?.type === "inventory" ? "inventory" : old?.type === "page" ? "page" : cfg?.type === "inventory" || cfg?.type === "bank" ? "inventory" : cfg?.type === "character" ? "player" : "page";
-      if (type !== "page" || old?.label) t.rules.push({ match: title, display: "tab", type, label: old?.label || undefined });
-    }
-    s.templates = [t];
-    delete s.pageIcons;
-    await this.saveData(s);
-  }
-
-  /** Only notes the phones can show: characters, open stashes/merchants, and the object folder. */
+  /** Only notes the phones show: pages, shared notes, characters, and what scripts read for them. */
   private isRelevant(path: string): boolean {
-    const s = this.settings.session;
-    if (this.hub.catalog.inFolder(path, this.settings.objectFolder) && this.settings.objectFolder) return true;
-    if (s.stashes.includes(path) || s.merchants.includes(path)) return true;
+    if (this.scripts.watched.has(path)) return true;
     if (this.hub.isVisible(path)) return true;
-    if (this.settings.templates.some((t) => t.rules.some((r) => r.script === path))) return true;
+    if (this.pages.isScript(path) || this.scripts.isScriptFile(path)) return true;
     if (this.settings.templates.some((t) => this.pages.templateNotes(t).some((n) => n.path === path))) return true;
     return this.hub.characters().some((c) => c.path === path);
   }

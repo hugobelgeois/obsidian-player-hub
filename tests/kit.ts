@@ -1,0 +1,36 @@
+/** A hub running the kit's scripts on an in-memory vault, as the plugin does. */
+import { parse } from "yaml";
+import { mockApp } from "./mocks/obsidian";
+import { Hub } from "../src/hub";
+import { Scripts } from "../src/scripts/runtime";
+import { defaultSettings, type HubSettings } from "../src/settings";
+import { configScript, type ConfigValues } from "../src/kit/configScript";
+import { findBlocks } from "../src/vault/markdown";
+
+export interface KitOptions {
+  config?: Partial<ConfigValues>;
+  active?: string[];
+  values?: Record<string, unknown>;
+  /** Changes to the settings before the hub starts. */
+  settings?: (s: HubSettings) => void;
+}
+
+export function kitHub(files: Record<string, string>, o: KitOptions = {}) {
+  const app = mockApp(files);
+  const settings = defaultSettings();
+  settings.playersFolder = "Players";
+  settings.logPath = "log.md";
+  settings.session.activePlayers = o.active ?? [];
+  settings.session.values = { ...(o.values ?? {}) };
+  settings.scripts.libs.find((d) => d.id === "config")!.code = configScript(o.config);
+  o.settings?.(settings);
+  const hub = new Hub(app as never, settings, async () => {});
+  const scripts = new Scripts(hub, { refresh: () => {} });
+  /** Runs an action for a player (null: the DM) and returns its result. */
+  const run = async (name: string, args: unknown, player: string | null) => (await scripts.call(name, args, player)).result;
+  /** A library of the kit. */
+  const lib = <T = Record<string, (...a: never[]) => unknown>>(name: string) => scripts.require(name) as T;
+  /** The YAML of a note's first block of this language. */
+  const block = (path: string, lang: string) => parse(findBlocks(app.vault.files.get(path)!, lang)[0].body);
+  return { app, hub, settings, scripts, run, lib, block };
+}

@@ -1,9 +1,5 @@
-import type { EquipType, SlotDef } from "./model/equipment";
-import type { CategoryTab } from "./model/categories";
-import { DEFAULT_RULESET, type Ruleset } from "./model/ruleset";
-/** What players can use on top of their own inventory. Several can be open at once. */
-export type Mode = "town" | "bank" | "stash";
-export const MODES: Mode[] = ["town", "bank", "stash"];
+import type { ScriptDef, SwitchDef } from "./scripts/api";
+import { DEFAULT_SWITCHES, PART_STARTERS, kitScripts } from "./kit";
 
 export interface Device {
   token: string;
@@ -13,79 +9,74 @@ export interface Device {
   lastSeen: number;
 }
 
-/** Rolled stock and purse of a merchant during the session. */
-export interface ShopState {
-  stock: Record<string, unknown>[];
-  purse: number | null;
-}
-
 export interface SessionState {
+  /** Characters playing this session. */
   activePlayers: string[];
-  modes: Mode[];
-  merchants: string[];
-  stashes: string[];
-  /** Per open merchant note path. */
-  shops: Record<string, ShopState>;
-  /** Players may roll to haggle with merchants. */
-  haggle: boolean;
-  /** Per character path + merchant path: the haggle result for this visit. */
-  haggled: Record<string, boolean>;
+  /** Values of the session switches (DM view → Session), by key. */
+  values: Record<string, unknown>;
 }
 
-/** How a title of a page note is shown: as its own tab, inside the tab before it, or not at all. */
-export type TabDisplay = "tab" | "inside" | "hidden";
-export const TAB_DISPLAYS: Record<TabDisplay, string> = { tab: "Tab", inside: "Inside the previous tab", hidden: "Hidden" };
+/** Whether a title of a page note is a tab. ("inside": older versions only, read as "tab".) */
+export type TabDisplay = "tab" | "hidden" | "inside";
 
 /**
- * What a tab shows. "player": the character sheet (live, its controls work); "inventory": the
- * equipment slots, the bag, and the bank / stashes / shops the DM opened; "script": a vault .js file run on the phone.
+ * A part of a layout: a script run on the phone to draw a piece of a tab (see PartHost.svelte for `ctx`).
+ * It belongs to its layout; to reuse one, copy it into another layout.
  */
-export type TabType = "player" | "inventory" | "page" | "script";
-export const TAB_TYPES: Record<TabType, string> = { player: "Player", inventory: "Inventory", page: "Page", script: "Script" };
-
-/**
- * Optional features of the player page. Only the modules the DM adds exist: without "currencies"
- * there is no money, without "capacity" no limit, without "trade" no merchants, and so on.
- */
-export type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
-export const MODULES: Record<ModuleId, { name: string; desc: string; needs?: ModuleId[] }> = {
-  currencies: { name: "Currencies", desc: "Coins, purses and prices." },
-  capacity: { name: "Capacity", desc: "How much a character carries: slots or weight, sizes, rounding." },
-  stats: { name: "Stats", desc: "Where character stats are read, their names and modifier. Used by formulas, loot and haggling." },
-  equipment: { name: "Equipment", desc: "Equipment slots, item types and character sheet fields computed from equipped items." },
-  categories: { name: "Inventory tabs", desc: "Tabs sorting the inventory lists by item category." },
-  trade: { name: "Trade", desc: "Merchants: buyback, tax, market states, haggling.", needs: ["currencies"] },
-  bank: { name: "Bank", desc: "Each character's bank, opened by the DM." },
-  loot: { name: "Loot", desc: "Loot tables rolled for the active players." },
-};
-export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
-
-/** A part of the Inventory tab on the phone. */
-export type InventoryPartId = "equipment" | "bag" | "places" | "notes";
-export const INVENTORY_PARTS: Record<InventoryPartId, string> = {
-  equipment: "Equipment slots",
-  bag: "Bag (purse, capacity, items)",
-  places: "Bank, stashes and shops",
-  notes: "Rest of the tab (its text)",
-};
-export interface InventoryPart {
-  id: InventoryPartId;
-  show: boolean;
+export interface LayoutPart {
+  id: string;
+  name: string;
+  /** The script: JavaScript run with `ctx` (it may `await`). */
+  code: string;
+  /** Instead of `code`: a .js file of the vault. */
+  file?: string;
+  /** What it is a copy of (a starter or another part): a layout holds each only once; "Reset" uses it. */
+  origin?: string;
 }
-export const DEFAULT_INVENTORY_PARTS: InventoryPart[] = (Object.keys(INVENTORY_PARTS) as InventoryPartId[]).map((id) => ({ id, show: true }));
+
+export { PART_STARTERS };
+
+/** Code of a new empty part. */
+export const EMPTY_PART_CODE = [
+  "// ctx.el is this part's element; ctx.h(tag, props, ...children) makes elements.",
+  "// ctx.html / ctx.markdown: the tab's text. await ctx.get(action, args): what an action returns.",
+  "const { h } = ctx;",
+  'ctx.el.append(h("div", { class: "ph-card" }, h("div", { class: "ph-section-title", text: "Hello" })));',
+  "",
+].join("\n");
+
+export const newPartId = () => Math.random().toString(36).slice(2, 10);
+
+/** A new part copied from a starter. */
+export function partFromStarter(id: string): LayoutPart {
+  const st = PART_STARTERS.find((x) => x.id === id);
+  if (!st) return { id: newPartId(), name: "New part", code: EMPTY_PART_CODE };
+  return { id: newPartId(), name: st.name, code: st.code, origin: st.id };
+}
+
+/** How a tab looks on the phone: its parts, top to bottom. A tab with no layout shows its text as in the vault. */
+export interface TabLayout {
+  id: string;
+  name: string;
+  parts: LayoutPart[];
+}
+
+/** Fixed ids so the defaults are the same on every install. */
+const starter = (id: string, layout: string): LayoutPart => ({ ...partFromStarter(id), id: `${layout}-${id}` });
+export const DEFAULT_LAYOUTS: TabLayout[] = [
+  { id: "player", name: "Player", parts: [starter("text", "player")] },
+  { id: "inventory", name: "Inventory", parts: ["equipment", "bag", "places", "text"].map((id) => starter(id, "inventory")) },
+];
 
 /** A rule for the titles of a template's notes. */
 export interface TabRule {
   /** Title text (accent and case insensitive), "/regex/", or "" for the top of the note. */
   match: string;
   display: TabDisplay;
-  type: TabType;
+  /** Id of the tab's layout (none: its text as in the vault). */
+  layout?: string;
   /** Text players see instead of the title. */
   label?: string;
-  /** Vault path of the .js file run on the phone (type "script"). */
-  script?: string;
-  /** Vault path of a .js file run on the phone after any other tab type is shown. */
-  hook?: string;
 }
 
 /** A folder whose notes are pages on the phone. */
@@ -103,15 +94,9 @@ export interface PageTemplate {
   inBar: boolean;
   /** Heading level whose titles are tabs (2 = ##). */
   tabLevel: number;
-  /** Titles no rule matches. */
-  otherTitles: TabDisplay;
   rules: TabRule[];
-  /** The player page: its folder holds the character notes, and it carries the modules. */
+  /** The player page: its folder holds the character notes. */
   player?: boolean;
-  /** CSS applied on the phone while one of its pages is open. */
-  css?: string;
-  /** Order and visibility of the parts of its Inventory tabs. */
-  inventoryParts?: InventoryPart[];
 }
 
 export function newTemplate(folder = ""): PageTemplate {
@@ -124,7 +109,6 @@ export function newTemplate(folder = ""): PageTemplate {
     icon: "",
     inBar: true,
     tabLevel: 2,
-    otherTitles: "tab",
     rules: [],
   };
 }
@@ -138,103 +122,64 @@ export function newPlayerTemplate(folder = ""): PageTemplate {
     icon: "user",
     player: true,
     rules: [
-      { match: "", display: "tab", type: "player" },
-      { match: "Inventory", display: "tab", type: "inventory" },
+      { match: "", display: "tab", layout: "player" },
+      { match: "Inventory", display: "tab", layout: "inventory" },
     ],
   };
 }
 
-/** Before page templates: one menu entry per `##` heading of the player notes. */
-export interface LegacyPageIcon {
-  title: string;
-  type?: string;
-  label?: string;
-  icon: string;
-  inBar?: boolean;
+/** Scripts run inside Obsidian (see src/scripts/api.ts). */
+export interface ScriptSettings {
+  libs: ScriptDef[];
+  actions: ScriptDef[];
+  blocks: ScriptDef[];
 }
-
-/** A character sheet field computed from the equipped items (see model/formula.ts). */
-export interface SheetMapping {
-  /** Field of the character's sheet block. */
-  target: string;
-  formula: string;
-  /** Only items of these equipment types (empty = every equipped item). */
-  types: string[];
-}
-
-export interface EquipmentSettings {
-  /** Item field giving its equipment type (matched against the types below). */
-  typeField: string;
-  /** Code block language of an item note's data (its frontmatter is read too). */
-  itemBlock: string;
-  /** Code block language of the character sheet the mappings write to. */
-  sheetBlock: string;
-  slots: SlotDef[];
-  types: EquipType[];
-  mappings: SheetMapping[];
-}
-
-export const DEFAULT_EQUIPMENT: EquipmentSettings = {
-  typeField: "category",
-  itemBlock: "statblock",
-  sheetBlock: "statblock",
-  slots: [],
-  types: [],
-  mappings: [],
-};
 
 export interface HubSettings {
-  /** Every game rule (currencies, capacity, stats, trade, bank, loot), edited in the settings. */
-  rules: Ruleset;
-  /** Before `rules`: a YAML ruleset file, imported once. */
-  rulesetPath?: string;
   playersFolder: string;
   includeSubfolders: boolean;
   /** Character notes whose file name contains this text are ignored (e.g. templates). */
   ignoreNames: string;
-  objectFolder: string;
+  /** Note the action log is written to ("" for none). */
   logPath: string;
   port: number;
   autoStartServer: boolean;
   /** DM view: open the Session tab when the server starts. */
   sessionTabOnStart: boolean;
+  /** Phone: dice text in notes ("1d8+5") can be tapped to roll it. */
+  diceInText: boolean;
   templates: PageTemplate[];
-  equipment: EquipmentSettings;
-  /** Tabs of the inventory lists, by item category. */
-  categoryTabs: CategoryTab[];
-  /** Modules in use (see MODULES). */
-  modules: ModuleId[];
-  /** Replaced by `templates`; read once to migrate. */
-  pageIcons?: LegacyPageIcon[];
+  /** Tab layouts the page templates use. */
+  layouts: TabLayout[];
+  scripts: ScriptSettings;
+  /** Switches of the DM view's Session tab. */
+  switches: SwitchDef[];
+  /** Data scripts keep (hub.state). */
+  state: Record<string, unknown>;
   /** Vault browser: path -> visible. A folder rule covers everything inside; the closest rule wins. "/" = whole vault. */
   vaultAccess: Record<string, boolean>;
   devices: Record<string, Device>;
   session: SessionState;
 }
 
-export const DEFAULT_SETTINGS: HubSettings = {
-  rules: DEFAULT_RULESET,
-  playersFolder: "",
-  includeSubfolders: false,
-  ignoreNames: "Template",
-  objectFolder: "Object",
-  logPath: "Player Hub/Inventory log.md",
-  port: 8787,
-  autoStartServer: false,
-  sessionTabOnStart: false,
-  templates: [],
-  equipment: DEFAULT_EQUIPMENT,
-  categoryTabs: [],
-  modules: [],
-  vaultAccess: {},
-  devices: {},
-  session: {
-    activePlayers: [],
-    modes: [],
-    merchants: [],
-    stashes: [],
-    shops: {},
-    haggle: false,
-    haggled: {},
-  },
-};
+/** Settings of a new install, with the kit. */
+export function defaultSettings(): HubSettings {
+  return {
+    playersFolder: "",
+    includeSubfolders: false,
+    ignoreNames: "Template",
+    logPath: "Player Hub/Log.md",
+    port: 8787,
+    autoStartServer: false,
+    sessionTabOnStart: false,
+    diceInText: true,
+    templates: [],
+    layouts: structuredClone(DEFAULT_LAYOUTS),
+    scripts: kitScripts(),
+    switches: structuredClone(DEFAULT_SWITCHES),
+    state: {},
+    vaultAccess: {},
+    devices: {},
+    session: { activePlayers: [], values: {} },
+  };
+}

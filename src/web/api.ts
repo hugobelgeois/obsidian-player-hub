@@ -31,7 +31,8 @@ export interface Me {
   menuIcon: string | null;
   /** The DM shared part of the vault. */
   vault: boolean;
-  modes: string[];
+  /** Dice text in notes can be tapped. */
+  diceInText: boolean;
   theme: string;
 }
 
@@ -77,25 +78,8 @@ export function saveTabText(body: { path: string; tab: string; base: string; tex
   return call<{ ok: true }>("POST", "/api/save", body, keepalive);
 }
 
-const scripts = new Map<string, Promise<string>>();
-/** A script tab's code (cached per version). */
-export function getScript(path: string, version: number): Promise<string> {
-  const key = `${path}@${version}`;
-  let p = scripts.get(key);
-  if (!p) {
-    p = fetch(`/api/script?path=${encodeURIComponent(path)}&v=${version}`, { headers: { "X-Hub-Token": token() } }).then(async (r) => {
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Script not found: ${path}`);
-      return r.text();
-    });
-    p.catch(() => scripts.delete(key));
-    scripts.set(key, p);
-  }
-  return p;
-}
 export const getTree = () => call<TreeNode[]>("GET", "/api/tree");
 export const getNote = (path: string) => call<NoteView>("GET", `/api/note?path=${encodeURIComponent(path)}`);
-export const getItemNote = (key: string, ref?: string) =>
-  call<{ html: string | null; css: string }>("GET", `/api/item?key=${encodeURIComponent(key)}${ref ? `&ref=${encodeURIComponent(ref)}` : ""}`);
 /** A control used on the phone (see HtmlPage), replayed in Obsidian. */
 export interface Interaction {
   ctl: number;
@@ -107,7 +91,14 @@ export interface Interaction {
 /** The page after the interaction: the whole view when the note was saved, else just the HTML. */
 export const interact = (i: Interaction & { path: string; tab: string | null }) =>
   call<{ html: string; css: string } | { view: PageView }>("POST", "/api/interact", i);
-export const act = (action: unknown) => call<{ message: string }>("POST", "/api/action", action);
+/** What an action returned, and the notes it read and wrote. */
+export interface CallResult {
+  result: unknown;
+  reads: string[];
+  writes: string[];
+}
+/** Runs an action of the settings (Settings → Scripts → Actions) for this player. */
+export const callAction = (name: string, args?: unknown) => call<CallResult>("POST", "/api/call", { name, args: args ?? {} });
 
 /** Subscribes to server events; reconnects automatically. Returns an unsubscribe function. */
 export function subscribe(on: (event: string, data: unknown) => void): () => void {
@@ -134,91 +125,6 @@ export function subscribe(on: (event: string, data: unknown) => void): () => voi
 
 // ---------- payload types (mirror src/pages/registry.ts) ----------
 
-export interface Loc {
-  kind: "inventory" | "bank" | "stash";
-  path: string;
-}
-
-export interface ItemView {
-  /** Slots it can be equipped in. */
-  slots: string[];
-  /** The slots it is equipped in (one unit in each). */
-  inSlots: string[];
-  index: number;
-  key: string;
-  name: string;
-  qty: number;
-  equipped: boolean;
-  rarity?: string;
-  category?: string;
-  unitCap: number;
-  value?: string;
-  hasNote: boolean;
-  details: Record<string, string>;
-  /** Equipment type icon (SVG markup). */
-  icon?: string;
-  /** Value at the end of the line (e.g. armor or damage). */
-  summary?: string;
-  /** Inventory tab it is listed under. */
-  tab: string;
-}
-
-export interface ContainerView {
-  loc: Loc;
-  title: string;
-  purse: string;
-  purseValue: number;
-  used: number;
-  /** Used, counting equipped items too. */
-  usedAll: number;
-  /** Capacity of each category tab's items. */
-  tabCap?: Record<string, { used: number; all: number }>;
-  max: number | null;
-  items: ItemView[];
-}
-
-export interface ShopView {
-  path: string;
-  name: string;
-  purse: string | null;
-  stock: (ItemView & { price: string | null; priceValue: number | null })[];
-  sell: (string | null)[];
-  haggle: { allowed: boolean; result: boolean | null; dc?: number };
-}
-
-export interface InventoryPayload {
-  kind: "inventory";
-  me: ContainerView;
-  bank: ContainerView | null;
-  bankFee: number;
-  stashes: ContainerView[];
-  shops: ShopView[];
-  others: { path: string; name: string }[];
-  modes: string[];
-  unit: string;
-  capacityMode: string;
-  currencies: string[];
-  /** Equipment slots (null when the DM set none). */
-  equipment: SlotView[] | null;
-  /** Inventory tab names in order ("Other" last); empty = no tabs. */
-  categoryTabs: string[];
-  /** Purses, coins and prices are in use. */
-  money: boolean;
-  /** Order and visibility of the tab's parts. */
-  parts: { id: "equipment" | "bag" | "places" | "notes"; show: boolean }[];
-  /** The rest of the tab, rendered below. */
-  extra?: { html: string; css: string };
-}
-
-export interface SlotView {
-  id: string;
-  name: string;
-  /** Index of the equipped line in my inventory. */
-  item: number | null;
-  /** The item takes other slots too (e.g. two-handed). */
-  shared: boolean;
-}
-
 export interface HtmlPayload {
   kind: "html";
   html: string;
@@ -226,19 +132,25 @@ export interface HtmlPayload {
   css: string;
 }
 
-/** A tab run by a vault .js file on the phone (see ScriptTab.svelte). */
-export interface ScriptPayload {
-  kind: "script";
-  script: string;
-  /** Changes when the script file changes. */
-  version: number;
-  markdown: string;
-  editable: boolean;
-  html: string;
-  css: string;
+/** A part of a layout: a script, run by PartHost.svelte. */
+export interface PartView {
+  id: string;
+  name: string;
+  code: string;
 }
 
-export type PagePayload = InventoryPayload | HtmlPayload | ScriptPayload;
+/** A tab drawn by its layout's parts (see LayoutPage.svelte). */
+export interface LayoutPayload {
+  kind: "layout";
+  parts: PartView[];
+  /** The tab's text rendered (when a part shows it). */
+  text: { html: string; css: string } | null;
+  /** The tab's text under its title, for script parts. */
+  markdown: string;
+  editable: boolean;
+}
+
+export type PagePayload = LayoutPayload | HtmlPayload;
 
 export interface TabInfo {
   id: string;
@@ -253,10 +165,6 @@ export interface PageView {
   tabs: TabInfo[];
   tab: string;
   content: PagePayload;
-  /** The template's own CSS. */
-  css?: string;
-  /** A .js file run after the tab is shown. */
-  hook?: { script: string; version: number };
 }
 
 export interface TreeNode {

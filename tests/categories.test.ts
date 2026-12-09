@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryTab, shownTabs, OTHER_TAB } from "../src/model/categories";
+import { categoryTab, shownTabs, OTHER_TAB } from "../src/kit/lib/categories";
 
 const tabs = [
   { name: "Equipment", categories: "body, cape, 1H, 2H, shield" },

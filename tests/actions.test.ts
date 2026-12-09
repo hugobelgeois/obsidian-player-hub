@@ -1,12 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { mockApp } from "./mocks/obsidian";
-import { Hub } from "../src/hub";
-import { Actions, type Actor } from "../src/session/actions";
-import { MODULE_IDS, DEFAULT_SETTINGS, type HubSettings } from "../src/settings";
-import { findBlocks } from "../src/vault/markdown";
+import { kitHub } from "./kit";
 
-const RULESET = `
+/** The kit's inventory scripts, run as the plugin runs them (actions called for a player or the DM). */
+
+const RULES = parse(`
 currencies:
   - { id: cp, value: 1 }
   - { id: sp, value: 10 }
@@ -15,11 +13,7 @@ capacity: { mode: slots, base: 10, sizes: { Small: 1, Normal: 2 }, defaultSize: 
 stats: { source: frontmatter, field: stats, names: [Str, Cha], modifier: "floor((x - 10) / 2)" }
 trade: { buyback: 50%, tax: 0%, haggle: { roll: "20 + Cha", dc: 15, bonus: 25% } }
 bank: { withdrawFee: 10% }
-pages:
-  - { type: character, headings: [""] }
-  - { type: inventory, headings: [Inventory] }
-  - { type: bank, headings: [Bank] }
-`;
+`);
 
 const char = (name: string, inv: string, bank = "") => `---
 stats: { Str: 12, Cha: 14 }
@@ -32,51 +26,43 @@ ${inv}
 \`\`\`
 ${bank ? `\n## Bank\n\`\`\`bank\n${bank}\n\`\`\`\n` : ""}`;
 
-let app: ReturnType<typeof mockApp>;
-let hub: Hub;
-let actions: Actions;
 const A = "Players/Arek.md";
 const D = "Players/Dara.md";
 const S = "Stashes/Caravan.md";
 const M = "Town/Forge.md";
-const arek: Actor = { kind: "player", characterPath: A };
-const dara: Actor = { kind: "player", characterPath: D };
-const dm: Actor = { kind: "dm" };
 
-function block(path: string, lang: string) {
-  return parse(findBlocks(app.vault.files.get(path)!, lang)[0].body);
-}
+let k: ReturnType<typeof kitHub>;
+let values: Record<string, unknown>;
+const run = (name: string, args: unknown, player: string | null) => k.run(name, args, player);
+const inv = (path: string) => ({ kind: "inventory", path });
 
-beforeEach(async () => {
-  app = mockApp({
-    "ruleset.yaml": RULESET,
-    "Object/Catalog.md": `| Name | Price | Size | Category |\n| - | - | - | - |\n| Potion | 5 sp | Small | Consumable |\n| Sword | 1 gp | Normal | Weapon |\n`,
-    [A]: char("Arek", `purse: 1 gp\nitems:\n  - { name: Potion, qty: 3 }\n  - { name: Sword, qty: 1, equipped: true }`, `capacity: 4\npurse: 5 gp\nitems: []`),
-    [D]: char("Dara", `purse: 0 cp\nitems: []`),
-    "Players/00 Template.md": char("T", "items: []"),
-    [S]: "# Caravan\n```stash\nname: Caravan\naccess: [Arek]\ncapacity: 5\nitems: []\n```\n",
-    [M]: "```merchant\nname: Forge\nstock:\n  - { name: Sword, qty: 2 }\n  - { name: Potion, qty: \"1d1\" }\n```\n",
-  });
-  const settings: HubSettings = structuredClone({ ...DEFAULT_SETTINGS, modules: [...MODULE_IDS], playersFolder: "Players", logPath: "log.md" });
-  settings.session.activePlayers = [A, D];
-  hub = new Hub(app as never, settings, async () => {});
-  await hub.importRules("ruleset.yaml");
-  expect(hub.rulesError).toBeNull();
-  await hub.rebuildCatalog();
-  actions = new Actions(hub);
+beforeEach(() => {
+  k = kitHub(
+    {
+      "Object/Catalog.md": `| Name | Price | Size | Category |\n| - | - | - | - |\n| Potion | 5 sp | Small | Consumable |\n| Sword | 1 gp | Normal | Weapon |\n`,
+      [A]: char("Arek", `purse: 1 gp\nitems:\n  - { name: Potion, qty: 3 }\n  - { name: Sword, qty: 1, equipped: true }`, `capacity: 4\npurse: 5 gp\nitems: []`),
+      [D]: char("Dara", `purse: 0 cp\nitems: []`),
+      "Players/00 Template.md": char("T", "items: []"),
+      [S]: "# Caravan\n```stash\nname: Caravan\naccess: [Arek]\ncapacity: 5\nitems: []\n```\n",
+      [M]: "```merchant\nname: Forge\nstock:\n  - { name: Sword, qty: 2 }\n  - { name: Potion, qty: \"1d1\" }\n```\n",
+    },
+    { config: { RULES }, active: [A, D] },
+  );
+  values = k.settings.session.values;
 });
 
 describe("characters & stats", () => {
   it("lists characters, ignoring templates", () => {
-    expect(hub.characters().map((c) => c.name)).toEqual(["Arek", "Dara"]);
+    expect(k.hub.characters().map((c) => c.name)).toEqual(["Arek", "Dara"]);
   });
   it("reads stats from frontmatter", async () => {
-    expect(await hub.stats(A)).toEqual({ Str: 12, Cha: 14 });
+    expect(await k.lib("game").stats(A as never)).toEqual({ Str: 12, Cha: 14 });
   });
 });
 
 describe("vault browser visibility", () => {
   it("closest rule wins, default hidden", () => {
+    const hub = k.hub;
     hub.settings.vaultAccess = { Lore: true, "Lore/Secrets": false, "Lore/Secrets/Public.md": true };
     expect(hub.isVisible("Lore/Gods.md")).toBe(true);
     expect(hub.isVisible("Lore/Secrets/Plot.md")).toBe(false);
@@ -89,118 +75,127 @@ describe("vault browser visibility", () => {
 
 describe("moves and permissions", () => {
   it("gives an item to another active player", async () => {
-    await actions.run(arek, { type: "move", from: { kind: "inventory", path: A }, to: { kind: "inventory", path: D }, index: 0, key: "potion", qty: 2 });
-    expect(block(A, "inventory").items[0]).toEqual({ name: "Potion", qty: 1 });
-    expect(block(D, "inventory").items).toEqual([{ name: "Potion", qty: 2 }]);
-    expect(app.vault.files.get("log.md")).toMatch(/Arek moved 2 × Potion from Arek to Dara/);
+    await run("move", { from: inv(A), to: inv(D), index: 0, key: "potion", qty: 2 }, A);
+    expect(k.block(A, "inventory").items[0]).toEqual({ name: "Potion", qty: 1 });
+    expect(k.block(D, "inventory").items).toEqual([{ name: "Potion", qty: 2 }]);
+    expect(k.app.vault.files.get("log.md")).toMatch(/Arek moved 2 × Potion from Arek to Dara/);
+  });
+  it("tells what it read and wrote", async () => {
+    const r = await k.scripts.call("move", { from: inv(A), to: inv(D), index: 0, key: "potion", qty: 1 }, A);
+    expect(r.writes.sort()).toEqual([A, D]);
+    expect(r.reads).toContain("Object/Catalog.md");
   });
   it("refuses to take from another player's inventory", async () => {
-    await expect(
-      actions.run(dara, { type: "move", from: { kind: "inventory", path: A }, to: { kind: "inventory", path: D }, index: 0, key: "potion", qty: 1 }),
-    ).rejects.toMatchObject({ status: 403 });
+    await expect(run("move", { from: inv(A), to: inv(D), index: 0, key: "potion", qty: 1 }, D)).rejects.toMatchObject({ status: 403 });
   });
   it("refuses giving to an inactive player", async () => {
-    hub.settings.session.activePlayers = [A];
-    await expect(
-      actions.run(arek, { type: "move", from: { kind: "inventory", path: A }, to: { kind: "inventory", path: D }, index: 0, key: "potion", qty: 1 }),
-    ).rejects.toMatchObject({ status: 403 });
+    k.settings.session.activePlayers = [A];
+    await expect(run("move", { from: inv(A), to: inv(D), index: 0, key: "potion", qty: 1 }, A)).rejects.toMatchObject({ status: 403 });
   });
   it("detects stale indexes", async () => {
-    await expect(
-      actions.run(arek, { type: "move", from: { kind: "inventory", path: A }, to: { kind: "inventory", path: D }, index: 0, key: "sword", qty: 1 }),
-    ).rejects.toMatchObject({ status: 409 });
+    await expect(run("move", { from: inv(A), to: inv(D), index: 0, key: "sword", qty: 1 }, A)).rejects.toMatchObject({ status: 409 });
   });
   it("bank only when open, with capacity and withdrawal fee", async () => {
-    const toBank = { type: "move" as const, from: { kind: "inventory" as const, path: A }, to: { kind: "bank" as const, path: A }, index: 0, key: "potion", qty: 3 };
-    await expect(actions.run(arek, toBank)).rejects.toThrow(/bank is not open/);
-    // The bank is part of the town: on its own it stays closed.
-    hub.settings.session.modes = ["bank"];
-    await expect(actions.run(arek, toBank)).rejects.toThrow(/bank is not open/);
-    hub.settings.session.modes = ["town", "bank"];
-    await actions.run(arek, toBank);
-    expect(block(A, "bank").items).toEqual([{ name: "Potion", qty: 3 }]);
+    const toBank = { from: inv(A), to: { kind: "bank", path: A }, index: 0, key: "potion", qty: 3 };
+    await expect(run("move", toBank, A)).rejects.toThrow(/bank is not open/);
+    // The bank switch is under the town: on its own it stays closed.
+    values.bank = true;
+    await expect(run("move", toBank, A)).rejects.toThrow(/bank is not open/);
+    values.town = true;
+    await run("move", toBank, A);
+    expect(k.block(A, "bank").items).toEqual([{ name: "Potion", qty: 3 }]);
     // Withdraw 1 gp from the bank: 10% fee.
-    await actions.run(arek, { type: "money", from: { kind: "bank", path: A }, to: { kind: "inventory", path: A }, amount: "1 gp" });
-    expect(block(A, "bank").purse).toBe("4 gp");
-    expect(block(A, "inventory").purse).toBe("1 gp 9 sp");
+    await run("pay", { from: { kind: "bank", path: A }, to: inv(A), amount: "1 gp" }, A);
+    expect(k.block(A, "bank").purse).toBe("4 gp");
+    expect(k.block(A, "inventory").purse).toBe("1 gp 9 sp");
     // This bank sets capacity: 4. 3 potions + a sword (2) is too much.
-    await actions.run(arek, { type: "equip", path: A, index: 0, key: "sword", equipped: false });
-    await expect(
-      actions.run(arek, { type: "move", from: { kind: "inventory", path: A }, to: { kind: "bank", path: A }, index: 0, key: "sword", qty: 1 }),
-    ).rejects.toThrow(/full/);
+    await run("equip", { path: A, index: 0, key: "sword", equipped: false }, A);
+    await expect(run("move", { from: inv(A), to: { kind: "bank", path: A }, index: 0, key: "sword", qty: 1 }, A)).rejects.toThrow(/full/);
   });
   it("a bank without capacity has no item limit", async () => {
-    hub.settings.session.modes = ["town", "bank"];
-    await actions.run(dm, { type: "grant", path: D, drops: [{ item: { name: "Sword", qty: 4 }, label: "Sword" }], source: "test" });
-    await actions.run(dara, { type: "move", from: { kind: "inventory", path: D }, to: { kind: "bank", path: D }, index: 0, key: "sword", qty: 4 });
-    expect(block(D, "bank").items).toEqual([{ name: "Sword", qty: 4 }]);
+    Object.assign(values, { town: true, bank: true });
+    await run("grant", { path: D, drops: [{ item: { name: "Sword", qty: 4 }, label: "Sword" }], source: "test" }, null);
+    await run("move", { from: inv(D), to: { kind: "bank", path: D }, index: 0, key: "sword", qty: 4 }, D);
+    expect(k.block(D, "bank").items).toEqual([{ name: "Sword", qty: 4 }]);
   });
   it("stash access list and open state are enforced", async () => {
-    const put = (who: Actor, path: string) =>
-      actions.run(who, { type: "money", from: { kind: "inventory", path }, to: { kind: "stash", path: S }, amount: "0 gp 1 sp" });
-    await expect(put(arek, A)).rejects.toThrow(/not open/);
-    hub.settings.session.modes = ["stash"];
-    hub.settings.session.stashes = [S];
-    await put(arek, A);
-    expect(block(S, "stash").purse).toBe("1 sp");
-    await expect(put(dara, D)).rejects.toThrow(/access/);
+    const put = (who: string) => run("pay", { from: inv(who), to: { kind: "stash", path: S }, amount: "0 gp 1 sp" }, who);
+    await expect(put(A)).rejects.toThrow(/not open/);
+    Object.assign(values, { stash: true, stashes: [S] });
+    await put(A);
+    expect(k.block(S, "stash").purse).toBe("1 sp");
+    await expect(put(D)).rejects.toThrow(/access/);
   });
   it("blocks overfilling the inventory, but not the DM", async () => {
-    // Capacity 10: potions 3 + coins 0; giving 10 swords (20 slots) overflows.
-    await expect(
-      actions.run(arek, { type: "move", from: { kind: "inventory", path: D }, to: { kind: "inventory", path: A }, index: 0, key: "x", qty: 1 }),
-    ).rejects.toMatchObject({ status: 403 });
-    await actions.run(dm, { type: "grant", path: A, drops: [{ item: { name: "Sword", qty: 10 }, label: "Sword" }, { coins: 250, label: "Coins" }], source: "test" });
-    const inv = block(A, "inventory");
-    expect(inv.items.find((i: { name: string; equipped?: boolean }) => i.name === "Sword" && !i.equipped).qty).toBe(10);
-    expect(inv.purse).toBe("3 gp 5 sp");
+    await expect(run("move", { from: inv(D), to: inv(A), index: 0, key: "x", qty: 1 }, A)).rejects.toMatchObject({ status: 403 });
+    await run("grant", { path: A, drops: [{ item: { name: "Sword", qty: 10 }, label: "Sword" }, { coins: 250, label: "Coins" }], source: "test" }, null);
+    const i = k.block(A, "inventory");
+    expect(i.items.find((x: { name: string; equipped?: boolean }) => x.name === "Sword" && !x.equipped).qty).toBe(10);
+    expect(i.purse).toBe("3 gp 5 sp");
+  });
+  it("only the DM hands out loot", async () => {
+    await expect(run("grant", { path: A, drops: [] }, A)).rejects.toMatchObject({ status: 403 });
   });
 });
 
 describe("shops", () => {
-  beforeEach(() => {
-    hub.settings.session.modes = ["town"];
-    hub.settings.session.merchants = [M];
-  });
+  const shops = () => k.settings.state.shops as Record<string, { stock: { name: string; qty: number; equipped?: boolean }[] }>;
+  beforeEach(() => Object.assign(values, { town: true, merchants: [M] }));
   it("buys with dice-rolled stock and pays", async () => {
-    const shop = await actions.shop(M);
+    const shop = (await k.lib("shops").shop(M as never)) as { stock: { qty: number }[] };
     expect(shop.stock[1].qty).toBe(1);
-    await actions.run(arek, { type: "buy", merchant: M, index: 0, key: "sword", qty: 1 });
-    const inv = block(A, "inventory");
-    expect(inv.purse).toBe("0 cp");
-    expect(inv.items.filter((i: { name: string }) => i.name === "Sword")).toHaveLength(2);
-    expect(hub.settings.session.shops[M].stock[0].qty).toBe(1);
-    await expect(actions.run(arek, { type: "buy", merchant: M, index: 1, key: "potion", qty: 1 })).rejects.toThrow(/Not enough money/);
+    await run("buy", { merchant: M, index: 0, key: "sword", qty: 1 }, A);
+    const i = k.block(A, "inventory");
+    expect(i.purse).toBe("0 cp");
+    expect(i.items.filter((x: { name: string }) => x.name === "Sword")).toHaveLength(2);
+    expect(shops()[M].stock[0].qty).toBe(1);
+    await expect(run("buy", { merchant: M, index: 1, key: "potion", qty: 1 }, A)).rejects.toThrow(/Not enough money/);
   });
   it("sells an equipped item straight from its slot", async () => {
-    await actions.run(arek, { type: "sell", merchant: M, index: 1, key: "sword", qty: 1 });
-    expect(block(A, "inventory").items.some((i: { name: string }) => i.name === "Sword")).toBe(false);
-    const sold = hub.settings.session.shops[M].stock.find((s) => s.name === "Sword");
+    await run("sell", { merchant: M, index: 1, key: "sword", qty: 1 }, A);
+    expect(k.block(A, "inventory").items.some((x: { name: string }) => x.name === "Sword")).toBe(false);
+    const sold = shops()[M].stock.find((s) => s.name === "Sword");
     expect(sold?.equipped).toBeUndefined();
   });
   it("sells at buyback and haggles once", async () => {
-    await actions.run(arek, { type: "sell", merchant: M, index: 0, key: "potion", qty: 2 });
-    expect(block(A, "inventory").purse).toBe("1 gp 5 sp");
-    hub.settings.session.haggle = true;
-    await actions.run(arek, { type: "haggle", merchant: M });
-    await expect(actions.run(arek, { type: "haggle", merchant: M })).rejects.toThrow(/already/);
+    await run("sell", { merchant: M, index: 0, key: "potion", qty: 2 }, A);
+    expect(k.block(A, "inventory").purse).toBe("1 gp 5 sp");
+    await expect(run("haggle", { merchant: M }, A)).rejects.toMatchObject({ status: 403 });
+    values.haggle = true;
+    await run("haggle", { merchant: M }, A);
+    await expect(run("haggle", { merchant: M }, A)).rejects.toThrow(/already/);
     // 5 sp * (50% + 25%) = 37.5 -> 37 cp
-    await actions.run(arek, { type: "sell", merchant: M, index: 0, key: "potion", qty: 1 });
-    expect(block(A, "inventory").purse).toBe("1 gp 8 sp 7 cp");
-    const potion = hub.settings.session.shops[M].stock.find((s) => s.name === "Potion");
-    expect(potion?.qty).toBe(4);
+    await run("sell", { merchant: M, index: 0, key: "potion", qty: 1 }, A);
+    expect(k.block(A, "inventory").purse).toBe("1 gp 8 sp 7 cp");
+    expect(shops()[M].stock.find((s) => s.name === "Potion")?.qty).toBe(4);
+    // The DM resets the haggle results.
+    await run("haggle", { reset: true }, null);
+    await run("haggle", { merchant: M }, A);
   });
-  it("several modes can be open at once", async () => {
-    hub.settings.session.modes = ["town", "bank"];
-    await actions.run(arek, { type: "sell", merchant: M, index: 0, key: "potion", qty: 1 });
-    await actions.run(arek, { type: "money", from: { kind: "inventory", path: A }, to: { kind: "bank", path: A }, amount: "5 sp" });
-    expect(block(A, "bank").purse).toBe("5 gp 5 sp");
-    await expect(
-      actions.run(arek, { type: "money", from: { kind: "inventory", path: A }, to: { kind: "stash", path: S }, amount: "1 cp" }),
-    ).rejects.toThrow(/not open/);
+  it("several switches can be on at once", async () => {
+    values.bank = true;
+    await run("sell", { merchant: M, index: 0, key: "potion", qty: 1 }, A);
+    await run("pay", { from: inv(A), to: { kind: "bank", path: A }, amount: "5 sp" }, A);
+    expect(k.block(A, "bank").purse).toBe("5 gp 5 sp");
+    await expect(run("pay", { from: inv(A), to: { kind: "stash", path: S }, amount: "1 cp" }, A)).rejects.toThrow(/not open/);
   });
   it("closed merchants refuse players", async () => {
-    hub.settings.session.merchants = [];
-    await expect(actions.run(arek, { type: "buy", merchant: M, index: 0, key: "sword", qty: 1 })).rejects.toMatchObject({ status: 403 });
+    values.merchants = [];
+    await expect(run("buy", { merchant: M, index: 0, key: "sword", qty: 1 }, A)).rejects.toMatchObject({ status: 403 });
+  });
+  it("closing the town closes its merchants", async () => {
+    values.town = false;
+    await expect(run("buy", { merchant: M, index: 0, key: "sword", qty: 1 }, A)).rejects.toMatchObject({ status: 403 });
+  });
+  it("the inventory action shows what is open", async () => {
+    values.bank = true;
+    const data = (await run("inventory", {}, A)) as { me: { purse: string; items: unknown[] }; bank: unknown; shops: { name: string; sell: unknown[] }[]; others: { name: string }[]; money: boolean };
+    expect(data.me.purse).toBe("1 gp");
+    expect(data.me.items).toHaveLength(2);
+    expect(data.bank).not.toBeNull();
+    expect(data.shops.map((s) => s.name)).toEqual(["Forge"]);
+    expect(data.shops[0].sell).toEqual(["2 sp 5 cp", "5 sp"]);
+    expect(data.others.map((o) => o.name)).toEqual(["Dara"]);
+    expect(data.money).toBe(true);
   });
 });

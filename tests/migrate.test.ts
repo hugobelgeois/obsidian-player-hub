@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import { mockApp } from "./mocks/obsidian";
+import { Hub } from "../src/hub";
+import { Scripts } from "../src/scripts/runtime";
+import { Pages } from "../src/pages/registry";
+import { loadSettings, upgradePart } from "../src/migrate";
+import { DEFAULT_LAYOUTS, PART_STARTERS, newPlayerTemplate, partFromStarter } from "../src/settings";
+import { langsOf } from "../src/scripts/runtime";
+
+/** Settings saved by the version with built-in modules. */
+const OLD = (modules: string[] | undefined) => ({
+  rules: {
+    currencies: [{ id: "cp", value: 1 }, { id: "gp", value: 100 }],
+    capacity: { mode: "slots", base: 10, sizes: { Small: 1 } },
+    bank: { withdrawFee: 0.1 },
+    pages: [{ type: "inventory", title: "Inventory", headings: ["Inventaire"] }],
+  },
+  modules,
+  playersFolder: "P",
+  objectFolder: "Object",
+  categoryTabs: [{ name: "Gear", categories: "Gear" }],
+  templates: [newPlayerTemplate("P")],
+  layouts: structuredClone(DEFAULT_LAYOUTS),
+  session: { activePlayers: ["P/Arek.md"], modes: ["town", "bank"], merchants: [], stashes: [], shops: {}, haggle: false, haggled: {} },
+  devices: {},
+  vaultAccess: {},
+});
+const AREK = "## Inventaire\n```inventory\npurse: 3 gp\nitems:\n  - { name: Rope, qty: 2, category: Gear }\n```\n## Bank\n```bank\npurse: 7 gp\n```\n";
+
+function start(saved: unknown) {
+  const app = mockApp({ "P/Arek.md": AREK });
+  const settings = loadSettings(saved);
+  const hub = new Hub(app as never, settings, async () => {});
+  const scripts = new Scripts(hub, { refresh: () => {} });
+  return { app, settings, hub, scripts, pages: new Pages(hub, () => scripts.defs("blocks").flatMap(langsOf)) };
+}
+
+type Inv = { money: boolean; me: { purse: string; max: number | null }; bank: { purse: string } | null; bankFee: number; categoryTabs: string[] };
+const inventory = async (s: ReturnType<typeof start>) => (await s.scripts.call("inventory", {}, "P/Arek.md")).result as Inv;
+
+describe("settings of the version with modules", () => {
+  it("a new install gets the kit", () => {
+    const s = loadSettings(null);
+    expect(s.scripts.libs.map((d) => d.name)).toContain("config");
+    expect(s.scripts.actions.map((d) => d.name)).toEqual(expect.arrayContaining(["inventory", "move", "pay", "buy", "sell", "grant"]));
+    expect(s.scripts.blocks.flatMap(langsOf)).toEqual(expect.arrayContaining(["inventory", "bank", "stash", "merchant", "loot"]));
+    expect(s.switches.map((x) => x.key)).toEqual(["town", "merchants", "haggle", "bank", "stash", "stashes"]);
+  });
+  it("every script of the kit loads", () => {
+    const s = start(null);
+    for (const d of s.settings.scripts.libs) expect(() => s.scripts.require(d.name), d.name).not.toThrow();
+    // Loads every action; the "sheet" action reacts to note changes.
+    expect(s.scripts.hasModifyHooks()).toBe(true);
+  });
+  it("switches under a toggle that is off read as off", async () => {
+    const { sessionValues } = await import("../src/scripts/runtime");
+    const sw = loadSettings(null).switches;
+    expect(sessionValues(sw, { town: false, merchants: ["m.md"], haggle: true, stash: true, stashes: ["s.md"] })).toMatchObject({
+      town: false,
+      merchants: [],
+      haggle: false,
+      bank: false,
+      stash: true,
+      stashes: ["s.md"],
+    });
+  });
+  it("without modules: no money, no limit, no bank, no tabs", async () => {
+    const s = start(OLD([]));
+    expect(s.settings.switches.map((x) => x.key)).toEqual(["stash", "stashes"]);
+    const inv = await inventory(s);
+    expect(inv.money).toBe(false);
+    expect(inv.me.purse).toBe("");
+    expect(inv.me.max).toBeNull();
+    expect(inv.bank).toBeNull();
+    expect(inv.categoryTabs).toEqual([]);
+  });
+  it("with every module (or none listed, as before modules): the rules and the session carry over", async () => {
+    for (const modules of [undefined, ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"]]) {
+      const s = start(OLD(modules));
+      expect(s.settings.session.values).toMatchObject({ town: true, bank: true, stash: false });
+      const inv = await inventory(s);
+      expect(inv.money).toBe(true);
+      // Read under the old heading ("Inventaire").
+      expect(inv.me.purse).toBe("3 gp");
+      expect(inv.me.max).toBe(10);
+      expect(inv.bank?.purse).toBe("7 gp");
+      expect(inv.bankFee).toBe(0.1);
+      expect(inv.categoryTabs).toEqual(["Gear", "Other"]);
+    }
+  });
+  it("without trade, the bank opens on its own", async () => {
+    const saved = OLD(["currencies", "bank"]);
+    saved.session.modes = ["bank"];
+    const s = start(saved);
+    expect(s.settings.switches.find((x) => x.key === "bank")?.parent).toBeUndefined();
+    expect((await inventory(s)).bank?.purse).toBe("7 gp");
+  });
+  it("settings of this version are kept as they are", () => {
+    const once = loadSettings(OLD([]));
+    once.switches = [{ key: "x", label: "X", kind: "toggle" }];
+    const again = loadSettings(JSON.parse(JSON.stringify(once)));
+    expect(again.switches).toEqual(once.switches);
+    expect(again.scripts).toEqual(once.scripts);
+  });
+});
+
+describe("parts of the version with ctx.data", () => {
+  it("an unchanged example becomes the new one", () => {
+    const old = fs.readFileSync(new URL("./fixtures/old-bag.js", import.meta.url), "utf8");
+    // Its comments may differ (they changed between versions).
+    const p = upgradePart({ id: "b", name: "Bag", code: old.replace(/^\/\/ Bag:.*$/m, "// My bag"), origin: "bag" });
+    expect(p.code).toBe(PART_STARTERS.find((x) => x.id === "bag")!.code);
+  });
+  it("a changed part reads the inventory action and runs actions by name", () => {
+    const code = 'const { h, data } = ctx;\nif (!data) return;\nctx.act({ type: "money", from: data.me.loc, to: data.bank.loc, amount: "1 gp" });\n';
+    const p = upgradePart({ id: "x", name: "Mine", code, origin: "bag" });
+    expect(p.code).toContain('const data = ctx.editable ? await ctx.get("inventory") : null;');
+    expect(p.code).toContain("const { h } = ctx;");
+    expect(p.code).toContain('act({ type: "money"');
+    expect(p.code).toContain('ctx.call(type === "money" ? "pay" : type, args)');
+    expect(p.code).not.toContain("ctx.act");
+    // Valid as an async function body.
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    expect(() => new AsyncFunction("ctx", p.code)).not.toThrow();
+  });
+  it("a part using the older item and coin sheets gets them back, made with ui.sheet", async () => {
+    const code = [
+      "const { ui } = ctx;",
+      'ui.itemSheet({ item: { name: "Rope", qty: 3 }, actions: [{ label: "Drop", withQty: true, run: (q) => ctx.dropped.push(q) }] });',
+      'ui.moneySheet({ title: "Coins", available: "5 gp", currencies: ["sp", "gp"], targets: [{ label: "Give", run: (a) => ctx.dropped.push(a) }] });',
+    ].join("\n");
+    const p = upgradePart({ id: "x", name: "Mine", code, origin: "bag" });
+    expect(upgradePart(p)).toBe(p);
+    const sheets: { title: string; inputs: unknown[]; actions: { run: (v: unknown) => unknown }[] }[] = [];
+    const ctx = { ui: { sheet: (o: (typeof sheets)[0]) => sheets.push(o) }, dropped: [] as unknown[] };
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFunction("ctx", p.code)(ctx);
+    expect(sheets.map((x) => x.title)).toEqual(["Rope", "Coins"]);
+    expect(sheets[0].inputs).toHaveLength(1);
+    await sheets[0].actions[0].run({ qty: 2 });
+    await sheets[1].actions[0].run({ sp: 4, gp: 0 });
+    expect(ctx.dropped).toEqual([2, "4 sp"]);
+  });
+  it("the example of the version with ui.itemSheet becomes the new one, even with the older sheets added", () => {
+    const prev = fs.readFileSync(new URL("./fixtures/prev-bag.js", import.meta.url), "utf8");
+    const starter = PART_STARTERS.find((x) => x.id === "bag")!.code;
+    expect(upgradePart({ id: "b", name: "Bag", code: prev, origin: "bag" }).code).toBe(starter);
+    const shimmed = upgradePart({ id: "b", name: "Bag", code: prev });
+    expect(shimmed.code).not.toBe(prev);
+    expect(upgradePart({ ...shimmed, origin: "bag" }).code).toBe(starter);
+  });
+  it("other parts are left alone", () => {
+    const p = { id: "t", name: "Text", code: "ctx.ui.text(ctx.el);", origin: "text" };
+    expect(upgradePart(p)).toEqual(p);
+  });
+});
+
+describe("layouts", () => {
+  it("sends a layout's own parts, in order", async () => {
+    const s = start(OLD([]));
+    s.app.vault.files.set("Scripts/part.js", "ctx.el.dataset.x = 1;");
+    const inv = s.settings.layouts.find((l) => l.id === "inventory")!;
+    inv.parts = [
+      partFromStarter("bag"),
+      { id: "f", name: "From a file", code: "", file: "Scripts/part.js" },
+      { id: "m", name: "Missing file", code: "", file: "Scripts/missing.js" },
+      { id: "mine", name: "Mine", code: "ctx.el.textContent = 'mine';" },
+    ];
+    s.settings.templates[0].rules = [{ match: "Inventaire", display: "tab", layout: "inventory" }];
+    const iv = await s.pages.page("P/Arek.md", "h:Inventaire", "P/Arek.md", (p) => p, () => null);
+    expect(iv.content.kind).toBe("layout");
+    if (iv.content.kind !== "layout") return;
+    // A part whose file is missing is left out.
+    expect(iv.content.parts.map((p) => p.name)).toEqual(["Bag", "From a file", "Mine"]);
+    expect(iv.content.parts[0].code).toContain('await ctx.get("inventory")');
+    expect(iv.content.parts[1].code).toBe("ctx.el.dataset.x = 1;");
+    // Blocks drawn by block views are not part of the phone's text.
+    expect(iv.content.markdown).toContain("```inventory");
+    expect(iv.content.text?.html ?? "").not.toContain("purse");
+    expect(s.pages.isScript("Scripts/part.js")).toBe(true);
+    expect(s.pages.isScript("Scripts/other.js")).toBe(false);
+  });
+});

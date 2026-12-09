@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import {
-    act,
-    getScript,
     ApiError,
     getMe,
     getNote,
@@ -21,12 +19,13 @@
     type TreeNode,
   } from "./api";
   import HtmlPage from "./HtmlPage.svelte";
-  import InventoryPage from "./InventoryPage.svelte";
-  import ScriptTab from "./ScriptTab.svelte";
-  import Tree from "./Tree.svelte";
+  import LayoutPage from "./LayoutPage.svelte";
+    import Tree from "./Tree.svelte";
   import Toast from "./Toast.svelte";
-  import DiceTray, { throwDice } from "./DiceTray.svelte";
+  import DiceTray from "./DiceTray.svelte";
+  import { diceText } from "./dice";
   import { toast } from "./toast";
+  import { changed } from "./calls";
   import { getNav, setNav } from "./nav";
   import { dragJustEnded } from "./dnd";
 
@@ -41,65 +40,6 @@
   let online = $state(true);
   let error = $state<string | null>(null);
   let menuOpen = $state(false);
-  let mainEl: HTMLElement;
-
-  // The open page's template CSS.
-  $effect(() => {
-    const css = view?.css;
-    if (!css) return;
-    const style = document.createElement("style");
-    style.dataset.phTemplate = "";
-    style.textContent = css;
-    document.head.append(style);
-    return () => style.remove();
-  });
-
-  /**
-   * A tab's hook: a vault .js file run after the tab is shown (and again after each refresh).
-   * It gets `ctx` = { el, note, tab, data, act(action), reload(), roll(formula), toast(text) }
-   * and may return a function, called before it runs again or when the tab closes.
-   */
-  $effect(() => {
-    const v = view;
-    const h = v?.hook;
-    if (!v || !h) return;
-    let gone = false;
-    let cleanup: (() => void) | null = null;
-    void tick().then(async () => {
-      try {
-        const code = await getScript(h.script, h.version);
-        if (gone) return;
-        const ctx = {
-          el: mainEl,
-          note: v.path,
-          tab: v.tab,
-          data: v.content,
-          act: async (action: unknown) => {
-            const r = await act(action);
-            if (r.message) toast(r.message);
-            void loadPage(true);
-            return r;
-          },
-          reload: () => loadPage(true),
-          roll: (formula: string) => throwDice(formula),
-          toast: (text: string) => toast(String(text)),
-        };
-        const out = new Function("ctx", code)(ctx);
-        cleanup = typeof out === "function" ? out : null;
-      } catch (e) {
-        toast(`Hook ${h.script}: ${(e as Error).message}`, true);
-        console.error(e);
-      }
-    });
-    return () => {
-      gone = true;
-      try {
-        cleanup?.();
-      } catch (e) {
-        console.error(e);
-      }
-    };
-  });
 
   // Vault browser
   let drawerOpen = $state(false);
@@ -111,13 +51,6 @@
   const templates = $derived(me?.templates ?? []);
   /** Templates in the bottom bar, in the order set in the settings. */
   const barTemplates = $derived(templates.filter((t) => t.icon && t.iconOrder >= 0).sort((a, b) => a.iconOrder - b.iconOrder));
-  const MODE_LABELS: Record<string, string> = { town: "Shops", bank: "Bank", stash: "Stashes" };
-  const modeLabel = $derived(
-    (me?.modes ?? [])
-      .map((m) => MODE_LABELS[m])
-      .filter(Boolean)
-      .join(" · "),
-  );
   /** The list of notes of the open template is shown (it has several). */
   const listing = $derived(!!tpl && !pagePath);
   /** Grouped notes of the open template, for its list. */
@@ -225,6 +158,7 @@
       if (text === lastMe && me) return;
       lastMe = text;
       me = next;
+      diceText.on = me.diceInText !== false;
       ensurePage();
       if (me.vault) void loadTree();
     } catch (e) {
@@ -271,7 +205,7 @@
         lastView = JSON.stringify(out.view);
         view = out.view;
       } else if (view.content.kind === "html") view = { ...view, content: { ...view.content, ...out } };
-      else if (view.content.kind === "inventory") view = { ...view, content: { ...view.content, extra: out } };
+      else if (view.content.kind === "layout" && view.content.text) view = { ...view, content: { ...view.content, text: out } };
     } catch (e) {
       toast((e as Error).message, true);
       void loadPage(true);
@@ -395,6 +329,7 @@
     if (!name.trim()) return;
     try {
       me = await hello(name.trim());
+      diceText.on = me.diceInText !== false;
       ensurePage();
     } catch (err) {
       error = (err as Error).message;
@@ -413,6 +348,7 @@
       void hello(savedName())
         .then((m) => {
           me = m;
+          diceText.on = m.diceInText !== false;
           lastMe = JSON.stringify(m);
           ensurePage();
           if (m.vault) void loadTree();
@@ -426,10 +362,16 @@
       unsub = subscribe((ev, data) => {
         if (ev === "hello") {
           online = true;
+          changed(null, true);
           refreshAll();
         } else if (ev === "offline") online = false;
         else if (ev === "me") void refreshMe();
-        else if (ev === "refresh") refreshAll();
+        else if (ev === "refresh") {
+          // Parts run again when notes they read changed (all of them when no note is named).
+          const paths = (data as { paths?: string[] }).paths;
+          changed(Array.isArray(paths) ? paths : null, true);
+          refreshAll();
+        }
         else if (ev === "toast") toast(String((data as { message?: string }).message ?? ""));
       });
     };
@@ -462,7 +404,6 @@
     <h1>{note.title}</h1>
   {:else}
     <h1>{linked ? (pagePath ? (view?.title ?? "") : (tpl?.name ?? me?.character ?? "")) : "Player Hub"}</h1>
-    {#if linked && modeLabel}<span class="ph-tag" title="Open now">{modeLabel}</span>{/if}
   {/if}
   <span class="ph-dot" class:off={!online} title={online ? "Connected" : "Offline"}></span>
 </header>
@@ -477,7 +418,7 @@
 </div>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<main class="ph-main {slide}" class:with-nav={linked} onclick={onClick} bind:this={mainEl}>
+<main class="ph-main {slide}" class:with-nav={linked} onclick={onClick}>
   {#if error}
     <div class="ph-card" style="color: var(--text-error)">{error}</div>
   {/if}
@@ -513,11 +454,9 @@
     <p class="ph-empty">Loading…</p>
   {:else if view?.content.kind === "html"}
     <HtmlPage html={view.content.html} css={view.content.css} onInteract={interactPage} />
-  {:else if view?.content.kind === "inventory"}
-    <InventoryPage data={view.content} reload={() => loadPage(true)} onInteract={interactPage} />
-  {:else if view?.content.kind === "script"}
+  {:else if view?.content.kind === "layout"}
     {#key `${view.path}|${view.tab}`}
-      <ScriptTab content={view.content} path={view.path} tab={view.tab} reload={() => loadPage(true)} />
+      <LayoutPage content={view.content} path={view.path} tab={view.tab} reload={() => loadPage(true)} onInteract={interactPage} />
     {/key}
   {/if}
 </main>

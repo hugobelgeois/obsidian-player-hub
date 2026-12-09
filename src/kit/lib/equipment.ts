@@ -1,6 +1,6 @@
 /** Equipment slots: which item goes where, swapping what is already there. Pure: unit tested. */
 import { addItem, entryKey, type StackEntry } from "./items";
-import { normHeading } from "../vault/markdown";
+import { normHeading } from "../../vault/markdown";
 
 export interface SlotDef {
   id: string;
@@ -18,6 +18,27 @@ export interface EquipType {
   icon?: string;
   /** Formula for the value shown at the end of the item's line (e.g. its armor or damage). */
   summary?: string;
+}
+
+/** A character sheet field computed from the equipped items (see the "formula" library). */
+export interface SheetMapping {
+  /** Field of the character's sheet block. */
+  target: string;
+  formula: string;
+  /** Only items of these equipment types (empty = every equipped item). */
+  types: string[];
+}
+
+export interface EquipmentConfig {
+  /** Item field giving its equipment type (matched against the types). */
+  typeField: string;
+  /** Code block language of an item note's data (its frontmatter is read too). */
+  itemBlock: string;
+  /** Code block language of the character sheet the mappings write to. */
+  sheetBlock: string;
+  slots: SlotDef[];
+  types: EquipType[];
+  mappings: SheetMapping[];
 }
 
 export class SlotError extends Error {}

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { evaluate, seededRng, parsePercent } from "../src/model/expr";
-import { parseRuleset, RulesetError, statModifier } from "../src/model/ruleset";
-import { adjustPurse, coinsValue, formatAmount, formatPurse, makeChange, parseAmount, parseCoins } from "../src/model/money";
-import { addItem, characterCapacity, linkTarget, removeItem, usedCapacity, type ItemInfo } from "../src/model/items";
-import { parseLootTable, rollLoot } from "../src/model/loot";
-import { buyPrice, parseMerchant, rollStock, sellPrice } from "../src/model/trade";
-import { withdrawNet } from "../src/model/bank";
-import { parseContainerBlock, serializeContainerBlock } from "../src/model/blocks";
-import { itemFromNote, itemsFromTables } from "../src/model/catalog";
+import { evaluate, seededRng, parsePercent } from "../src/kit/lib/expr";
+import { parseRuleset, RulesetError, statModifier } from "../src/kit/lib/ruleset";
+import { adjustPurse, coinsValue, formatAmount, formatPurse, makeChange, parseAmount, parseCoins } from "../src/kit/lib/money";
+import { addItem, characterCapacity, linkTarget, removeItem, usedCapacity, type ItemInfo } from "../src/kit/lib/items";
+import { parseLootTable, rollLoot } from "../src/kit/lib/loot";
+import { buyPrice, parseMerchant, rollStock, sellPrice } from "../src/kit/lib/trade";
+import { withdrawNet } from "../src/kit/lib/bank";
+import { parseContainerBlock, serializeContainerBlock } from "../src/kit/lib/blocks";
+import { itemFromNote, itemsFromTables } from "../src/kit/lib/catalog";
 
 const rules = parseRuleset(
   parseYaml(`

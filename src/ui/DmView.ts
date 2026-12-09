@@ -1,19 +1,19 @@
 import { ItemView, Notice, Setting, ToggleComponent, setIcon, type WorkspaceLeaf } from "obsidian";
 import qrcode from "qrcode-generator";
 import type { Hub } from "../hub";
-import type { Actions } from "../session/actions";
 import type { HubServer } from "../server/server";
-import type { Mode } from "../settings";
+import type { Scripts } from "../scripts/runtime";
+import type { SwitchButton, SwitchDef } from "../scripts/api";
 
 export const DM_VIEW = "player-hub-dm";
 
 export class DmView extends ItemView {
   private redrawTimer: number | null = null;
-  /** Open tab: server and device linking, or the session (modes and recent actions). */
+  /** Open tab: server and device linking, or the session (switches and recent actions). */
   private tab: "connection" | "session" = "connection";
   private wasRunning = false;
 
-  constructor(leaf: WorkspaceLeaf, private hub: Hub, private actions: Actions, private server: HubServer, private notify: () => void) {
+  constructor(leaf: WorkspaceLeaf, private hub: Hub, private scripts: Scripts, private server: HubServer, private notify: () => void) {
     super(leaf);
   }
 
@@ -62,7 +62,6 @@ export class DmView extends ItemView {
     const el = this.contentEl;
     el.empty();
     el.addClass("player-hub-dm");
-    if (this.hub.rulesError) el.createDiv({ cls: "player-hub-error", text: this.hub.rulesError });
     const bar = el.createDiv({ cls: "player-hub-dm-tabs" });
     const waiting = Object.values(this.hub.settings.devices).filter((d) => !d.characterPath).length;
     const tabs: { id: "connection" | "session"; label: string; icon: string }[] = [
@@ -83,7 +82,7 @@ export class DmView extends ItemView {
       this.drawDevices(el.createDiv({ cls: "player-hub-section" }));
       this.drawPlayers(el.createDiv({ cls: "player-hub-section" }));
     } else {
-      this.drawMode(el.createDiv({ cls: "player-hub-section" }));
+      this.drawSwitches(el.createDiv({ cls: "player-hub-section" }));
       this.drawLog(el.createDiv({ cls: "player-hub-section" }));
     }
   }
@@ -197,89 +196,103 @@ export class DmView extends ItemView {
     }
   }
 
-  private drawMode(el: HTMLElement) {
-    el.createEl("h4", { text: "Mode" });
-    const s = this.hub.settings.session;
-    el.createDiv({ cls: "player-hub-muted", text: "Players always have their own inventory. Open more for them:" });
-
-    /** One card per mode: the main switch, and its options inside when it is on. */
-    const card = (mode: Mode, name: string, desc: string): HTMLElement | null => {
-      const c = el.createDiv({ cls: "player-hub-mode" });
-      new Setting(c)
-        .setName(name)
-        .setDesc(desc)
-        .addToggle((t) =>
-          t.setValue(s.modes.includes(mode)).onChange(async (v) => {
-            s.modes = v ? [...s.modes.filter((m) => m !== mode), mode] : s.modes.filter((m) => m !== mode);
-            await this.save();
-            this.draw();
-          }),
-        );
-      return s.modes.includes(mode) ? c.createDiv({ cls: "player-hub-subs" }) : null;
+  /** The session switches (Settings → Session switches): scripts read their values. */
+  private drawSwitches(el: HTMLElement) {
+    el.createEl("h4", { text: "Session" });
+    const all = this.hub.settings.switches;
+    if (!all.length) {
+      el.createDiv({ cls: "player-hub-muted", text: "No session switches. Add them in the plugin settings (Session switches)." });
+      return;
+    }
+    const values = this.hub.settings.session.values;
+    const keys = new Set(all.map((s) => s.key));
+    const set = async (key: string, v: unknown) => {
+      values[key] = v;
+      await this.save();
+      this.draw();
     };
-
-    /** A one-line option: name (full path in the tooltip), optional icon buttons, and a switch. */
-    const sub = (parent: HTMLElement, name: string, tooltip: string, on: boolean, change: (v: boolean) => Promise<void>, buttons: { icon: string; tip: string; run: () => void }[] = []) => {
-      const row = parent.createDiv({ cls: "player-hub-sub" });
-      row.createSpan({ cls: "player-hub-sub-name", text: name, attr: { title: tooltip } });
-      for (const b of buttons) {
+    const run = async (b: SwitchButton, note?: string) => {
+      try {
+        const r = (await this.scripts.call(b.action, { ...(b.args ?? {}), ...(note ? { note } : {}) }, null)).result as { message?: unknown } | null;
+        if (typeof r?.message === "string") new Notice(r.message);
+      } catch (e) {
+        new Notice((e as Error).message);
+      }
+    };
+    const iconButtons = (row: HTMLElement, buttons: SwitchButton[] | undefined, note?: string) => {
+      for (const b of buttons ?? []) {
         const btn = row.createDiv({ cls: "clickable-icon", attr: { "aria-label": b.tip } });
-        setIcon(btn, b.icon);
-        btn.onclick = b.run;
+        setIcon(btn, b.icon || "play");
+        btn.onclick = () => void run(b, note);
       }
-      new ToggleComponent(row).setValue(on).onChange(change);
     };
-    const empty = (parent: HTMLElement, text: string) => parent.createDiv({ cls: "player-hub-sub player-hub-muted", text });
-
-    const hasTrade = this.hub.has("trade");
-    const hasBank = this.hub.has("bank");
-    // Without trade, the bank is its own mode.
-    if (hasBank && !hasTrade) card("bank", "Bank", "Players can deposit and withdraw at their bank.");
-    const town = hasTrade ? card("town", "Town", hasBank ? "Players can trade with the open merchants, and use their bank if it is open." : "Players can trade with the open merchants.") : null;
-    if (town) {
-      if (hasBank)
-        sub(town, "Bank", "Players can deposit and withdraw at their bank.", s.modes.includes("bank"), async (v) => {
-          s.modes = v ? [...s.modes.filter((m) => m !== "bank"), "bank"] : s.modes.filter((m) => m !== "bank");
-          await this.save();
-        });
-      const merchants = this.hub.notesWith("merchant");
-      if (!merchants.length) empty(town, "No note has a merchant block yet.");
-      for (const p of merchants) {
-        const buttons = s.shops[p] ? [{ icon: "refresh-cw", tip: "Restock", run: () => void this.actions.restock(p) }] : [];
-        sub(town, this.hub.characterName(p), p, s.merchants.includes(p), async (v) => {
-          s.merchants = v ? [...s.merchants, p] : s.merchants.filter((x) => x !== p);
-          if (v) await this.actions.shop(p).catch((e) => new Notice((e as Error).message));
-          await this.save();
-        }, buttons);
+    /** The notes a notes switch picks from. */
+    const notesOf = (sw: SwitchDef): string[] => {
+      const inFolder = (p: string) => !sw.folder || p.startsWith(sw.folder.replace(/\/+$/, "") + "/");
+      const list = sw.block ? this.hub.notesWith(sw.block) : this.app.vault.getMarkdownFiles().map((f) => f.path).sort();
+      return list.filter(inFolder);
+    };
+    /** One switch; the switches under a toggle are drawn inside it while it is on. */
+    const draw = (parent: HTMLElement, sw: SwitchDef, nested: boolean, seen: Set<string>) => {
+      if (seen.has(sw.key)) return;
+      seen = new Set([...seen, sw.key]);
+      const children = all.filter((c) => c.parent === sw.key);
+      if (sw.kind === "notes") {
+        const box = nested ? parent : parent.createDiv({ cls: "player-hub-mode" });
+        if (!nested) new Setting(box).setName(sw.label).setDesc(sw.desc ?? "");
+        const subs = nested ? box : box.createDiv({ cls: "player-hub-subs" });
+        const picked = Array.isArray(values[sw.key]) ? (values[sw.key] as string[]) : [];
+        const notes = notesOf(sw);
+        if (!notes.length) subs.createDiv({ cls: "player-hub-sub player-hub-muted", text: `${sw.label}: no note${sw.block ? ` has a ${sw.block} block` : " found"} yet.` });
+        for (const p of notes) {
+          const row = subs.createDiv({ cls: "player-hub-sub" });
+          row.createSpan({ cls: "player-hub-sub-name", text: this.hub.characterName(p), attr: { title: `${sw.label}: ${p}` } });
+          if (picked.includes(p)) iconButtons(row, sw.buttons, p);
+          new ToggleComponent(row).setValue(picked.includes(p)).onChange((v) => void set(sw.key, v ? [...picked, p] : picked.filter((x) => x !== p)));
+        }
+        return;
       }
-      const h = this.hub.rules.trade.haggle;
-      if (h)
-        sub(town, "Haggling", `Players roll ${h.roll} vs ${h.dc}, once per merchant.`, s.haggle, async (v) => {
-          s.haggle = v;
+      if (sw.kind === "text") {
+        const row = nested ? parent.createDiv({ cls: "player-hub-sub" }) : parent.createDiv({ cls: "player-hub-mode" });
+        const s = new Setting(row).setName(sw.label).setDesc(sw.desc ?? "");
+        s.addText((tx) => tx.setValue(String(values[sw.key] ?? "")).onChange(async (v) => {
+          values[sw.key] = v;
           await this.save();
-        }, [{ icon: "rotate-ccw", tip: "Reset haggle results", run: () => void ((s.haggled = {}), this.save()) }]);
-    }
-
-
-    const stash = card("stash", "Stashes", "Players can use the open stashes they have access to.");
-    if (stash) {
-      const stashes = this.hub.notesWith("stash");
-      if (!stashes.length) empty(stash, "No note has a stash block yet.");
-      for (const p of stashes)
-        sub(stash, this.hub.characterName(p), p, s.stashes.includes(p), async (v) => {
-          s.stashes = v ? [...s.stashes, p] : s.stashes.filter((x) => x !== p);
-          await this.save();
-        });
-    }
+        }));
+        iconButtons(s.controlEl, sw.buttons);
+        return;
+      }
+      const on = values[sw.key] === true;
+      if (nested) {
+        const row = parent.createDiv({ cls: "player-hub-sub" });
+        row.createSpan({ cls: "player-hub-sub-name", text: sw.label, attr: { title: sw.desc ?? sw.label } });
+        iconButtons(row, sw.buttons);
+        new ToggleComponent(row).setValue(on).onChange((v) => void set(sw.key, v));
+        if (on && children.length) {
+          const inner = parent.createDiv({ cls: "player-hub-subs" });
+          for (const c of children) draw(inner, c, true, seen);
+        }
+        return;
+      }
+      const card = parent.createDiv({ cls: "player-hub-mode" });
+      const s = new Setting(card).setName(sw.label).setDesc(sw.desc ?? "");
+      iconButtons(s.controlEl, sw.buttons);
+      s.addToggle((tg) => tg.setValue(on).onChange((v) => void set(sw.key, v)));
+      if (on && children.length) {
+        const subs = card.createDiv({ cls: "player-hub-subs" });
+        for (const c of children) draw(subs, c, true, seen);
+      }
+    };
+    for (const sw of all) if (!sw.parent || !keys.has(sw.parent)) draw(el, sw, false, new Set());
   }
 
   private drawLog(el: HTMLElement) {
     el.createEl("h4", { text: "Recent actions" });
-    if (!this.actions.recent.length) {
+    if (!this.hub.recent.length) {
       el.createDiv({ cls: "player-hub-muted", text: "Nothing yet." });
       return;
     }
     const ul = el.createEl("ul", { cls: "player-hub-log" });
-    for (const l of this.actions.recent.slice(0, 20)) ul.createEl("li", { text: l });
+    for (const l of this.hub.recent.slice(0, 20)) ul.createEl("li", { text: l });
   }
 }

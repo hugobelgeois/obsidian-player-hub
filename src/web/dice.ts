@@ -81,8 +81,12 @@ function random(): number {
   return a[0] / 2 ** 32;
 }
 
-/** Wraps dice text found in `root` in tappable `.ph-dice` spans (code and form fields excluded). */
+/** The DM's "Tap dice in text" setting, set when the phone learns it. */
+export const diceText = { on: true };
+
+/** Wraps dice text found in `root` in tappable `.ph-dice` spans (code and form fields excluded); off with the setting. */
 export function markDice(root: HTMLElement) {
+  if (!diceText.on) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => {
       const p = n.parentElement;

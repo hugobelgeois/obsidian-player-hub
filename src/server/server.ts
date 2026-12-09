@@ -5,7 +5,8 @@ import { randomBytes } from "crypto";
 import { TFile } from "obsidian";
 import { WEB_CSS, WEB_JS } from "virtual:webapp";
 import type { Hub } from "../hub";
-import { ActionError, type Action, type Actions } from "../session/actions";
+import { ScriptError } from "../scripts/api";
+import type { Scripts } from "../scripts/runtime";
 import { SaveConflict, type Pages } from "../pages/registry";
 import { StaleRender, collectThemeVars, dropAllLive, interact } from "../render/html";
 import type { Device } from "../settings";
@@ -41,7 +42,7 @@ export class HubServer {
   private pingTimer: number | null = null;
   error: string | null = null;
 
-  constructor(private hub: Hub, private actions: Actions, private pages: Pages, private onDevicesChanged: () => void) {}
+  constructor(private hub: Hub, private scripts: Scripts, private pages: Pages, private onDevicesChanged: () => void) {}
 
   get running() {
     return !!this.server?.listening;
@@ -231,12 +232,6 @@ data: ${JSON.stringify({ paths })}
         return this.json(res, 400, { error: (e as Error).message });
       }
     }
-    if (req.method === "GET" && p === "/api/script") {
-      const path = url.searchParams.get("path") ?? "";
-      const f = this.hub.app.vault.getAbstractFileByPath(path);
-      if (!(f instanceof TFile) || !this.pages.isScript(path)) return this.json(res, 404, { error: "Script not found." });
-      return this.send(res, 200, await this.hub.app.vault.read(f), "text/javascript; charset=utf-8");
-    }
     if (req.method === "GET" && p === "/api/tree") return this.json(res, 200, this.hub.visibleTree());
     if (req.method === "GET" && p === "/api/note") {
       const path = url.searchParams.get("path") ?? "";
@@ -245,15 +240,12 @@ data: ${JSON.stringify({ paths })}
       if (!(f instanceof TFile) || f.extension !== "md" || !this.hub.isVisible(path)) return this.json(res, 403, { error: "This note is not shared." });
       return this.json(res, 200, { path, title: f.basename, ...(await this.pages.note(path, fileUrl, resolveLink)) });
     }
-    if (req.method === "GET" && p === "/api/item") {
-      const html = await this.pages.itemNote(url.searchParams.get("key") ?? "", url.searchParams.get("ref") ?? undefined, fileUrl);
-      return this.json(res, 200, html ?? { html: null, css: "" });
-    }
     if (req.method === "GET" && p === "/api/file") return this.file(res, url.searchParams.get("p") ?? "");
-    if (req.method === "POST" && p === "/api/action") {
-      const action = (await this.body(req)) as unknown as Action;
-      const result = await this.actions.run({ kind: "player", characterPath: me }, action);
-      return this.json(res, 200, result);
+    // An action of the settings (Settings → Scripts → Actions), run for this player.
+    if (req.method === "POST" && p === "/api/call") {
+      const body = await this.body(req);
+      const out = await this.scripts.call(String(body.name ?? ""), body.args ?? {}, me, { fileUrl, resolveLink });
+      return this.json(res, 200, out);
     }
     return this.json(res, 404, { error: "Not found" });
   }
@@ -285,7 +277,7 @@ data: ${JSON.stringify({ paths })}
       templates: templates.map((t) => ({ ...t, ...this.iconFor(t.id) })),
       vault: linked && this.hub.visibleTree().length > 0,
       menuIcon: svg("menu"),
-      modes: this.hub.openModes(),
+      diceInText: this.hub.settings.diceInText,
       theme: document.body.classList.contains("theme-dark") ? "theme-dark" : "theme-light",
     };
   }
@@ -353,7 +345,7 @@ data: ${JSON.stringify({ paths })}
       req.on("data", (c: Buffer) => {
         data += c.toString("utf8");
         if (data.length > 1e6) {
-          reject(new ActionError("Request too large", 413));
+          reject(new ScriptError("Request too large", 413));
           req.destroy();
         }
       });
@@ -361,7 +353,7 @@ data: ${JSON.stringify({ paths })}
         try {
           resolve(data ? JSON.parse(data) : {});
         } catch {
-          reject(new ActionError("Invalid JSON"));
+          reject(new ScriptError("Invalid JSON"));
         }
       });
       req.on("error", reject);
@@ -378,7 +370,7 @@ data: ${JSON.stringify({ paths })}
   }
 
   private fail(res: http.ServerResponse, e: unknown) {
-    const status = e instanceof ActionError ? e.status : 500;
+    const status = e instanceof ScriptError ? e.status : 500;
     if (status === 500) console.error("Player Hub server:", e);
     if (!res.headersSent) this.json(res, status, { error: (e as Error).message ?? String(e) });
     else res.end();

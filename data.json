@@ -1,0 +1,350 @@
+{
+  "rules": {
+    "currencies": [
+      {
+        "id": "pc",
+        "value": 1,
+        "display": true
+      },
+      {
+        "id": "pa",
+        "value": 100,
+        "display": true
+      },
+      {
+        "id": "pe",
+        "value": 5000,
+        "display": false
+      },
+      {
+        "id": "po",
+        "value": 10000,
+        "display": true
+      },
+      {
+        "id": "pp",
+        "value": 100000,
+        "display": false
+      }
+    ],
+    "capacity": {
+      "mode": "slots",
+      "base": 20,
+      "sizes": {
+        "Tiny": 0.5,
+        "Small": 1,
+        "Normal": 2,
+        "Large": 4,
+        "Huge": 8
+      },
+      "defaultSize": "Small",
+      "coinsPerSlot": 500,
+      "equippedFree": true,
+      "unit": "PI",
+      "round": "up",
+      "stackByCategory": true
+    },
+    "stats": {
+      "source": "statblock",
+      "block": "statblock",
+      "field": "stats",
+      "names": [
+        "Force",
+        "Dextérité",
+        "Mental",
+        "Perception",
+        "Charisme"
+      ],
+      "modifier": "floor((min(x, 20) - 10) / 2)",
+      "aliases": {
+        "Force": "Strength",
+        "Dextérité": "Dexterity",
+        "Mental": "Mind",
+        "Charisme": "Charisma"
+      },
+      "qualifiedFactor": 2
+    },
+    "trade": {
+      "buyback": 0.5,
+      "tax": 0.05,
+      "market": {
+        "Abundance": 0.5,
+        "Normal": 1,
+        "Tension": 1.5,
+        "Shortage": 3
+      },
+      "haggle": {
+        "roll": "1d20 + Charisma",
+        "dc": 15,
+        "bonus": 0.1
+      }
+    },
+    "bank": {
+      "withdrawFee": 0.05
+    },
+    "loot": {
+      "defaultStat": "Perception",
+      "die": "1d20",
+      "baseline": 10,
+      "extraDrawEvery": 5
+    },
+    "pages": [
+      {
+        "type": "character",
+        "title": "Character",
+        "headings": [
+          ""
+        ]
+      },
+      {
+        "type": "section",
+        "title": "Skills",
+        "headings": [
+          "Skills",
+          "Compétences"
+        ]
+      },
+      {
+        "type": "section",
+        "title": "Equipment",
+        "headings": [
+          "Equipment",
+          "Equipement"
+        ]
+      },
+      {
+        "type": "inventory",
+        "title": "Inventory",
+        "headings": [
+          "Inventory",
+          "Inventaire"
+        ]
+      },
+      {
+        "type": "bank",
+        "title": "Bank",
+        "headings": [
+          "Bank",
+          "Banque"
+        ]
+      },
+      {
+        "type": "section",
+        "title": "Knowledge",
+        "headings": [
+          "Knowledge",
+          "Connaissances"
+        ]
+      }
+    ]
+  },
+  "playersFolder": "Jeu/Sessions du Masque/Joueurs",
+  "includeSubfolders": false,
+  "ignoreNames": "Template",
+  "objectFolder": "Object",
+  "logPath": "Player Hub/Inventory log.md",
+  "port": 8787,
+  "autoStartServer": false,
+  "sessionTabOnStart": true,
+  "templates": [
+    {
+      "id": "4iw3vmt0",
+      "name": "Character",
+      "folder": "Jeu/Sessions du Masque/Joueurs",
+      "subfolders": false,
+      "visibility": "own",
+      "icon": "user",
+      "inBar": true,
+      "tabLevel": 2,
+      "otherTitles": "tab",
+      "rules": [
+        {
+          "match": "Personnage",
+          "display": "tab",
+          "type": "player"
+        },
+        {
+          "match": "Inventaire",
+          "display": "tab",
+          "type": "inventory"
+        }
+      ]
+    }
+  ],
+  "equipment": {
+    "typeField": "category",
+    "itemBlock": "statblock",
+    "sheetBlock": "statblock",
+    "slots": [
+      {
+        "id": "main",
+        "name": "Main hand"
+      },
+      {
+        "id": "off",
+        "name": "Off hand"
+      },
+      {
+        "id": "armor",
+        "name": "Armor"
+      },
+      {
+        "id": "cape",
+        "name": "Cape"
+      }
+    ],
+    "types": [
+      {
+        "match": "1H",
+        "slots": [
+          "main",
+          "off"
+        ],
+        "all": false,
+        "icon": "sword",
+        "summary": "\"{first(dices)} {signed(sum(at(gem, 2) + tag('Mod', material, enchant)))} · {max(sum(tag('DMG', material, enchant) + at(gem, 1)), 0)} DMG\""
+      },
+      {
+        "match": "2H",
+        "slots": [
+          "main",
+          "off"
+        ],
+        "all": true,
+        "icon": "swords",
+        "summary": "\"{first(dices)} {signed(sum(at(gem, 2) + tag('Mod', material, enchant)))} · {max(sum(tag('DMG', material, enchant) + at(gem, 1)), 0)} DMG\""
+      },
+      {
+        "match": "shield",
+        "slots": [
+          "off"
+        ],
+        "all": false,
+        "icon": "shield",
+        "summary": "\"{sum(tag('AC', material, enchant))} {signed(sum(tag('DR', material, enchant) + at(gem, 1)))}\""
+      },
+      {
+        "match": "body",
+        "slots": [
+          "armor"
+        ],
+        "all": false,
+        "icon": "shirt",
+        "summary": "\"{sum(tag('AC', material, enchant))} {signed(sum(tag('DR', material, enchant) + at(gem, 1)))}\""
+      },
+      {
+        "match": "cape",
+        "slots": [
+          "cape"
+        ],
+        "all": false,
+        "icon": "wind"
+      }
+    ],
+    "mappings": [
+      {
+        "target": "equipped",
+        "formula": "names()",
+        "types": []
+      },
+      {
+        "target": "ac",
+        "formula": "\"{sum(tag('AC', material, enchant))} {signed(sum(tag('DR', material, enchant) + at(gem, 1)))}\"",
+        "types": [
+          "body",
+          "shield"
+        ]
+      },
+      {
+        "target": "speed",
+        "formula": "sum(tag('AC', material, enchant))",
+        "types": [
+          "body",
+          "shield"
+        ]
+      },
+      {
+        "target": "resistances",
+        "formula": "merge(resistances)",
+        "types": []
+      }
+    ]
+  },
+  "categoryTabs": [
+    {
+      "name": "Equipment",
+      "categories": "1H, 2H, shield, body, cape"
+    },
+    {
+      "name": "Consumables",
+      "categories": "Consumable, Ingredient"
+    },
+    {
+      "name": "Invocations",
+      "categories": "Invocation"
+    }
+  ],
+  "vaultAccess": {
+    "Jeu": true,
+    "Jeu/Campagne 2": false,
+    "Jeu/Règles 2.0": false,
+    "Jeu/Sessions du Masque": false,
+    "Bestiaire": true
+  },
+  "devices": {
+    "1CjxsLpWzgMDDf7En-YcZRtg": {
+      "token": "1CjxsLpWzgMDDf7En-YcZRtg",
+      "name": "Ryuggo",
+      "characterPath": "Jeu/Sessions du Masque/Joueurs/Dara.md",
+      "lastSeen": 1796809579739
+    }
+  },
+  "session": {
+    "activePlayers": [
+      "Jeu/Sessions du Masque/Joueurs/Dara.md",
+      "Jeu/Sessions du Masque/Joueurs/Arek.md",
+      "Jeu/Sessions du Masque/Joueurs/Léoric.md",
+      "Jeu/Sessions du Masque/Joueurs/Hazdaim.md"
+    ],
+    "modes": [
+      "bank",
+      "town",
+      "stash"
+    ],
+    "merchants": [
+      "Player Hub/Examples/Example merchant.md"
+    ],
+    "stashes": [
+      "Player Hub/Examples/Example stash.md"
+    ],
+    "shops": {
+      "Player Hub/Examples/Example merchant.md": {
+        "stock": [
+          {
+            "name": "Beer",
+            "qty": 6
+          },
+          {
+            "name": "Inn meal",
+            "qty": 10
+          },
+          {
+            "name": "Edible crystal",
+            "qty": 3
+          },
+          {
+            "name": "Travel kit",
+            "qty": 2
+          },
+          {
+            "name": "Bag",
+            "qty": 3
+          }
+        ],
+        "purse": 200000
+      }
+    },
+    "haggle": false,
+    "haggled": {}
+  }
+}

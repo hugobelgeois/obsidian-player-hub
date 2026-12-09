@@ -1,0 +1,93 @@
+{
+  "rulesetPath": "Player Hub/ruleset.yaml",
+  "playersFolder": "Jeu/Sessions du Masque/Joueurs",
+  "includeSubfolders": false,
+  "ignoreNames": "Template",
+  "objectFolder": "Object",
+  "logPath": "Player Hub/Inventory log.md",
+  "port": 8787,
+  "autoStartServer": false,
+  "templates": [
+    {
+      "id": "4iw3vmt0",
+      "name": "Character",
+      "folder": "Jeu/Sessions du Masque/Joueurs",
+      "subfolders": false,
+      "visibility": "own",
+      "icon": "user",
+      "inBar": true,
+      "tabLevel": 2,
+      "otherTitles": "tab",
+      "rules": [
+        {
+          "match": "Inventaire",
+          "display": "tab",
+          "type": "inventory"
+        }
+      ]
+    }
+  ],
+  "vaultAccess": {
+    "Jeu": true,
+    "Jeu/Campagne 2": false,
+    "Jeu/Règles 2.0": false,
+    "Jeu/Sessions du Masque": false,
+    "Bestiaire": true
+  },
+  "devices": {
+    "1CjxsLpWzgMDDf7En-YcZRtg": {
+      "token": "1CjxsLpWzgMDDf7En-YcZRtg",
+      "name": "Ryuggo",
+      "characterPath": "Jeu/Sessions du Masque/Joueurs/Arek.md",
+      "lastSeen": 1796747612724
+    }
+  },
+  "session": {
+    "activePlayers": [
+      "Jeu/Sessions du Masque/Joueurs/Dara.md",
+      "Jeu/Sessions du Masque/Joueurs/Arek.md",
+      "Jeu/Sessions du Masque/Joueurs/Léoric.md",
+      "Jeu/Sessions du Masque/Joueurs/Hazdaim.md"
+    ],
+    "modes": [
+      "stash",
+      "town",
+      "bank"
+    ],
+    "merchants": [
+      "Player Hub/Examples/Example merchant.md"
+    ],
+    "stashes": [
+      "Player Hub/Examples/Example stash.md"
+    ],
+    "shops": {
+      "Player Hub/Examples/Example merchant.md": {
+        "stock": [
+          {
+            "name": "Beer",
+            "qty": 6
+          },
+          {
+            "name": "Inn meal",
+            "qty": 10
+          },
+          {
+            "name": "Edible crystal",
+            "qty": 3
+          },
+          {
+            "name": "Travel kit",
+            "qty": 2
+          },
+          {
+            "name": "Bag",
+            "qty": 3
+          }
+        ],
+        "purse": 200000
+      }
+    },
+    "haggle": false,
+    "haggled": {}
+  }
+}

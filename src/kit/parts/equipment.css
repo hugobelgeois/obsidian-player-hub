@@ -1,0 +1,10 @@
+.ph-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px; min-height: 64px; gap: 4px; transition: background 0.15s, border-color 0.15s, opacity 0.15s; }
+.ph-slot.filled { border-style: solid; background: var(--background-secondary); }
+.ph-slot.shared .ph-slot-item { opacity: 0.6; }
+.ph-slot-name { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); }
+.ph-slot-item { font-weight: 600; font-size: 15px; color: var(--text-normal); overflow-wrap: anywhere; gap: 2px; }
+.ph-slot-label { gap: 0; flex-wrap: nowrap; }
+.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }
+.ph-type-icon svg { width: 16px; height: 16px; }
+.ph-summary { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 12px; color: var(--text-accent); }
+.ph-slot .ph-empty { padding: 0; text-align: left; font-style: italic; font-size: 14px; color: var(--text-faint); }

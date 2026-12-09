@@ -240,7 +240,13 @@ data: ${JSON.stringify({ paths })}
       if (!(f instanceof TFile) || f.extension !== "md" || !this.hub.isVisible(path)) return this.json(res, 403, { error: "This note is not shared." });
       return this.json(res, 200, { path, title: f.basename, ...(await this.pages.note(path, fileUrl, resolveLink)) });
     }
-    if (req.method === "GET" && p === "/api/file") return this.file(res, url.searchParams.get("p") ?? "");
+    if (req.method === "GET" && p === "/api/file") {
+      // By path, or by a link as written in a note (e.g. a statblock's image field).
+      const link = url.searchParams.get("l");
+      if (link === null) return this.file(res, url.searchParams.get("p") ?? "");
+      const dest = this.hub.app.metadataCache.getFirstLinkpathDest(link.split("|")[0].split("#")[0].trim(), url.searchParams.get("from") ?? "");
+      return this.file(res, dest?.path ?? "");
+    }
     // An action of the settings (Settings → Scripts → Actions), run for this player.
     if (req.method === "POST" && p === "/api/call") {
       const body = await this.body(req);

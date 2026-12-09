@@ -1,5 +1,7 @@
 import type { ScriptDef, SwitchDef } from "./scripts/api";
-import { DEFAULT_SWITCHES, PART_STARTERS, kitScripts } from "./kit";
+import { DEFAULT_SWITCHES, kitScripts } from "./kit";
+import { defaultTabLayout } from "./kit/layouts";
+import type { TabLayout } from "./layout/model";
 
 export interface Device {
   token: string;
@@ -19,64 +21,15 @@ export interface SessionState {
 /** Whether a title of a page note is a tab. ("inside": older versions only, read as "tab".) */
 export type TabDisplay = "tab" | "hidden" | "inside";
 
-/**
- * A part of a layout: a script run on the phone to draw a piece of a tab (see PartHost.svelte for `ctx`).
- * It belongs to its layout; to reuse one, copy it into another layout.
- */
-export interface LayoutPart {
-  id: string;
-  name: string;
-  /** The script: JavaScript run with `ctx` (it may `await`). */
-  code: string;
-  /** Instead of `code`: a .js file of the vault. */
-  file?: string;
-  /** What it is a copy of (a starter or another part): a layout holds each only once; "Reset" uses it. */
-  origin?: string;
-}
-
-export { PART_STARTERS };
-
-/** Code of a new empty part. */
-export const EMPTY_PART_CODE = [
-  "// ctx.el is this part's element; ctx.h(tag, props, ...children) makes elements.",
-  "// ctx.html / ctx.markdown: the tab's text. await ctx.get(action, args): what an action returns.",
-  "const { h } = ctx;",
-  'ctx.el.append(h("div", { class: "ph-card" }, h("div", { class: "ph-section-title", text: "Hello" })));',
-  "",
-].join("\n");
-
-export const newPartId = () => Math.random().toString(36).slice(2, 10);
-
-/** A new part copied from a starter. */
-export function partFromStarter(id: string): LayoutPart {
-  const st = PART_STARTERS.find((x) => x.id === id);
-  if (!st) return { id: newPartId(), name: "New part", code: EMPTY_PART_CODE };
-  return { id: newPartId(), name: st.name, code: st.code, origin: st.id };
-}
-
-/** How a tab looks on the phone: its parts, top to bottom. A tab with no layout shows its text as in the vault. */
-export interface TabLayout {
-  id: string;
-  name: string;
-  parts: LayoutPart[];
-}
-
-/** Fixed ids so the defaults are the same on every install. */
-const starter = (id: string, layout: string): LayoutPart => ({ ...partFromStarter(id), id: `${layout}-${id}` });
-export const DEFAULT_LAYOUTS: TabLayout[] = [
-  { id: "player", name: "Player", parts: [starter("text", "player")] },
-  { id: "inventory", name: "Inventory", parts: ["equipment", "bag", "places", "text"].map((id) => starter(id, "inventory")) },
-];
+export type { LayoutElement, LayoutPart, TabLayout } from "./layout/model";
 
 /** A rule for the titles of a template's notes. */
 export interface TabRule {
   /** Title text (accent and case insensitive), "/regex/", or "" for the top of the note. */
   match: string;
   display: TabDisplay;
-  /** Id of the tab's layout (none: its text as in the vault). */
-  layout?: string;
-  /** Text players see instead of the title. */
-  label?: string;
+  /** What the tab shows on the phone (none: its text as in the vault). */
+  layout?: TabLayout;
 }
 
 /** A folder whose notes are pages on the phone. */
@@ -122,8 +75,8 @@ export function newPlayerTemplate(folder = ""): PageTemplate {
     icon: "user",
     player: true,
     rules: [
-      { match: "", display: "tab", layout: "player" },
-      { match: "Inventory", display: "tab", layout: "inventory" },
+      { match: "", display: "tab", layout: defaultTabLayout("player") },
+      { match: "Inventory", display: "tab", layout: defaultTabLayout("inventory") },
     ],
   };
 }
@@ -149,8 +102,6 @@ export interface HubSettings {
   /** Phone: dice text in notes ("1d8+5") can be tapped to roll it. */
   diceInText: boolean;
   templates: PageTemplate[];
-  /** Tab layouts the page templates use. */
-  layouts: TabLayout[];
   scripts: ScriptSettings;
   /** Switches of the DM view's Session tab. */
   switches: SwitchDef[];
@@ -174,7 +125,6 @@ export function defaultSettings(): HubSettings {
     sessionTabOnStart: false,
     diceInText: true,
     templates: [],
-    layouts: structuredClone(DEFAULT_LAYOUTS),
     scripts: kitScripts(),
     switches: structuredClone(DEFAULT_SWITCHES),
     state: {},

@@ -3,6 +3,7 @@ import type { Hub } from "../hub";
 import { findBlocks, findSection, headings } from "../vault/markdown";
 import { dropLive, renderMarkdownToHtml, type LinkResolver, type RenderedHtml } from "../render/html";
 import type { PageTemplate } from "../settings";
+import { allElements, type LayoutPart } from "../layout/model";
 import { planTabs, tabMarkdown, titlesIn, type TabPlan } from "./tabs";
 
 /** A note the phone can open as a page. */
@@ -39,13 +40,8 @@ export interface HtmlPayload extends RenderedHtml {
   kind: "html";
 }
 
-/** A part of a layout as the phone runs it. */
-export interface PartView {
-  id: string;
-  name: string;
-  /** The script (from the settings or its vault file). */
-  code: string;
-}
+/** A part of a layout as the phone draws it: script elements' vault files already read into `script`. */
+export type PartView = LayoutPart;
 
 /** A tab drawn by its layout's parts. */
 export interface LayoutPayload {
@@ -136,7 +132,7 @@ export class Pages {
   private async tabsOf(path: string, t: PageTemplate): Promise<{ text: string; tabs: TabPlan[] }> {
     const f = this.hub.file(path);
     const text = await this.hub.app.vault.cachedRead(f);
-    return { text, tabs: planTabs(text, t, f.basename, this.hub.settings.layouts) };
+    return { text, tabs: planTabs(text, t, f.basename) };
   }
 
   /**
@@ -163,15 +159,15 @@ export class Pages {
       const vault = this.hub.app.vault;
       const parts: PartView[] = [];
       for (const p of layout.parts) {
-        let code = p.code;
-        if (p.file) {
-          const f = vault.getAbstractFileByPath(p.file);
-          if (!(f instanceof TFile)) continue;
-          code = await vault.cachedRead(f);
+        const part = structuredClone(p);
+        for (const e of allElements(part.elements ?? [])) {
+          if (e.type !== "script" || !e.file) continue;
+          const f = vault.getAbstractFileByPath(e.file);
+          e.script = f instanceof TFile ? await vault.cachedRead(f) : `throw new Error(${JSON.stringify(`No file ${e.file}`)});`;
         }
-        parts.push({ id: p.id, name: p.name, code });
+        parts.push(part);
       }
-      // Every part gets the same things; what it does with them is up to its script.
+      // Every part gets the same things; its data source and scripts say what it does with them.
       content = {
         kind: "layout",
         parts,
@@ -195,7 +191,7 @@ export class Pages {
     if (!t) throw new Error("This page is not shared.");
     let conflict = false;
     await this.hub.app.vault.process(this.hub.file(path), (text) => {
-      const tab = planTabs(text, t, "", this.hub.settings.layouts).find((x) => x.id === tabId);
+      const tab = planTabs(text, t, "").find((x) => x.id === tabId);
       if (!tab?.layout?.parts.length) throw new Error("This tab no longer exists.");
       const cur = text.slice(tab.bodyStart, tab.bodyEnd);
       if (cur === next) return text;
@@ -212,7 +208,9 @@ export class Pages {
 
   /** Whether a vault path is the script file of a part (its changes reload the phones). */
   isScript(path: string): boolean {
-    return this.hub.settings.layouts.some((l) => l.parts.some((p) => p.file === path));
+    return this.hub.settings.templates.some((t) =>
+      t.rules.some((r) => r.layout?.parts.some((p) => [...allElements(p.elements ?? [])].some((e) => e.type === "script" && e.file === path))),
+    );
   }
 
   /** A whole vault note for the vault browser (visibility is checked by the caller). */

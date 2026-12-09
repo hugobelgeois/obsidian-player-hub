@@ -1,7 +1,9 @@
 import { Notice, PluginSettingTab, Setting, TFile, TFolder, normalizePath, setIcon, type App, type Plugin } from "obsidian";
 import { IconSuggestModal } from "./IconSuggestModal";
 import type { Pages } from "../pages/registry";
-import { EMPTY_PART_CODE, PART_STARTERS, newPartId, newTemplate, partFromStarter, type LayoutPart, type PageTemplate, type TabLayout, type TabRule } from "../settings";
+import { newTemplate, type PageTemplate, type TabLayout, type TabRule } from "../settings";
+import { newId } from "../layout/model";
+import { LayoutEditor } from "./LayoutEditor";
 import { matchRule } from "../pages/tabs";
 import { normHeading } from "../vault/markdown";
 import { sortChildren, type Hub } from "../hub";
@@ -153,9 +155,8 @@ export class HubSettingsTab extends PluginSettingTab {
       .setName("Phone pages")
       .setHeading()
       .setDesc(
-        "Each template takes the notes of a folder as pages. Their titles (## by default) are the tabs of the page; players swipe between them. Each title can be hidden or given a layout (below). Templates with an icon are in the bottom bar, in this order. The player page holds the character notes.",
+        "Each template takes the notes of a folder as pages. Their titles (## by default) are the tabs of the page; players swipe between them. Each title can be hidden, or given a layout (Edit) that says what the tab shows. Templates with an icon are in the bottom bar, in this order. The player page holds the character notes.",
       );
-    this.section(el, "layouts", "Tab layouts", (b) => this.drawLayouts(b), true);
     const box = el.createDiv();
     const changed = async (redraw = false) => {
       await this.hub.saveSettings();
@@ -296,7 +297,7 @@ export class HubSettingsTab extends PluginSettingTab {
       );
     new Setting(card)
       .setName("Tabs")
-      .setDesc("Every title of this level in the template's notes is a tab, found by itself below. Hide a title, or give its tab a layout; without one, the tab shows its text as in the vault.")
+      .setDesc("Every title of this level in the template's notes is a tab, found by itself below. Hide a title, or edit its tab's layout; without one, the tab shows its text as in the vault.")
       .addDropdown((d) =>
         d
           .addOptions({ "1": "#", "2": "##", "3": "###" })
@@ -319,24 +320,15 @@ export class HubSettingsTab extends PluginSettingTab {
 
   private openSections = new Set<string>();
 
-  /** A collapsible part of a template card. */
-  private section(card: HTMLElement, id: string, title: string, fill: (box: HTMLElement) => void, wide = false) {
-    const d = card.createEl("details", { cls: "player-hub-template-section" + (wide ? " is-wide" : "") });
-    d.open = this.openSections.has(id);
-    d.ontoggle = () => (d.open ? this.openSections.add(id) : this.openSections.delete(id));
-    d.createEl("summary", { text: title });
-    fill(d.createDiv());
-  }
-
   /**
    * One row per title found in the template's notes (and the top of the note): visible or hidden,
-   * its layout, and the label players see. Rules for titles no note has any more can be deleted.
+   * and its layout (Edit opens the layout editor). Rules for titles no note has any more can be deleted.
    */
   private drawTabRows(box: HTMLElement, t: PageTemplate, found: { title: string; count: number; of: number }[], changed: (redraw?: boolean) => Promise<void>) {
-    const layouts = this.hub.settings.layouts;
     /** The rule set for exactly this title (rules written with a /regex/ are kept but not shown per title). */
     const ruleOf = (title: string) => t.rules.find((r) => normHeading(r.match) === normHeading(title));
-    const edit = async (title: string, change: (r: TabRule) => void) => {
+    /** Changes the title's rule (made when needed); a rule that changes nothing is dropped. */
+    const edit = (title: string, change: (r: TabRule) => void) => {
       let r = ruleOf(title);
       if (!r) {
         r = { match: title, display: "tab" };
@@ -344,38 +336,61 @@ export class HubSettingsTab extends PluginSettingTab {
         t.rules.unshift(r);
       }
       change(r);
-      // A rule that changes nothing is dropped.
-      if (r.display !== "hidden" && !r.layout && !r.label) t.rules = t.rules.filter((x) => x !== r);
-      await changed();
+      if (r.layout && !r.layout.parts.length) delete r.layout;
+      if (r.display !== "hidden" && !r.layout) t.rules = t.rules.filter((x) => x !== r);
+    };
+    /** Layouts of every other tab of every template, to copy parts from. */
+    const others = (title: string) => {
+      const out: { label: string; layout: TabLayout }[] = [];
+      for (const tt of this.hub.settings.templates)
+        for (const r of tt.rules)
+          if (r.layout?.parts.length && !(tt === t && normHeading(r.match) === normHeading(title))) out.push({ label: `${tt.name} → ${r.match || "Top of the note"}`, layout: r.layout });
+      return out;
+    };
+    const openEditor = (title: string) => {
+      const layout: TabLayout = ruleOf(title)?.layout ?? { parts: [] };
+      new LayoutEditor(this.app, {
+        title: `${t.name} → ${title || "Top of the note"}`,
+        layout,
+        others: others(title),
+        actions: this.hub.settings.scripts.actions.map((a) => a.name).filter(Boolean),
+        onChange: () => {
+          edit(title, (r) => (r.layout = layout));
+          this.saveSoon();
+        },
+        onDone: () => void changed(true),
+      }).open();
     };
     const row = (title: string, desc: string, gone = false) => {
       const r = ruleOf(title) ?? (title === "" ? undefined : matchRule(t.rules, title));
       const visible = r?.display !== "hidden";
+      const parts = r?.layout?.parts ?? [];
       const s = new Setting(box)
         .setClass("player-hub-tab-row")
         .setName(title === "" ? "Top of the note" : title)
-        .setDesc(desc);
+        .setDesc([desc, parts.length ? `Layout: ${parts.map((p) => p.name || "(unnamed)").join(" · ")}` : "As in the vault"].filter(Boolean).join(" — "));
       if (!visible) s.settingEl.addClass("is-hidden");
       s.addToggle((x) =>
         x
           .setTooltip("Visible")
           .setValue(visible)
           .onChange(async (v) => {
-            await edit(title, (rr) => (rr.display = v ? "tab" : "hidden"));
+            edit(title, (rr) => (rr.display = v ? "tab" : "hidden"));
+            await changed();
             s.settingEl.toggleClass("is-hidden", !v);
           }),
       );
-      s.addDropdown((d) => {
-        d.addOption("", "As in the vault");
-        for (const l of layouts) d.addOption(l.id, l.name || "(unnamed layout)");
-        if (r?.layout && !layouts.some((l) => l.id === r.layout)) d.addOption(r.layout, "(deleted layout)");
-        d.setValue(r?.layout ?? "").onChange((v) => void edit(title, (rr) => (rr.layout = v || undefined)));
-      });
-      s.addText((x) =>
-        x
-          .setPlaceholder("Label")
-          .setValue(r?.label ?? "")
-          .onChange((v) => void edit(title, (rr) => (rr.label = v.trim() || undefined))),
+      s.addButton((b) => b.setButtonText("Edit").setTooltip("Edit what this tab shows on the phone").onClick(() => openEditor(title)));
+      s.addExtraButton((b) =>
+        b
+          .setIcon("eraser")
+          .setTooltip("Remove the layout: the tab shows its text as in the vault")
+          .setDisabled(!parts.length)
+          .onClick(async () => {
+            if (!window.confirm(`Remove the layout of "${title || "Top of the note"}"? The tab will show its text as in the vault.`)) return;
+            edit(title, (rr) => delete rr.layout);
+            await changed(true);
+          }),
       );
       if (gone)
         s.addExtraButton((b) =>
@@ -416,168 +431,6 @@ export class HubSettingsTab extends PluginSettingTab {
     sum.createSpan({ cls: "player-hub-fold-title", text: title });
     sum.createSpan({ cls: "player-hub-fold-desc", text: desc });
     return fold.createDiv({ cls: "player-hub-fold-body" });
-  }
-
-  /** Tab layouts, shared by every page template: each is a list of parts (scripts), top to bottom. */
-  private drawLayouts(el: HTMLElement) {
-    const s = this.hub.settings;
-    const changed = async (redraw = false) => {
-      await this.hub.saveSettings();
-      this.hub.trigger("session");
-      if (redraw) this.display();
-    };
-    el.createDiv({
-      cls: "setting-item-description",
-      text: "What a tab shows on the phone: its parts, stacked top to bottom. Each part is a script you can change. Start one from an example, from a part of another layout, or from nothing. A tab without a layout shows its text as in the vault.",
-    });
-    s.layouts.forEach((l, i) => {
-      const used = s.templates.filter((t) => t.rules.some((r) => r.layout === l.id)).map((t) => t.name);
-      const desc = (l.parts.length ? l.parts.map((p) => p.name || "(unnamed part)").join(" · ") : "No parts") + (used.length ? ` — used by ${used.join(", ")}` : "");
-      const card = this.card(el, "player-hub-layout", `layout:${l.id}`, l.name || "(unnamed layout)", desc);
-      new Setting(card)
-        .setName("Name")
-        .addText((x) =>
-          x
-            .setPlaceholder("Layout name")
-            .setValue(l.name)
-            .onChange((v) => {
-              l.name = v.trim();
-              this.saveSoon();
-            }),
-        )
-        .addExtraButton((b) =>
-          b
-            .setIcon("trash")
-            .setTooltip(used.length ? `Delete (used by ${used.join(", ")}: those tabs will show as in the vault)` : "Delete this layout")
-            .onClick(async () => {
-              s.layouts.splice(i, 1);
-              await changed(true);
-            }),
-        );
-      this.drawLayoutParts(card.createDiv({ cls: "player-hub-parts" }), l, changed);
-    });
-    new Setting(el).addButton((b) =>
-      b.setButtonText("Add a layout").onClick(async () => {
-        const id = newPartId();
-        s.layouts.push({ id, name: "New layout", parts: [] });
-        this.openSections.add(`layout:${id}`);
-        await changed(true);
-      }),
-    );
-  }
-
-  /** The parts of a layout: each a script, with its order; a part is in a layout only once. */
-  private drawLayoutParts(box: HTMLElement, l: TabLayout, changed: (redraw?: boolean) => Promise<void>) {
-    const s = this.hub.settings;
-    /** What a part is a copy of (itself for one written from nothing). */
-    const kin = (p: LayoutPart) => p.origin ?? p.id;
-    const draw = () => {
-      box.empty();
-      l.parts.forEach((p, i) => {
-        const starter = PART_STARTERS.find((x) => x.id === p.origin);
-        const body = this.card(box, "player-hub-part", `part:${l.id}:${p.id}`, p.name || "(unnamed part)", p.file ? `File: ${p.file}` : starter && starter.code === p.code ? "Example, unchanged" : "Script");
-        new Setting(body)
-          .setName("Name")
-          .addText((x) =>
-            x.setValue(p.name).onChange((v) => {
-              p.name = v.trim();
-              this.saveSoon();
-            }),
-          )
-          .addExtraButton((b) =>
-            b
-              .setIcon("arrow-up")
-              .setTooltip("Move up")
-              .setDisabled(i === 0)
-              .onClick(async () => {
-                [l.parts[i - 1], l.parts[i]] = [l.parts[i], l.parts[i - 1]];
-                await changed();
-                draw();
-              }),
-          )
-          .addExtraButton((b) =>
-            b
-              .setIcon("arrow-down")
-              .setTooltip("Move down")
-              .setDisabled(i === l.parts.length - 1)
-              .onClick(async () => {
-                [l.parts[i + 1], l.parts[i]] = [l.parts[i], l.parts[i + 1]];
-                await changed();
-                draw();
-              }),
-          )
-          .addExtraButton((b) =>
-            b
-              .setIcon("rotate-ccw")
-              .setTooltip(starter ? `Reset the code to the "${starter.name}" example` : "Only parts started from an example can be reset")
-              .setDisabled(!starter || starter.code === p.code)
-              .onClick(async () => {
-                if (!starter) return;
-                p.code = starter.code;
-                await changed();
-                draw();
-              }),
-          )
-          .addExtraButton((b) =>
-            b
-              .setIcon("trash")
-              .setTooltip("Remove this part")
-              .onClick(async () => {
-                l.parts.splice(i, 1);
-                await changed();
-                draw();
-              }),
-          );
-        new Setting(body)
-          .setName("Vault file")
-          .setDesc("Optional: run a .js file of the vault instead of the code below (to edit it in your own editor).")
-          .addText((x) => {
-            const bad = () => !!p.file && !(this.app.vault.getAbstractFileByPath(p.file) instanceof TFile);
-            x.setPlaceholder("Scripts/part.js")
-              .setValue(p.file ?? "")
-              .onChange((v) => {
-                p.file = v.trim() ? normalizePath(v.trim()) : undefined;
-                x.inputEl.toggleClass("player-hub-invalid", bad());
-                code.disabled = !!p.file;
-                this.saveSoon();
-              });
-            x.inputEl.toggleClass("player-hub-invalid", bad());
-          });
-        const code = this.codeBox(body, p.code, !!p.file, (v) => {
-          p.code = v;
-          this.saveSoon();
-        });
-      });
-      if (!l.parts.length) box.createDiv({ cls: "player-hub-muted", text: "No parts: the tab is empty on the phone." });
-
-      // New parts: from nothing, an example, or a copy of another layout's part. Each only once here.
-      const here = new Set(l.parts.map(kin));
-      new Setting(box).setName("Add a part").addDropdown((d) => {
-        d.addOption("", "Choose…");
-        d.addOption("new", "Empty part");
-        for (const st of PART_STARTERS) if (!here.has(st.id)) d.addOption(`starter:${st.id}`, `Example: ${st.name}`);
-        for (const other of s.layouts)
-          if (other !== l)
-            for (const p of other.parts) if (!here.has(kin(p))) d.addOption(`copy:${other.id}:${p.id}`, `Copy of ${p.name || "(unnamed part)"} (from ${other.name || "(unnamed layout)"})`);
-        d.onChange(async (v) => {
-          if (!v) return;
-          let part: LayoutPart;
-          if (v === "new") part = { id: newPartId(), name: "New part", code: EMPTY_PART_CODE };
-          else if (v.startsWith("starter:")) part = partFromStarter(v.slice(8));
-          else {
-            const [, lid, pid] = v.split(":");
-            const src = s.layouts.find((x) => x.id === lid)?.parts.find((x) => x.id === pid);
-            if (!src) return;
-            part = { ...structuredClone(src), id: newPartId(), origin: kin(src) };
-          }
-          l.parts.push(part);
-          this.openSections.add(`part:${l.id}:${part.id}`);
-          await changed();
-          draw();
-        });
-      });
-    };
-    draw();
   }
 
   /** A code field (Tab indents). */
@@ -706,7 +559,7 @@ export class HubSettingsTab extends PluginSettingTab {
         for (const d of list) dd.addOption(`copy:${d.id}`, `Copy of ${d.name || "(unnamed)"}`);
         dd.onChange(async (v) => {
           if (!v) return;
-          const id = newPartId();
+          const id = newId();
           let def: ScriptDef;
           if (v === "new") def = { id, name: kind === "blocks" ? "my-block" : "new", code: EMPTY_SCRIPT[kind] };
           else if (v.startsWith("starter:")) {

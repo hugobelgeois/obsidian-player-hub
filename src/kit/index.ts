@@ -42,10 +42,6 @@ import B_CONTAINER from "./blocks/container.ts?script";
 import B_MERCHANT from "./blocks/merchant.ts?script";
 import B_LOOT from "./blocks/loot.ts?script";
 
-import TEXT_PART from "./parts/text.js?raw";
-import EQUIPMENT_PART from "./parts/equipment.js?raw";
-import BAG_PART from "./parts/bag.js?raw";
-import PLACES_PART from "./parts/places.js?raw";
 
 /** A starter: its id is also the `origin` of the scripts made from it. */
 export type Starter = Required<Pick<ScriptDef, "id" | "name" | "desc" | "code">>;
@@ -93,14 +89,6 @@ export const BLOCK_STARTERS: Starter[] = [
   s("container", "inventory, bank, stash", "Inventory, bank and stash blocks: purse, capacity and items.", B_CONTAINER),
   s("merchant", "merchant", "Merchant blocks: stock and prices; opens and restocks the shop.", B_MERCHANT),
   s("loot", "loot", "Loot tables: chances, and rolling for the active players.", B_LOOT),
-];
-
-/** Phone part starters (see PartHost.svelte for `ctx`). */
-export const PART_STARTERS: Starter[] = [
-  s("text", "Text", "The tab's text, as in the vault (its buttons and checkboxes work on the player's own note).", TEXT_PART),
-  s("equipment", "Equipment slots", "The equipped items, by slot.", EQUIPMENT_PART),
-  s("bag", "Bag", "The player's inventory: purse, capacity and items.", BAG_PART),
-  s("places", "Bank, stashes and shops", "What the DM opened, one at a time.", PLACES_PART),
 ];
 
 /** The session switches the kit's scripts read (DM view → Session). */

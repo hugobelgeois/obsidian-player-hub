@@ -25,59 +25,505 @@
         {
           "match": "Personnage",
           "display": "tab",
-          "layout": "player"
+          "layout": {
+            "parts": [
+              {
+                "id": "vnq753w8",
+                "name": "Text",
+                "source": "none",
+                "origin": "text",
+                "elements": [
+                  {
+                    "id": "text-1",
+                    "type": "note"
+                  }
+                ]
+              }
+            ]
+          }
         },
         {
           "match": "Inventaire",
           "display": "tab",
-          "layout": "inventory"
+          "layout": {
+            "parts": [
+              {
+                "id": "lpncc8ex",
+                "name": "Equipment",
+                "origin": "equipment",
+                "source": "action",
+                "action": "inventory",
+                "ownOnly": true,
+                "when": "equipment",
+                "setup": "// Equipment: what its elements' scripts use (ctx.part.…): the sheet of an equipped item, equipping.\n// ctx.data is what the \"inventory\" action returns; its slots come from EQUIPMENT.slots of the \"config\" library.\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst slotName = (id) => ((data.equipment || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (to, it) => (qty) => ctx.call(\"move\", { from: me.loc, to, index: it.index, key: it.key, qty });\n\nreturn {\n  /** The sheet of an equipped item, tapped in slot `inSlot`. */\n  select(it, inSlot) {\n    const actions = [];\n    if (it.inSlots.length > 1) actions.push({ label: \"Unequip (\" + slotName(inSlot) + \")\", run: () => unequip(it, inSlot) });\n    actions.push({ label: \"Unequip (\" + slotNames(it.inSlots) + \")\", run: () => unequip(it) });\n    for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s, inSlot) });\n    if (data.others.length)\n      actions.push({\n        label: \"Give…\",\n        withQty: true,\n        run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move({ kind: \"inventory\", path }, it)(qty) }),\n      });\n    if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(data.bank.loc, it) });\n    for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(s.loc, it) });\n    for (const shop of data.shops) {\n      const p = shop.sell[it.index];\n      if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n    }\n    itemSheet({ item: it, actions, maxQty: it.qty, subtitle: \"Equipped: \" + slotNames(it.inSlots) });\n  },\n\n  /** The item in a slot, as a one-entry list (empty when the slot is free). */\n  inSlot: (slot) => (slot.item === null ? [] : [me.items[slot.item]]),\n\n  /** Items from the bag or another slot that fit in `slot`. */\n  accepts: (slot, src) => !!src.item && (src.from === \"bag\" || src.from === \"slot\") && src.item.slots.includes(slot.id) && !src.item.inSlots.includes(slot.id),\n  dropped: (slot, src) => equip(src.item, slot.id, src.slot),\n};\n",
+                "css": ".ph-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px; min-height: 64px; gap: 4px; transition: background 0.15s, border-color 0.15s, opacity 0.15s; }\n.ph-slot.filled { border-style: solid; background: var(--background-secondary); }\n.ph-slot.shared .ph-slot-item { opacity: 0.6; }\n.ph-slot-name { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); }\n.ph-slot-item { font-weight: 600; font-size: 15px; color: var(--text-normal); overflow-wrap: anywhere; gap: 2px; }\n.ph-slot-label { gap: 0; flex-wrap: nowrap; }\n.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }\n.ph-type-icon svg { width: 16px; height: 16px; }\n.ph-summary { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 12px; color: var(--text-accent); }\n.ph-slot .ph-empty { padding: 0; text-align: left; font-style: italic; font-size: 14px; color: var(--text-faint); }\n",
+                "elements": [
+                  {
+                    "id": "equipment-9",
+                    "type": "list",
+                    "label": "Equipment",
+                    "style": "card",
+                    "path": "equipment",
+                    "layout": "grid",
+                    "empty": "",
+                    "children": [
+                      {
+                        "id": "equipment-8",
+                        "type": "group",
+                        "style": "ph-slot{item.item !== null ? ' filled' : ''}{item.shared ? ' shared' : ''}",
+                        "script": "// Items from the bag or another slot that fit here.\nconst slot = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(slot, src), drop: (src) => ctx.part.dropped(slot, src) });",
+                        "children": [
+                          {
+                            "id": "equipment-1",
+                            "type": "text",
+                            "label": "{item.name}",
+                            "style": "ph-slot-name"
+                          },
+                          {
+                            "id": "equipment-7",
+                            "type": "list",
+                            "path": "part.inSlot(item)",
+                            "layout": "stack",
+                            "empty": "Empty",
+                            "children": [
+                              {
+                                "id": "equipment-6",
+                                "type": "group",
+                                "style": "ph-slot-item",
+                                "script": "// Tap: the item's sheet. Hold: drag it to another slot or to the bag.\nctx.tap(() => ctx.part.select(ctx.item, ctx.parent.id));\nctx.drag({ from: \"slot\", item: ctx.item, slot: ctx.parent.id }, ctx.item.name);",
+                                "children": [
+                                  {
+                                    "id": "equipment-4",
+                                    "type": "row",
+                                    "style": "ph-slot-label",
+                                    "children": [
+                                      {
+                                        "id": "equipment-2",
+                                        "type": "icon",
+                                        "path": "item.icon",
+                                        "style": "ph-type-icon"
+                                      },
+                                      {
+                                        "id": "equipment-3",
+                                        "type": "text",
+                                        "label": "{item.name}"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "equipment-5",
+                                    "type": "text",
+                                    "label": "{item.summary}",
+                                    "style": "ph-summary",
+                                    "when": "item.summary"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "9wpq87f6",
+                "name": "Bag",
+                "origin": "bag",
+                "source": "action",
+                "action": "inventory",
+                "ownOnly": true,
+                "setup": "// Bag: what its elements' scripts use (ctx.part.…): the item sheet, the coins sheet, equip, move…\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst slots = data.equipment;\nconst slotName = (id) => ((slots || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\n// ---------- actions ----------\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\nreturn {\n  /** The sheet of an item of the bag. */\n  select(it) {\n    const actions = [];\n    if (it.equipped) actions.push({ label: it.inSlots.length ? \"Unequip (\" + slotNames(it.inSlots) + \")\" : \"Unequip\", run: () => unequip(it) });\n    if (!slots) {\n      if (!it.equipped) actions.push({ label: \"Equip\", run: () => equip(it) });\n    } else for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s) });\n    if (data.others.length)\n      actions.push({\n        label: \"Give…\",\n        withQty: true,\n        run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move(me.loc, { kind: \"inventory\", path }, it)(qty) }),\n      });\n    if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(me.loc, data.bank.loc, it) });\n    for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(me.loc, s.loc, it) });\n    for (const shop of data.shops) {\n      const p = shop.sell[it.index];\n      if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n    }\n    itemSheet({ item: it, actions, maxQty: it.qty, subtitle: it.inSlots.length ? \"Equipped: \" + slotNames(it.inSlots) : undefined });\n  },\n\n  /** The coins sheet: give, deposit, put in a stash. */\n  coins() {\n    const targets = [];\n    if (data.others.length) targets.push({ label: \"Give…\", run: async (amount) => ui.pickPlayer({ players: data.others, title: \"Give \" + amount + \" to…\", run: (path) => pay(me.loc, { kind: \"inventory\", path })(amount) }) });\n    if (data.bank) targets.push({ label: \"Deposit in bank\", run: pay(me.loc, data.bank.loc) });\n    for (const s of data.stashes) targets.push({ label: \"Put in \" + s.title, run: pay(me.loc, s.loc) });\n    if (!targets.length) return ctx.toast(\"Nobody to give coins to right now.\");\n    coinSheet(\"Coins\", me.purse, targets);\n  },\n\n  /** \"used (with equipped) unit\" for a capacity { used, all }. */\n  cap(v) {\n    return v ? v.used + (v.all !== v.used ? \" (\" + v.all + \")\" : \"\") + \" \" + data.unit : \"\";\n  },\n\n  /** The capacity of an inventory tab (null: All). */\n  tabCap(tab) {\n    if (tab === null) return me.max !== null || me.used ? this.cap({ used: me.used, all: me.usedAll }) : \"\";\n    return this.cap(me.tabCap && me.tabCap[tab]);\n  },\n\n  /** Dropped on the bag: out of a slot, or out of the bank, a stash or a shop (the source says how). */\n  accepts: (src) => !!src.item && src.from !== \"bag\" && (src.from === \"slot\" || !!src.toBag),\n  dropped: (src) => (src.from === \"slot\" ? unequip(src.item, src.slot) : src.toBag()),\n};\n",
+                "css": ".ph-itembtn { padding: 11px 4px; gap: 10px; flex-wrap: nowrap; }\n.ph-qty { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }\n.ph-name { flex: 1; gap: 0; flex-wrap: nowrap; }\n.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }\n.ph-type-icon svg { width: 16px; height: 16px; }\n.ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }\n",
+                "elements": [
+                  {
+                    "id": "bag-18",
+                    "type": "group",
+                    "script": "// Items dropped on the bag (from a slot, the bank, a stash or a shop).\nctx.drop({ accept: ctx.part.accepts, drop: ctx.part.dropped });",
+                    "children": [
+                      {
+                        "id": "bag-8",
+                        "type": "group",
+                        "label": "Bag",
+                        "style": "card",
+                        "children": [
+                          {
+                            "id": "bag-5",
+                            "type": "row",
+                            "when": "money",
+                            "children": [
+                              {
+                                "id": "bag-3",
+                                "type": "group",
+                                "children": [
+                                  {
+                                    "id": "bag-1",
+                                    "type": "text",
+                                    "label": "Purse",
+                                    "style": "muted"
+                                  },
+                                  {
+                                    "id": "bag-2",
+                                    "type": "text",
+                                    "label": "{me.purse}",
+                                    "style": "big bold"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "bag-4",
+                                "type": "button",
+                                "label": "Coins…",
+                                "style": "end",
+                                "script": "ctx.tap(() => ctx.part.coins());"
+                              }
+                            ]
+                          },
+                          {
+                            "id": "bag-6",
+                            "type": "text",
+                            "label": "{me.used}{me.usedAll !== me.used ? ' (' + me.usedAll + ')' : ''} / {me.max} {unit}",
+                            "style": "muted",
+                            "when": "me.max !== null"
+                          },
+                          {
+                            "id": "bag-7",
+                            "type": "bar",
+                            "path": "me.used",
+                            "max": "me.max",
+                            "when": "me.max !== null"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "bag-17",
+                        "type": "list",
+                        "style": "card",
+                        "path": "me.items",
+                        "filter": "!(equipment && item.inSlots.length)",
+                        "tabsBy": "item.tab",
+                        "tabOrder": "categoryTabs",
+                        "tabAll": true,
+                        "tabInfo": "part.tabCap(tab)",
+                        "empty": "Empty",
+                        "layout": "lines",
+                        "children": [
+                          {
+                            "id": "bag-16",
+                            "type": "row",
+                            "style": "ph-itembtn",
+                            "script": "// Tap: the item's sheet. Hold: drag it to a slot, the bank, a shop…\nctx.tap(() => ctx.part.select(ctx.item));\nctx.drag({ from: \"bag\", item: ctx.item }, ctx.item.name);",
+                            "children": [
+                              {
+                                "id": "bag-9",
+                                "type": "text",
+                                "label": "{item.qty}×",
+                                "style": "ph-qty"
+                              },
+                              {
+                                "id": "bag-12",
+                                "type": "row",
+                                "style": "ph-name",
+                                "children": [
+                                  {
+                                    "id": "bag-10",
+                                    "type": "icon",
+                                    "path": "item.icon",
+                                    "style": "ph-type-icon"
+                                  },
+                                  {
+                                    "id": "bag-11",
+                                    "type": "text",
+                                    "label": "{item.name}"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "bag-13",
+                                "type": "text",
+                                "label": "Equipped",
+                                "style": "tag eq",
+                                "when": "item.equipped && !item.inSlots.length"
+                              },
+                              {
+                                "id": "bag-14",
+                                "type": "text",
+                                "label": "{item.rarity}",
+                                "style": "tag",
+                                "when": "item.rarity"
+                              },
+                              {
+                                "id": "bag-15",
+                                "type": "text",
+                                "label": "{item.summary}",
+                                "style": "ph-summary",
+                                "when": "item.summary"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "gmnaqcd1",
+                "name": "Bank, stashes and shops",
+                "origin": "places",
+                "source": "action",
+                "action": "inventory",
+                "ownOnly": true,
+                "when": "part.places.length",
+                "setup": "// Bank, stashes and shops: what its elements read and their scripts use (ctx.part.…).\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst pct = (r) => Math.round(r * 100) + \"%\";\n\n// What the DM opened, one list: { id, label, kind, stored (bank or stash) or shop }.\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", kind: \"bank\", stored: data.bank, shop: null });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, kind: \"stash\", stored: c, shop: null });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, kind: \"shop\", stored: null, shop });\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\n/** One unit goes at once; for a stack, the sheet asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const actions =\n    it.price && max > 0 ? [{ label: \"Buy (\" + it.price + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty }) }] : [];\n  itemSheet({\n    item: it,\n    maxQty: Math.max(1, max),\n    subtitle: !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\",\n    actions,\n  });\n}\n\nreturn {\n  places,\n\n  /** The items of a place: stored ones, or a shop's stock. */\n  items: (place) => (place.stored ? place.stored.items : place.shop.stock),\n\n  /** Tapped item of a place. */\n  select(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    itemSheet({ item: it, maxQty: it.qty, actions: [{ label: \"Take\", cta: true, withQty: true, run: move(place.stored.loc, me.loc, it) }] });\n  },\n\n  /** Dropped on the bag. */\n  toBag(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  /** Take coins from a bank (withdraw, with its fee) or a stash. */\n  coins(place) {\n    const c = place.stored;\n    const bank = c.loc.kind === \"bank\";\n    const note = bank && data.bankFee > 0 ? \"Withdrawal fee: \" + pct(data.bankFee) + \".\" : undefined;\n    coinSheet(bank ? \"Withdraw\" : \"Take from \" + c.title, c.purse, [{ label: bank ? \"Withdraw\" : \"Take\", note, run: pay(c.loc, me.loc) }]);\n  },\n\n  haggle: (place) => ctx.call(\"haggle\", { merchant: place.shop.path }).catch(() => {}),\n\n  /** From the bag or a slot: put in a bank or stash, or sell to a shop. */\n  accepts(place, src) {\n    if (!src.item || (src.from !== \"bag\" && src.from !== \"slot\")) return false;\n    return place.shop ? !!place.shop.sell[src.item.index] : true;\n  },\n  dropped(place, src) {\n    const it = src.item;\n    if (!place.shop) return withQty(it, \"Put in \" + place.label, move(me.loc, place.stored.loc, it));\n    const shop = place.shop;\n    const p = shop.sell[it.index];\n    withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n  },\n};\n",
+                "css": ".ph-itembtn { padding: 11px 4px; gap: 10px; flex-wrap: nowrap; }\n.ph-qty { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }\n.ph-name { flex: 1; gap: 0; flex-wrap: nowrap; }\n.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }\n.ph-type-icon svg { width: 16px; height: 16px; }\n.ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }\n.ph-price { font-variant-numeric: tabular-nums; white-space: nowrap; }\n",
+                "elements": [
+                  {
+                    "id": "places-32",
+                    "type": "list",
+                    "path": "part.places",
+                    "tabsBy": "item.label",
+                    "tabAll": false,
+                    "layout": "stack",
+                    "empty": "",
+                    "children": [
+                      {
+                        "id": "places-31",
+                        "type": "group",
+                        "script": "// From the bag or a slot: put it here, or sell it to this shop.\nconst place = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(place, src), drop: (src) => ctx.part.dropped(place, src) });",
+                        "children": [
+                          {
+                            "id": "places-8",
+                            "type": "group",
+                            "label": "{item.label}",
+                            "style": "card",
+                            "when": "item.stored",
+                            "children": [
+                              {
+                                "id": "places-5",
+                                "type": "row",
+                                "when": "money",
+                                "children": [
+                                  {
+                                    "id": "places-3",
+                                    "type": "group",
+                                    "children": [
+                                      {
+                                        "id": "places-1",
+                                        "type": "text",
+                                        "label": "Purse",
+                                        "style": "muted"
+                                      },
+                                      {
+                                        "id": "places-2",
+                                        "type": "text",
+                                        "label": "{item.stored.purse}",
+                                        "style": "big bold"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "places-4",
+                                    "type": "button",
+                                    "label": "{item.kind === 'bank' ? 'Withdraw…' : 'Take coins…'}",
+                                    "style": "end",
+                                    "script": "ctx.tap(() => ctx.part.coins(ctx.item));"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "places-6",
+                                "type": "text",
+                                "label": "{item.stored.used} / {item.stored.max} {unit}",
+                                "style": "muted",
+                                "when": "item.stored.max !== null"
+                              },
+                              {
+                                "id": "places-7",
+                                "type": "bar",
+                                "path": "item.stored.used",
+                                "max": "item.stored.max",
+                                "when": "item.stored.max !== null"
+                              }
+                            ]
+                          },
+                          {
+                            "id": "places-19",
+                            "type": "group",
+                            "label": "{item.shop.name}",
+                            "style": "card",
+                            "when": "item.shop",
+                            "children": [
+                              {
+                                "id": "places-15",
+                                "type": "row",
+                                "when": "money",
+                                "children": [
+                                  {
+                                    "id": "places-11",
+                                    "type": "group",
+                                    "children": [
+                                      {
+                                        "id": "places-9",
+                                        "type": "text",
+                                        "label": "Your purse",
+                                        "style": "muted"
+                                      },
+                                      {
+                                        "id": "places-10",
+                                        "type": "text",
+                                        "label": "{me.purse}",
+                                        "style": "bold"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "places-14",
+                                    "type": "group",
+                                    "style": "end right",
+                                    "when": "item.shop.purse !== null",
+                                    "children": [
+                                      {
+                                        "id": "places-12",
+                                        "type": "text",
+                                        "label": "Merchant's purse",
+                                        "style": "muted"
+                                      },
+                                      {
+                                        "id": "places-13",
+                                        "type": "text",
+                                        "label": "{item.shop.purse}"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "places-18",
+                                "type": "row",
+                                "when": "item.shop.haggle.allowed",
+                                "children": [
+                                  {
+                                    "id": "places-16",
+                                    "type": "button",
+                                    "label": "Haggle (DC {item.shop.haggle.dc})",
+                                    "when": "item.shop.haggle.result === null",
+                                    "script": "ctx.tap(() => ctx.part.haggle(ctx.item));"
+                                  },
+                                  {
+                                    "id": "places-17",
+                                    "type": "text",
+                                    "label": "Haggle: {item.shop.haggle.result ? 'success, better sell prices' : 'failed'}",
+                                    "style": "muted",
+                                    "when": "item.shop.haggle.result !== null"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "places-29",
+                            "type": "list",
+                            "style": "card",
+                            "path": "part.items(item)",
+                            "tabsBy": "item.tab",
+                            "tabOrder": "categoryTabs",
+                            "tabAll": true,
+                            "empty": "Empty",
+                            "layout": "lines",
+                            "children": [
+                              {
+                                "id": "places-28",
+                                "type": "row",
+                                "style": "ph-itembtn",
+                                "script": "// Tap: take or buy it. Hold: drag it to the bag or equipment.\nconst place = ctx.parent;\nctx.tap(() => ctx.part.select(place, ctx.item));\nctx.drag({ from: \"place\", item: ctx.item, toBag: () => ctx.part.toBag(place, ctx.item) }, ctx.item.name);",
+                                "children": [
+                                  {
+                                    "id": "places-21",
+                                    "type": "text",
+                                    "label": "{item.qty}×",
+                                    "style": "ph-qty"
+                                  },
+                                  {
+                                    "id": "places-24",
+                                    "type": "row",
+                                    "style": "ph-name",
+                                    "children": [
+                                      {
+                                        "id": "places-22",
+                                        "type": "icon",
+                                        "path": "item.icon",
+                                        "style": "ph-type-icon"
+                                      },
+                                      {
+                                        "id": "places-23",
+                                        "type": "text",
+                                        "label": "{item.name}"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "places-25",
+                                    "type": "text",
+                                    "label": "Equipped",
+                                    "style": "tag eq",
+                                    "when": "item.equipped && !item.inSlots.length"
+                                  },
+                                  {
+                                    "id": "places-26",
+                                    "type": "text",
+                                    "label": "{item.rarity}",
+                                    "style": "tag",
+                                    "when": "item.rarity"
+                                  },
+                                  {
+                                    "id": "places-27",
+                                    "type": "text",
+                                    "label": "{item.summary}",
+                                    "style": "ph-summary",
+                                    "when": "item.summary"
+                                  },
+                                  {
+                                    "id": "places-20",
+                                    "type": "text",
+                                    "label": "{item.price}",
+                                    "style": "ph-price",
+                                    "when": "item.price"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "places-30",
+                            "type": "text",
+                            "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
+                            "style": "muted small center"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "gqq7rayw",
+                "name": "Text",
+                "source": "none",
+                "origin": "text",
+                "elements": [
+                  {
+                    "id": "text-1",
+                    "type": "note"
+                  }
+                ]
+              }
+            ]
+          }
         }
       ],
       "player": true
-    }
-  ],
-  "layouts": [
-    {
-      "id": "player",
-      "name": "Player",
-      "parts": [
-        {
-          "id": "x6do1xtv",
-          "name": "Text",
-          "code": "// Text: the tab's text, rendered by Obsidian, as in the vault.\n// Its buttons and checkboxes work on the player's own note, and dice (\"1d8+2\") can be tapped.\n//\n// ctx.ui.text(element, html) can also show any HTML you build from ctx.html or ctx.markdown.\nctx.ui.text(ctx.el);\n",
-          "origin": "text"
-        }
-      ]
-    },
-    {
-      "id": "inventory",
-      "name": "Inventory",
-      "parts": [
-        {
-          "id": "v0pwlqld",
-          "name": "Equipment slots",
-          "code": "// Equipment slots: one box per slot (EQUIPMENT.slots of the \"config\" library).\n// Tap an item for its sheet; hold it to drag it to another slot or to the bag.\n// Change these to tweak the part. title: text above the slots (\"\" for none).\nconst options = { title: \"Equipment\" };\nconst { h, ui } = ctx;\n// The look of this part's own classes (ph-card, ph-btn, ph-tabs, ph-tag… come from the app).\nui.style(`\n.ph-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }\n.ph-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px; min-height: 64px; display: flex; flex-direction: column; gap: 4px; transition: background 0.15s, border-color 0.15s, opacity 0.15s; }\n.ph-slot.filled { border-style: solid; background: var(--background-secondary); }\n.ph-slot.shared .ph-slot-item { opacity: 0.6; }\n.ph-slot-name { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); }\n.ph-slot-empty { color: var(--text-faint); font-style: italic; font-size: 14px; }\n.ph-slot-item { all: unset; font-weight: 600; font-size: 15px; color: var(--text-normal); cursor: pointer; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }\n.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }\n.ph-type-icon svg { width: 16px; height: 16px; }\n.ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }\n.ph-slot-item .ph-summary { margin-left: 0; font-size: 12px; }\n`);\n// What the \"inventory\" action returns: the inventory, slots, and what the DM opened (on the player's own note).\nconst data = ctx.editable ? await ctx.get(\"inventory\") : null;\nif (!data || !data.equipment) return;\nconst me = data.me;\n\nconst slotName = (id) => (data.equipment.find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (to, it) => (qty) => ctx.call(\"move\", { from: me.loc, to, index: it.index, key: it.key, qty });\n\n/** The sheet of an equipped item, tapped in slot `inSlot`. */\nfunction select(it, inSlot) {\n  const actions = [];\n  if (it.inSlots.length > 1) actions.push({ label: \"Unequip (\" + slotName(inSlot) + \")\", run: () => unequip(it, inSlot) });\n  actions.push({ label: \"Unequip (\" + slotNames(it.inSlots) + \")\", run: () => unequip(it) });\n  for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s, inSlot) });\n  if (data.others.length)\n    actions.push({\n      label: \"Give…\",\n      withQty: true,\n      run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move({ kind: \"inventory\", path }, it)(qty) }),\n    });\n  if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(data.bank.loc, it) });\n  for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(s.loc, it) });\n  for (const shop of data.shops) {\n    const p = shop.sell[it.index];\n    if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n  }\n  itemSheet({ item: it, actions, maxQty: it.qty, subtitle: \"Equipped: \" + slotNames(it.inSlots) });\n}\n\nconst card = h(\"div\", { class: \"ph-card\" }, options.title && h(\"div\", { class: \"ph-section-title\", text: options.title }));\nconst grid = h(\"div\", { class: \"ph-slots\" });\ncard.append(grid);\nfor (const s of data.equipment) {\n  const it = s.item !== null ? me.items[s.item] : null;\n  const box = h(\"div\", { class: \"ph-slot\" + (it ? \" filled\" : \"\") + (s.shared ? \" shared\" : \"\") }, h(\"div\", { class: \"ph-slot-name\", text: s.name }));\n  if (it) {\n    const btn = h(\n      \"button\",\n      { class: \"ph-slot-item\", onclick: () => select(it, s.id) },\n      h(\"span\", { class: \"ph-slot-label\" }, it.icon && h(\"span\", { class: \"ph-type-icon\", html: it.icon }), it.name),\n      it.summary && h(\"span\", { class: \"ph-summary\", text: it.summary }),\n    );\n    ui.draggable(btn, { data: { from: \"slot\", item: it, slot: s.id } });\n    box.append(btn);\n  } else box.append(h(\"div\", { class: \"ph-slot-empty\", text: \"Empty\" }));\n  // Items from the bag or another slot that fit here.\n  ui.dropTarget(box, {\n    accept: (src) => src.item && (src.from === \"bag\" || src.from === \"slot\") && src.item.slots.includes(s.id) && !src.item.inSlots.includes(s.id),\n    drop: (src) => equip(src.item, s.id, src.slot),\n  });\n  grid.append(box);\n}\nctx.el.append(card);\n",
-          "origin": "equipment"
-        },
-        {
-          "id": "l2nfgv6h",
-          "name": "Bag",
-          "code": "// Bag: the player's inventory, with its purse, capacity and items.\n// Tap an item for its sheet (equip, give, bank, sell…); hold it to drag it to a slot, the bank, a shop…\n// Change these to tweak the part:\n//   title: text above the bag (\"\" for none); purse: show the coins; capacity: show the \"used / max\" line;\n//   tabs: sort the items in category tabs; coins: label of the coins button.\nconst options = { title: \"Bag\", purse: true, capacity: true, tabs: true, coins: \"Coins…\" };\nconst { h, ui } = ctx;\n// The look of this part's own classes (ph-card, ph-btn, ph-tabs, ph-tag… come from the app).\nui.style(`\n.ph-bar { height: 6px; border-radius: 3px; background: var(--background-modifier-border); overflow: hidden; margin-top: 6px; }\n.ph-bar > div { height: 100%; background: var(--interactive-accent); }\n.ph-bar.full > div { background: var(--text-error); }\n.ph-items { list-style: none; margin: 0; padding: 0; }\n.ph-items li { border-bottom: 1px solid var(--background-modifier-border); }\n.ph-itembtn { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 4px; background: none; border: 0; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; height: auto; }\n.ph-items li:last-child { border-bottom: 0; }\n.ph-qty { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }\n.ph-name { flex: 1; }\n.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }\n.ph-type-icon svg { width: 16px; height: 16px; }\n.ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }\n.ph-tab-cap { margin-left: auto; flex: none; align-self: center; padding-left: 8px; color: var(--text-muted); font-size: 0.85em; white-space: nowrap; }\n`);\n// What the \"inventory\" action returns: the inventory, slots, and what the DM opened (on the player's own note).\nconst data = ctx.editable ? await ctx.get(\"inventory\") : null;\nif (!data) return;\nconst me = data.me;\nconst slots = data.equipment;\nconst slotName = (id) => ((slots || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n// ---------- actions ----------\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\n/** One unit goes at once; for a stack, the sheet asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\n/** The sheet of an item of the bag. */\nfunction select(it) {\n  const actions = [];\n  if (it.equipped) actions.push({ label: it.inSlots.length ? \"Unequip (\" + slotNames(it.inSlots) + \")\" : \"Unequip\", run: () => unequip(it) });\n  if (!slots) {\n    if (!it.equipped) actions.push({ label: \"Equip\", run: () => equip(it) });\n  } else for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s) });\n  if (data.others.length)\n    actions.push({\n      label: \"Give…\",\n      withQty: true,\n      run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move(me.loc, { kind: \"inventory\", path }, it)(qty) }),\n    });\n  if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(me.loc, data.bank.loc, it) });\n  for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(me.loc, s.loc, it) });\n  for (const shop of data.shops) {\n    const p = shop.sell[it.index];\n    if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n  }\n  itemSheet({ item: it, actions, maxQty: it.qty, subtitle: it.inSlots.length ? \"Equipped: \" + slotNames(it.inSlots) : undefined });\n}\n\nfunction coins() {\n  const targets = [];\n  if (data.others.length) targets.push({ label: \"Give…\", run: async (amount) => ui.pickPlayer({ players: data.others, title: \"Give \" + amount + \" to…\", run: (path) => pay(me.loc, { kind: \"inventory\", path })(amount) }) });\n  if (data.bank) targets.push({ label: \"Deposit in bank\", run: pay(me.loc, data.bank.loc) });\n  for (const s of data.stashes) targets.push({ label: \"Put in \" + s.title, run: pay(me.loc, s.loc) });\n  if (!targets.length) return ctx.toast(\"Nobody to give coins to right now.\");\n  coinSheet(\"Coins\", me.purse, targets);\n}\n\n// ---------- drawing ----------\nconst box = h(\"div\", { class: \"ph-container\" });\nctx.el.append(box);\n\n// Header: title, purse, capacity.\nconst showPurse = options.purse !== false && !!data.money;\nconst showCap = options.capacity !== false && me.max !== null;\nif (options.title || showPurse || showCap) {\n  const head = h(\"div\", { class: \"ph-card\" }, options.title && h(\"div\", { class: \"ph-section-title\", text: options.title }));\n  if (showPurse)\n    head.append(\n      h(\n        \"div\",\n        { class: \"ph-row\" },\n        h(\"div\", {}, h(\"div\", { class: \"ph-muted\", text: \"Purse\" }), h(\"div\", { style: \"font-size:1.15em;font-weight:600\", text: me.purse })),\n        h(\"span\", { class: \"ph-spacer\" }),\n        h(\"button\", { class: \"ph-btn\", text: options.coins || \"Coins…\", onclick: coins }),\n      ),\n    );\n  if (showCap) {\n    const pct = Math.min(100, (me.used / me.max) * 100);\n    head.append(\n      h(\"div\", { class: \"ph-muted\", style: \"margin-top:10px\", text: me.used + (me.usedAll !== me.used ? \" (\" + me.usedAll + \")\" : \"\") + \" / \" + me.max + \" \" + data.unit }),\n      h(\"div\", { class: \"ph-bar\" + (me.used > me.max ? \" full\" : \"\") }, h(\"div\", { style: \"width:\" + pct + \"%\" })),\n    );\n  }\n  box.append(head);\n}\n\n// Items: those in a slot are shown by the equipment part.\nconst listed = me.items.filter((it) => !(slots && it.inSlots.length));\nconst tabNames = options.tabs === false ? [] : (data.categoryTabs || []).filter((n) => listed.some((it) => it.tab === n));\nconst tabs = tabNames.length > 1 ? tabNames : [];\nconst list = h(\"div\", { class: \"ph-card\" });\nbox.append(list);\n\n/** Text at the right of the tabs: the capacity of the open tab. */\nfunction tabCap(tab) {\n  const v = tab === null ? (me.max !== null || me.used ? { used: me.used, all: me.usedAll } : null) : me.tabCap && me.tabCap[tab];\n  return v ? v.used + (v.all !== v.used ? \" (\" + v.all + \")\" : \"\") + \" \" + data.unit : \"\";\n}\n\nfunction draw() {\n  let tab = ctx.store.get(\"tab\");\n  if (!tabs.includes(tab)) tab = null;\n  list.replaceChildren();\n  if (tabs.length) {\n    const bar = h(\"div\", { class: \"ph-tabs\" });\n    for (const n of [null, ...tabs])\n      bar.append(h(\"button\", { class: tab === n ? \"on\" : \"\", text: n === null ? \"All\" : n, onclick: () => (ctx.store.set(\"tab\", n), draw()) }));\n    const cap = tabCap(tab);\n    if (cap) bar.append(h(\"span\", { class: \"ph-tab-cap\", text: cap }));\n    list.append(bar);\n  }\n  const shown = tab === null ? listed : listed.filter((it) => it.tab === tab);\n  if (!shown.length) return list.append(h(\"p\", { class: \"ph-empty\", text: \"Empty\" }));\n  const ul = h(\"ul\", { class: \"ph-items\" });\n  for (const it of shown) {\n    const btn = h(\n      \"button\",\n      { class: \"ph-itembtn\", onclick: () => select(it) },\n      h(\"span\", { class: \"ph-qty\", text: it.qty + \"×\" }),\n      h(\"span\", { class: \"ph-name\" }, it.icon && h(\"span\", { class: \"ph-type-icon\", html: it.icon }), it.name),\n      it.equipped && !it.inSlots.length && h(\"span\", { class: \"ph-tag eq\", text: \"Equipped\" }),\n      it.rarity && h(\"span\", { class: \"ph-tag\", text: it.rarity }),\n      it.summary && h(\"span\", { class: \"ph-summary\", text: it.summary }),\n    );\n    ui.draggable(btn, { data: { from: \"bag\", item: it } });\n    ul.append(h(\"li\", {}, btn));\n  }\n  list.append(ul);\n}\ndraw();\n\n// Dropped on the bag: out of a slot, or out of the bank, a stash or a shop (the source says how).\nui.dropTarget(box, {\n  accept: (src) => !!src.item && src.from !== \"bag\" && (src.from === \"slot\" || !!src.toBag),\n  drop: (src) => (src.from === \"slot\" ? unequip(src.item, src.slot) : src.toBag()),\n});\n",
-          "origin": "bag"
-        },
-        {
-          "id": "bupdy6xf",
-          "name": "Bank, stashes and shops",
-          "code": "// Bank, stashes and shops: what the DM opened, one at a time (tabs when there are several).\n// Tap an item to take or buy it; drag items between them and the bag or equipment.\n// Change these to tweak the part. hint: show the \"Hold an item to drag it…\" line.\nconst options = { hint: true };\nconst { h, ui } = ctx;\n// The look of this part's own classes (ph-card, ph-btn, ph-tabs, ph-tag… come from the app).\nui.style(`\n.ph-bar { height: 6px; border-radius: 3px; background: var(--background-modifier-border); overflow: hidden; margin-top: 6px; }\n.ph-bar > div { height: 100%; background: var(--interactive-accent); }\n.ph-bar.full > div { background: var(--text-error); }\n.ph-items { list-style: none; margin: 0; padding: 0; }\n.ph-items li { border-bottom: 1px solid var(--background-modifier-border); }\n.ph-itembtn { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 4px; background: none; border: 0; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; height: auto; }\n.ph-items li:last-child { border-bottom: 0; }\n.ph-qty { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }\n.ph-name { flex: 1; }\n.ph-price { font-variant-numeric: tabular-nums; white-space: nowrap; }\n.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }\n.ph-type-icon svg { width: 16px; height: 16px; }\n.ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }\n`);\n// What the \"inventory\" action returns: the inventory, slots, and what the DM opened (on the player's own note).\nconst data = ctx.editable ? await ctx.get(\"inventory\") : null;\nif (!data) return;\nconst me = data.me;\nconst pct = (r) => Math.round(r * 100) + \"%\";\n\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", stored: data.bank });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, stored: c });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, shop });\nif (!places.length) return;\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n// ---------- actions ----------\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\nfunction selectStored(c, it) {\n  itemSheet({ item: it, maxQty: it.qty, actions: [{ label: \"Take\", cta: true, withQty: true, run: move(c.loc, me.loc, it) }] });\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const actions =\n    it.price && max > 0 ? [{ label: \"Buy (\" + it.price + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty }) }] : [];\n  itemSheet({\n    item: it,\n    maxQty: Math.max(1, max),\n    subtitle: !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\",\n    actions,\n  });\n}\n\nfunction storedCoins(c) {\n  const bank = c.loc.kind === \"bank\";\n  const note = bank && data.bankFee > 0 ? \"Withdrawal fee: \" + pct(data.bankFee) + \".\" : undefined;\n  coinSheet(bank ? \"Withdraw\" : \"Take from \" + c.title, c.purse, [{ label: bank ? \"Withdraw\" : \"Take\", note, run: pay(c.loc, me.loc) }]);\n}\n\n// ---------- drawing ----------\nlet chosen = ctx.store.get(\"place\");\nconst place = places.find((p) => p.id === chosen) || places[0];\n\nif (places.length > 1) {\n  const bar = h(\"div\", { class: \"ph-tabs\" });\n  for (const p of places) bar.append(h(\"button\", { class: p === place ? \"on\" : \"\", text: p.label, onclick: () => (ctx.store.set(\"place\", p.id), ctx.redraw()) }));\n  ctx.el.append(bar);\n}\n\n/** A list of items, with category tabs (remembered under `key`). */\nfunction itemList(parent, items, key, opts) {\n  const tabNames = (data.categoryTabs || []).filter((n) => items.some((it) => it.tab === n));\n  const tabs = tabNames.length > 1 ? tabNames : [];\n  const card = h(\"div\", { class: \"ph-card\" });\n  parent.append(card);\n  const draw = () => {\n    let tab = ctx.store.get(key);\n    if (!tabs.includes(tab)) tab = null;\n    card.replaceChildren();\n    if (tabs.length) {\n      const bar = h(\"div\", { class: \"ph-tabs\" });\n      for (const n of [null, ...tabs]) bar.append(h(\"button\", { class: tab === n ? \"on\" : \"\", text: n === null ? \"All\" : n, onclick: () => (ctx.store.set(key, n), draw()) }));\n      card.append(bar);\n    }\n    const shown = tab === null ? items : items.filter((it) => it.tab === tab);\n    if (!shown.length) return card.append(h(\"p\", { class: \"ph-empty\", text: \"Empty\" }));\n    const ul = h(\"ul\", { class: \"ph-items\" });\n    for (const it of shown) {\n      const price = opts.price && opts.price(it);\n      const btn = h(\n        \"button\",\n        { class: \"ph-itembtn\", onclick: () => opts.select(it) },\n        h(\"span\", { class: \"ph-qty\", text: it.qty + \"×\" }),\n        h(\"span\", { class: \"ph-name\" }, it.icon && h(\"span\", { class: \"ph-type-icon\", html: it.icon }), it.name),\n        it.rarity && h(\"span\", { class: \"ph-tag\", text: it.rarity }),\n        it.summary && h(\"span\", { class: \"ph-summary\", text: it.summary }),\n        price && h(\"span\", { class: \"ph-price\", text: price }),\n      );\n      ui.draggable(btn, { data: { from: \"place\", item: it, toBag: () => opts.toBag(it) } });\n      ul.append(h(\"li\", {}, btn));\n    }\n    card.append(ul);\n  };\n  draw();\n}\n\nconst box = h(\"div\", { class: \"ph-container\" });\nctx.el.append(box);\n\nif (place.stored) {\n  const c = place.stored;\n  const head = h(\"div\", { class: \"ph-card\" }, h(\"div\", { class: \"ph-section-title\", text: place.label }));\n  if (data.money)\n    head.append(\n      h(\n        \"div\",\n        { class: \"ph-row\" },\n        h(\"div\", {}, h(\"div\", { class: \"ph-muted\", text: \"Purse\" }), h(\"div\", { style: \"font-size:1.15em;font-weight:600\", text: c.purse })),\n        h(\"span\", { class: \"ph-spacer\" }),\n        h(\"button\", { class: \"ph-btn\", text: c.loc.kind === \"bank\" ? \"Withdraw…\" : \"Take coins…\", onclick: () => storedCoins(c) }),\n      ),\n    );\n  if (c.max !== null)\n    head.append(\n      h(\"div\", { class: \"ph-muted\", style: \"margin-top:10px\", text: c.used + \" / \" + c.max + \" \" + data.unit }),\n      h(\"div\", { class: \"ph-bar\" + (c.used > c.max ? \" full\" : \"\") }, h(\"div\", { style: \"width:\" + Math.min(100, (c.used / c.max) * 100) + \"%\" })),\n    );\n  box.append(head);\n  itemList(box, c.items, \"tab:\" + place.id, { select: (it) => selectStored(c, it), toBag: (it) => withQty(it, \"Take\", move(c.loc, me.loc, it)) });\n  // From the bag or a slot into this bank or stash.\n  ui.dropTarget(box, {\n    accept: (src) => !!src.item && (src.from === \"bag\" || src.from === \"slot\"),\n    drop: (src) => withQty(src.item, \"Put in \" + place.label, move(me.loc, c.loc, src.item)),\n  });\n} else {\n  const shop = place.shop;\n  const head = h(\"div\", { class: \"ph-card\" }, h(\"div\", { class: \"ph-section-title\", text: shop.name }));\n  if (data.money)\n    head.append(\n      h(\n        \"div\",\n        { class: \"ph-row\" },\n        h(\"div\", {}, h(\"div\", { class: \"ph-muted\", text: \"Your purse\" }), h(\"div\", { style: \"font-weight:600\", text: me.purse })),\n        h(\"span\", { class: \"ph-spacer\" }),\n        shop.purse !== null && h(\"div\", { style: \"text-align:right\" }, h(\"div\", { class: \"ph-muted\", text: \"Merchant's purse\" }), h(\"div\", { text: shop.purse })),\n      ),\n    );\n  if (shop.haggle.allowed)\n    head.append(\n      h(\n        \"div\",\n        { class: \"ph-row\", style: \"margin-top:10px\" },\n        shop.haggle.result === null\n          ? h(\"button\", { class: \"ph-btn\", text: \"Haggle (DC \" + shop.haggle.dc + \")\", onclick: () => ctx.call(\"haggle\", { merchant: shop.path }).catch(() => {}) })\n          : h(\"span\", { class: \"ph-muted\", text: \"Haggle: \" + (shop.haggle.result ? \"success, better sell prices\" : \"failed\") }),\n      ),\n    );\n  box.append(head);\n  itemList(box, shop.stock, \"tab:\" + place.id, { select: (it) => selectStock(shop, it), toBag: (it) => selectStock(shop, it), price: (it) => it.price });\n  // Sold by dropping it here.\n  ui.dropTarget(box, {\n    accept: (src) => !!src.item && (src.from === \"bag\" || src.from === \"slot\") && !!shop.sell[src.item.index],\n    drop: (src) => {\n      const it = src.item;\n      const p = shop.sell[it.index];\n      withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n    },\n  });\n}\n\nif (options.hint !== false) ctx.el.append(h(\"p\", { class: \"ph-muted ph-hint\", text: \"Hold an item to drag it between your bag, your equipment and \" + place.label + \".\" }));\n",
-          "origin": "places"
-        },
-        {
-          "id": "g006wfts",
-          "name": "Text",
-          "code": "// Text: the tab's text, rendered by Obsidian, as in the vault.\n// Its buttons and checkboxes work on the player's own note, and dice (\"1d8+2\") can be tapped.\n//\n// ctx.ui.text(element, html) can also show any HTML you build from ctx.html or ctx.markdown.\nctx.ui.text(ctx.el);\n",
-          "origin": "text"
-        }
-      ]
     }
   ],
   "scripts": {
@@ -427,7 +873,7 @@
       "token": "1CjxsLpWzgMDDf7En-YcZRtg",
       "name": "Ryuggo",
       "characterPath": "Jeu/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1796823607324
+      "lastSeen": 1796830957949
     }
   },
   "session": {

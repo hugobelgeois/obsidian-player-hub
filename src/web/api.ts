@@ -40,6 +40,11 @@ export function token(): string {
   return localStorage.getItem(TOKEN_KEY) ?? "";
 }
 
+/** URL of a vault file named by a link or file name ("Dara.webp", "[[Maps/Town.png]]"), seen from a note. */
+export function linkUrl(link: string, from: string): string {
+  return `/api/file?l=${encodeURIComponent(link)}&from=${encodeURIComponent(from)}&t=${encodeURIComponent(token())}`;
+}
+
 export function savedName(): string {
   return localStorage.getItem(NAME_KEY) ?? "";
 }
@@ -132,12 +137,8 @@ export interface HtmlPayload {
   css: string;
 }
 
-/** A part of a layout: a script, run by PartHost.svelte. */
-export interface PartView {
-  id: string;
-  name: string;
-  code: string;
-}
+/** A part of a layout: elements drawn by layout/render.ts (in PartHost.svelte). */
+export type PartView = import("../layout/model").LayoutPart;
 
 /** A tab drawn by its layout's parts (see LayoutPage.svelte). */
 export interface LayoutPayload {

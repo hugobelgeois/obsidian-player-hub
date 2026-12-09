@@ -1,7 +1,12 @@
-// Runs the example phone parts against the kit's actions, with a tiny fake DOM.
-import { expect, it } from "vitest";
+// Draws visual parts (the examples, against the kit's actions, and statblock parts) with a tiny fake DOM.
+import { describe, expect, it } from "vitest";
 import { kitHub } from "./kit";
-import { PART_STARTERS } from "../src/settings";
+import { examplePart } from "../src/kit/layouts";
+import { renderPart, type BaseCtx } from "../src/web/layout/render";
+import { newElement, newPart, type LayoutPart } from "../src/layout/model";
+import { fieldElement, fsFields, fsToElements, type FsLayout } from "../src/layout/fantasy";
+import { readStatblock, writeStatblock } from "../src/layout/statblock";
+import { evaluate, fill } from "../src/layout/expr";
 
 class El {
   children: (El | string)[] = [];
@@ -13,12 +18,17 @@ class El {
   handlers: Record<string, () => void> = {};
   constructor(public tag: string) {}
   append(...c: (El | string)[]) { this.children.push(...c); }
-  replaceChildren() { this.children = []; }
+  replaceChildren(...c: (El | string)[]) { this.children = [...c]; }
   setAttribute(k: string, v: string) { this.attrs[k] = v; }
   addEventListener(k: string, f: () => void) { this.handlers[k] = f; }
   find(f: (e: El) => boolean): El | undefined {
     if (f(this)) return this;
     for (const c of this.children) if (typeof c !== "string") { const r = c.find(f); if (r) return r; }
+  }
+  all(f: (e: El) => boolean, out: El[] = []): El[] {
+    if (f(this)) out.push(this);
+    for (const c of this.children) if (typeof c !== "string") c.all(f, out);
+    return out;
   }
   text(): string { return [this.textContent, ...this.children.map((c) => (typeof c === "string" ? c : c.text()))].join(" "); }
 }
@@ -37,7 +47,47 @@ function h(tag: string, props: Record<string, unknown> = {}, ...kids: unknown[])
   return el;
 }
 
-it("runs the example parts on the kit's actions", async () => {
+type Sheet = { title: string; inputs?: { key: string; max?: number }[]; actions?: { label: string; ready?: (v: unknown) => unknown; run: (v: unknown) => Promise<unknown> }[] };
+
+/** What PartHost gives a part, with fakes that record what the part does. */
+function base(o: { markdown?: string; editable?: boolean; get?: (n: string, a?: unknown) => Promise<unknown>; call?: (n: string, a?: unknown) => Promise<unknown> } = {}) {
+  const rec = { sheets: [] as Sheet[], styles: [] as string[], drops: [] as unknown[], drags: [] as unknown[], texts: 0, markdown: o.markdown ?? "", saved: 0, redraws: 0, toasts: [] as string[] };
+  const store: Record<string, unknown> = {};
+  const ctx = {
+    h: h as unknown as BaseCtx["h"],
+    ui: {
+      text: () => rec.texts++,
+      sheet: (x: unknown) => rec.sheets.push(x as Sheet),
+      style: (css: string) => rec.styles.push(css),
+      pickPlayer: () => {},
+      draggable: (_: unknown, x: { data: unknown }) => rec.drags.push(x.data),
+      dropTarget: (_: unknown, x: unknown) => rec.drops.push(x),
+    },
+    get markdown() {
+      return rec.markdown;
+    },
+    note: "Players/Arek.md",
+    tab: "t",
+    editable: o.editable ?? true,
+    store: { get: (k: string) => store[k] ?? null, set: (k: string, v: unknown) => (store[k] = v) },
+    get: o.get ?? (async () => null),
+    call: o.call ?? (async () => null),
+    redraw: () => rec.redraws++,
+    setMarkdown: (t: string) => (rec.markdown = t),
+    save: async () => void rec.saved++,
+    toast: (t: string) => rec.toasts.push(t),
+    roll: () => {},
+  } as unknown as BaseCtx;
+  return { ctx, rec };
+}
+
+async function draw(part: LayoutPart, b: ReturnType<typeof base>) {
+  const el = new El("div");
+  await renderPart(part, el as unknown as HTMLElement, b.ctx, (l) => `file:${l}`);
+  return el;
+}
+
+it("draws the example parts on the kit's actions", async () => {
   const A = "Players/Arek.md";
   const AREK = `## Inventory
 \`\`\`inventory
@@ -65,42 +115,35 @@ items:
       },
     },
   );
-  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-  const out: Record<string, string> = {};
-  const store: Record<string, unknown> = {};
   const calls: [string, unknown][] = [];
+  const b = base({
+    get: (name, args) => k.run(name, args ?? {}, A),
+    call: async (name, args) => (calls.push([name, args]), k.run(name, args ?? {}, A)),
+  });
   const els: Record<string, El> = {};
-  type Sheet = { title: string; inputs?: { key: string; max?: number }[]; actions?: { label: string; ready?: (v: unknown) => unknown; run: (v: unknown) => Promise<unknown> }[] };
-  const sheets: Sheet[] = [];
-  const styles: string[] = [];
+  const out: Record<string, string> = {};
   for (const id of ["equipment", "bag", "places"]) {
-    const part = PART_STARTERS.find((p) => p.id === id)!;
-    const el = new El("div");
-    const drops: unknown[] = [];
-    const ctx = {
-      el, html: "<p>x</p>", markdown: "", note: A, tab: "t", editable: true, h,
-      ui: { text: () => {}, sheet: (o: Sheet) => sheets.push(o), style: (css: string) => styles.push(css), pickPlayer: () => {}, draggable: () => {}, dropTarget: (_: unknown, o: unknown) => drops.push(o) },
-      store: { get: (key: string) => store[key] ?? null, set: (key: string, x: unknown) => (store[key] = x) },
-      get: (name: string, args?: unknown) => k.run(name, args ?? {}, A),
-      call: async (name: string, args?: unknown) => (calls.push([name, args]), k.run(name, args ?? {}, A)),
-      redraw: () => {}, setMarkdown: () => {}, save: async () => {}, roll: () => {}, toast: () => {},
-    };
-    await new AsyncFunction("ctx", part.code)(ctx);
-    out[part.name] = el.text().replace(/\s+/g, " ").trim();
-    els[id] = el;
+    els[id] = await draw(examplePart(id)!, b);
+    out[id] = els[id].text().replace(/\s+/g, " ").trim();
   }
-  expect(out["Bag"]).toContain("Rope");
-  expect(out["Bag"]).toContain("3 gp");
-  expect(out["Bank, stashes and shops"]).toContain("Gem");
-  expect(out["Bank, stashes and shops"]).toContain("7 gp");
-  expect(out["Equipment slots"]).toContain("Hand");
+  for (const id of ["equipment", "bag", "places"]) expect(out[id], id).not.toContain("problem");
+  expect(out.bag).toContain("Rope");
+  expect(out.bag).toContain("3 gp");
+  // Equipped without a slot: in the bag, marked; its slot is empty.
+  expect(out.bag).toContain("1× Torch Equipped");
+  expect(out.equipment).toContain("Equipment Hand Empty");
+  expect(out.places).toContain("Gem");
+  expect(out.places).toContain("7 gp");
+  expect(out.places).toContain("Withdraw…");
   // Each part brings the CSS of its own classes.
-  expect(styles.some((c) => c.includes(".ph-slots"))).toBe(true);
-  expect(styles.some((c) => c.includes(".ph-itembtn"))).toBe(true);
+  expect(b.rec.styles.some((c) => c.includes(".ph-slot"))).toBe(true);
+  expect(b.rec.styles.some((c) => c.includes(".ph-itembtn"))).toBe(true);
+  // Drop targets: the bag, the slot, the bank.
+  expect(b.rec.drops.length).toBe(3);
 
   // An item's sheet asks how many, then moves them.
-  els.bag.find((e) => e.className === "ph-itembtn" && e.text().includes("Rope"))!.handlers.click();
-  const item = sheets.at(-1)!;
+  els.bag.find((e) => e.className.includes("ph-itembtn") && e.text().includes("Rope"))!.handlers.click();
+  const item = b.rec.sheets.at(-1)!;
   expect(item.title).toBe("Rope");
   expect(item.inputs).toEqual([expect.objectContaining({ key: "qty", max: 2 })]);
   await item.actions!.find((a) => a.label === "Put in bank")!.run({ qty: 2 });
@@ -108,7 +151,7 @@ items:
 
   // The coins sheet: one field per currency, the amount built from them.
   els.bag.find((e) => e.tag === "button" && e.textContent === "Coins…")!.handlers.click();
-  const coins = sheets.at(-1)!;
+  const coins = b.rec.sheets.at(-1)!;
   expect(coins.inputs!.map((i) => i.key)).toEqual(["gp", "cp"]);
   const deposit = coins.actions!.find((a) => a.label === "Deposit in bank")!;
   expect(deposit.ready!({ cp: 0, gp: 0 })).toBeFalsy();
@@ -117,14 +160,146 @@ items:
 });
 
 it("shows nothing of the inventory on another player's note", async () => {
-  const k = kitHub({ "Players/Arek.md": "## Inventory\n```inventory\nitems: []\n```\n" });
-  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   for (const id of ["equipment", "bag", "places"]) {
-    const el = new El("div");
     let asked = false;
-    const ctx = { el, editable: false, h, ui: { style: () => {} }, store: { get: () => null, set: () => {} }, get: async () => ((asked = true), k.run("inventory", {}, "Players/Arek.md")) };
-    await new AsyncFunction("ctx", PART_STARTERS.find((p) => p.id === id)!.code)(ctx);
+    const b = base({ editable: false, get: async () => ((asked = true), null) });
+    const el = await draw(examplePart(id)!, b);
     expect(asked).toBe(false);
     expect(el.children).toEqual([]);
   }
+});
+
+const DARA = `\`\`\`statblock
+layout: Aerethios - Player
+name: Dara
+image: Dara.webp
+lvl: 14
+hp: 50
+stats: [6, 20, 20, 16, 7]
+learnings:
+  - name: Cuisinier
+    desc: 2
+\`\`\`
+
+Enchantement de Kothula
+`;
+
+describe("statblock parts", () => {
+  it("reads and writes statblock fields, keeping the rest of the YAML", () => {
+    expect(readStatblock(DARA)).toMatchObject({ name: "Dara", hp: 50, stats: [6, 20, 20, 16, 7] });
+    const md = writeStatblock(DARA, ["stats", 1], 21);
+    expect(md).toContain("stats: [ 6, 21, 20, 16, 7 ]");
+    expect(md).toContain("learnings:\n  - name: Cuisinier\n    desc: 2");
+    expect(md.endsWith("```\n\nEnchantement de Kothula\n")).toBe(true);
+    expect(writeStatblock(DARA, ["hp"], 42)).toContain("hp: 42\n");
+  });
+  it("draws fields, tables, traits and images, and saves an editable field", async () => {
+    const part = newPart("Sheet", {
+      source: "statblock",
+      elements: [
+        newElement("row", {}, ),
+        newElement("field", { path: "name", display: "value", style: "h1" }),
+        newElement("text", { label: "Level {lvl}" }),
+        newElement("field", { path: "hp", label: "HP", editable: true }),
+        newElement("field", { path: "mp", label: "MP" }),
+        newElement("table", { path: "stats", headers: "Str, Dex, Men, Per, Cha" }),
+        newElement("field", { path: "learnings", label: "Learnings", display: "stacked" }),
+        newElement("image", { path: "image" }),
+      ],
+    });
+    const b = base({ markdown: DARA });
+    const el = await draw(part, b);
+    const text = el.text().replace(/\s+/g, " ");
+    expect(text).toContain("Dara");
+    expect(text).toContain("Level 14");
+    expect(text).toContain("HP 50");
+    // No value and no fallback: hidden.
+    expect(text).not.toContain("MP");
+    expect(text).toContain("Str Dex Men Per Cha 6 20 20 16 7");
+    expect(text).toContain("Cuisinier 2");
+    expect(el.find((e) => e.tag === "img")!.attrs.src).toBe("file:Dara.webp");
+    // Tap the HP: a sheet asks the new value, saved into the statblock.
+    el.find((e) => e.className.includes("ph-editable"))!.handlers.click();
+    const sheet = b.rec.sheets.at(-1)!;
+    expect(sheet.inputs).toEqual([expect.objectContaining({ key: "v", type: "number", value: 50 })]);
+    await sheet.actions![0].run({ v: 44 });
+    expect(b.rec.markdown).toContain("hp: 44");
+    expect(b.rec.saved).toBe(1);
+    expect(b.rec.redraws).toBe(1);
+  });
+  it("draws nothing without a statblock", async () => {
+    const el = await draw(newPart("S", { source: "statblock", elements: [newElement("text", { label: "x" })] }), base({ markdown: "no block" }));
+    expect(el.children).toEqual([]);
+  });
+  it("lists, tabs, conditions and element scripts", async () => {
+    const part = newPart("L", {
+      source: "statblock",
+      setup: "return { twice: (n) => n * 2 };",
+      elements: [
+        newElement("list", { path: "learnings", tabsBy: "item.kind", empty: "None" }, ),
+        newElement(
+          "list",
+          { path: "stats", filter: "item > 10", layout: "stack" },
+        ),
+      ],
+    });
+    part.elements[1].children = [newElement("text", { label: "#{index}: {part.twice(item)}", script: "ctx.tap(() => ctx.toast(String(ctx.item)));" })];
+    part.elements[0].children = [newElement("text", { label: "{item.name}", when: "item.desc > 1" })];
+    const b = base({ markdown: DARA });
+    const el = await draw(part, b);
+    expect(el.text().replace(/\s+/g, " ")).toContain("Cuisinier");
+    expect(el.all((e) => e.className.includes("ph-tap")).map((e) => e.textContent)).toEqual(["#1: 40", "#2: 40", "#3: 32"]);
+    el.all((e) => e.className.includes("ph-tap"))[2].handlers.click();
+    expect(b.rec.toasts).toEqual(["16"]);
+  });
+});
+
+describe("Fantasy Statblocks layouts", () => {
+  const FS: FsLayout = {
+    name: "Aerethios - Player",
+    blocks: [
+      { type: "javascript" },
+      {
+        type: "inline",
+        nested: [
+          { type: "group", properties: ["name", "size"], nested: [{ type: "heading", properties: ["name"], size: 1 }, { type: "subheading", properties: ["race", "size"], separator: ", " }, { type: "property", properties: ["lvl"], display: "Level", fallback: "-" }] },
+          { type: "image", properties: ["image"] },
+        ],
+      },
+      { type: "table", properties: ["stats"], headers: ["Force", "Dextérité"] },
+      { type: "collapse", open: false, nested: [{ type: "traits", properties: ["learnings"], headingProp: false }] },
+    ],
+  };
+  it("lists a layout's fields once each, with the element that suits them", () => {
+    const f = fsFields(FS);
+    expect(f.map((x) => [x.key, x.kind])).toEqual([
+      ["name", "heading"],
+      ["race", "field"],
+      ["size", "field"],
+      ["lvl", "field"],
+      ["image", "image"],
+      ["stats", "table"],
+      ["learnings", "traits"],
+    ]);
+    expect(f.find((x) => x.key === "lvl")!.label).toBe("Level");
+    expect(fieldElement(f.find((x) => x.key === "stats")!)).toMatchObject({ type: "table", path: "stats", headers: "Force, Dextérité" });
+  });
+  it("turns its blocks into elements, and they draw", async () => {
+    const { elements, skipped } = fsToElements(FS);
+    expect(skipped).toBe(1);
+    expect(elements.map((e) => e.type)).toEqual(["row", "table", "collapse"]);
+    const el = await draw(newPart("S", { source: "statblock", elements }), base({ markdown: DARA.replace("lvl: 14", "lvl: 14\nrace: Humain\nsize: Medium") }));
+    const text = el.text().replace(/\s+/g, " ");
+    expect(text).toContain("Dara");
+    expect(text).toContain("Humain, Medium");
+    expect(text).toContain("Level 14");
+    expect(text).toContain("Force Dextérité 6 20");
+  });
+});
+
+it("reads expressions: missing names are undefined, braces filled", () => {
+  expect(evaluate("hp + 1", { hp: 2 })).toBe(3);
+  expect(evaluate("missing", {})).toBeUndefined();
+  expect(evaluate("Math.max(a, 3)", { a: 5 })).toBe(5);
+  expect(fill("{a} / {b ?? '-'} {[1, 2]}", { a: 1 })).toBe("1 / - 1, 2");
 });

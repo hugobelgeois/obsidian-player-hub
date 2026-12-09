@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { matchRule, planTabs, tabMarkdown, titlesIn } from "../src/pages/tabs";
-import { DEFAULT_LAYOUTS, type TabRule } from "../src/settings";
+import { type TabRule } from "../src/settings";
+import { defaultTabLayout } from "../src/kit/layouts";
 
 const NOTE = `---
 x: 1
@@ -43,22 +44,21 @@ describe("tabs", () => {
     expect(tabMarkdown(NOTE, tabs[1])).toBe("stats\n### Compétences\nskills\n");
     expect(tabMarkdown(NOTE, tabs[0])).not.toContain("x: 1");
   });
-  it("applies rules: hidden, layout and label", () => {
+  it("applies rules: hidden, and each tab's own layout", () => {
+    const inventory = defaultTabLayout("inventory");
     const tabs = planTabs(
       NOTE,
       tpl([
         { match: "secrets", display: "hidden" },
-        { match: "Inventaire", display: "tab", layout: "inventory", label: "Bag" },
+        { match: "Inventaire", display: "tab", layout: inventory },
         { match: "/^notes$/", display: "hidden" },
-        { match: "", display: "tab", label: "Sheet" },
-        { match: "Personnage", display: "tab", layout: "gone" },
+        { match: "Personnage", display: "tab", layout: { parts: [] } },
       ]),
       "Arek",
-      DEFAULT_LAYOUTS,
     );
-    expect(tabs.map((t) => t.title)).toEqual(["Sheet", "Personnage", "Bag", "Journal perso"]);
-    expect(tabs[2].layout?.id).toBe("inventory");
-    // A deleted layout: the tab shows its text as in the vault.
+    expect(tabs.map((t) => t.title)).toEqual(["Arek", "Personnage", "Inventaire", "Journal perso"]);
+    expect(tabs[2].layout).toBe(inventory);
+    // An empty layout: the tab shows its text as in the vault.
     expect(tabs[1].layout).toBeUndefined();
   });
   it("matches accent/case-insensitively and lists titles", () => {

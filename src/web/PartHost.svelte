@@ -10,14 +10,14 @@
     css: string;
   }
 
-  /** The part scripts run as async functions: they may `await`. */
-  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => (...a: unknown[]) => Promise<unknown>;
 </script>
 
 <script lang="ts">
   /**
-   * Runs one part of a tab layout: a script written in the settings. The script gets `ctx`:
-   *   ctx.el            the part's element (empty)
+   * Draws one part of a tab layout (its elements, see layout/render.ts). Its setup script and its
+   * elements' scripts get `ctx`:
+   *   ctx.el            the element (setup: the part's)
+   *   ctx.data          what the part's source gave (the tab's statblock, or an action's result)
    *   ctx.html          the tab's text rendered by Obsidian
    *   ctx.markdown      the tab's text (under its title), as changed so far
    *   ctx.note, ctx.tab the note path and tab id
@@ -33,10 +33,13 @@
    *   ctx.setMarkdown(text)  changes the tab's text; saved to the note within 15 s; ctx.save() saves now
    *   ctx.roll("1d20+3")     throws dice on screen, returns { total, dice, detail }
    *   ctx.toast(text)
-   * The script may return a function, called when the part closes or runs again.
+   * Element scripts also get ctx.value, ctx.item, ctx.parent, ctx.index, ctx.part (what setup
+   * returned), ctx.tap(fn), ctx.drag(data, label), ctx.drop({ accept, drop }), ctx.set(value).
+   * A script may return a function, called when the part closes or runs again.
    */
   import { onMount } from "svelte";
-  import { ApiError, saveTabText, type Interaction } from "./api";
+  import { ApiError, linkUrl, saveTabText, type Interaction } from "./api";
+  import { renderPart } from "./layout/render";
   import { throwDice } from "./DiceTray.svelte";
   import { toast } from "./toast";
   import { h, makeUi, partStore } from "./partApi";
@@ -69,7 +72,7 @@
 
   const dirty = () => local !== base;
   /** What the part draws from: when only the text came back (our own save), it keeps running. */
-  const keyOf = (c: PartContent) => JSON.stringify([c.part.code, c.html]);
+  const keyOf = (c: PartContent) => JSON.stringify([c.part, c.html]);
 
   async function flush(keepalive = false): Promise<void> {
     if (!dirty() || !content.editable) return;
@@ -155,7 +158,7 @@
       toast: (text: string) => toast(String(text)),
     };
     try {
-      out = await new AsyncFunction("ctx", c.part.code)(ctx);
+      out = await renderPart(c.part, target, ctx as never, (link) => linkUrl(link, path));
     } catch (e) {
       failed = `${c.part.name}: ${(e as Error).message}`;
       console.error(e);

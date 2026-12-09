@@ -5,14 +5,18 @@
  * old values, and session switches.
  */
 import { configScript, type ConfigValues } from "./kit/configScript";
-import { DEFAULT_SWITCHES, PART_STARTERS } from "./kit";
-import { defaultSettings, DEFAULT_LAYOUTS, type HubSettings, type LayoutPart, type TabLayout } from "./settings";
+import { DEFAULT_SWITCHES } from "./kit";
+import { examplePart } from "./kit/layouts";
+import { newElement, newId, type LayoutPart, type TabLayout } from "./layout/model";
+import { defaultSettings, type HubSettings } from "./settings";
 
 type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
 const ALL_MODULES: ModuleId[] = ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"];
 
 /** What older versions saved besides the current settings. */
 interface Legacy {
+  /** Layouts shared by the tabs (rules named them by id). */
+  layouts?: { id: string; name?: string; parts?: OldPart[] }[];
   rules?: Record<string, unknown> & { pages?: { type: string; headings: string[] }[] };
   modules?: ModuleId[];
   objectFolder?: string;
@@ -45,14 +49,25 @@ export function codeHash(code: string): string {
   return h.toString(16);
 }
 
+/** A part of the versions where a part was one script. */
+export interface OldPart {
+  id: string;
+  name: string;
+  code: string;
+  file?: string;
+  origin?: string;
+}
+
 /**
- * Starters of earlier versions, by hash: those that read `ctx.data` and ran `ctx.act`, then those
- * that used `ui.itemSheet` / `ui.moneySheet` and kept their CSS in the app.
+ * Script starters of earlier versions, by hash: those that read `ctx.data` and ran `ctx.act`, those
+ * that used `ui.itemSheet` / `ui.moneySheet`, then those that brought their own CSS. Unchanged,
+ * they become the visual example parts.
  */
 const OLD_STARTERS: Record<string, string[]> = {
-  equipment: ["7a6cc2be", "efceeb2"],
-  bag: ["f5b8a898", "e7c56d87"],
-  places: ["b049d61b", "1c12cd24"],
+  text: ["19ba622d"],
+  equipment: ["7a6cc2be", "efceeb2", "e2f07057"],
+  bag: ["f5b8a898", "e7c56d87", "d2ca6823"],
+  places: ["b049d61b", "1c12cd24", "3a8a514e"],
 };
 
 /** `ui.itemSheet` and `ui.moneySheet` of an earlier version, made with `ui.sheet`, for parts that still use them. */
@@ -81,19 +96,28 @@ Object.assign(ctx.ui, {
 const DATA_LINE = 'const data = ctx.editable ? await ctx.get("inventory") : null;';
 
 /**
- * Part code of the previous version: `ctx.data` (the inventory) and `ctx.act({ type, ... })` are now
- * `await ctx.get("inventory")` and `ctx.call(type, args)`; `ui.itemSheet` / `ui.moneySheet` are
- * defined with `ui.sheet`. An unchanged starter becomes the new one.
+ * A part of an earlier version as a visual part. An unchanged example becomes the visual example;
+ * any other script becomes a part with one Script element, its code brought up to date:
+ * `ctx.data` (the inventory) and `ctx.act({ type, ... })` are now `await ctx.get("inventory")` and
+ * `ctx.call(type, args)`; `ui.itemSheet` / `ui.moneySheet` are defined with `ui.sheet`.
  */
-export function upgradePart(p: LayoutPart): LayoutPart {
-  if (!p.code) return p;
-  // A starter that got the older sheets added is still a starter.
-  const bare = p.code.startsWith(OLD_SHEETS) ? p.code.slice(OLD_SHEETS.length) : p.code;
-  if (p.origin && OLD_STARTERS[p.origin]?.includes(codeHash(bare))) {
-    const st = PART_STARTERS.find((x) => x.id === p.origin);
-    if (st) return { ...p, code: st.code };
+export function upgradePart(p: LayoutPart | OldPart): LayoutPart {
+  if ("elements" in p && Array.isArray(p.elements)) return p as LayoutPart;
+  const old = p as OldPart;
+  const bare = (old.code ?? "").startsWith(OLD_SHEETS) ? old.code.slice(OLD_SHEETS.length) : (old.code ?? "");
+  // A starter that got the older sheets added is still a starter; so is any "show the text" part.
+  const hash = codeHash(bare);
+  const origin = old.origin && OLD_STARTERS[old.origin]?.includes(hash) ? old.origin : hash === codeHash("ctx.ui.text(ctx.el);") ? "text" : null;
+  if (!old.file && origin) {
+    const ex = examplePart(origin);
+    if (ex) return ex;
   }
-  let code = p.code;
+  return { id: old.id || newId(), name: old.name || "Script", source: "none", elements: [newElement("script", { script: upgradeCode(old.code ?? ""), file: old.file })] };
+}
+
+/** Script code of an earlier version brought up to date (see upgradePart). */
+export function upgradeCode(src: string): string {
+  let code = src;
   if (/\bctx\.act\b|\bctx\.data\b|\{[^}]*\bdata\b[^}]*\}\s*=\s*ctx\b/.test(code)) {
     code = code
       .replace(/^(\s*const\s*\{)([^}]*)\}\s*=\s*ctx\s*;/m, (m, head: string, names: string) => {
@@ -108,7 +132,17 @@ export function upgradePart(p: LayoutPart): LayoutPart {
       code = `// Older actions: { type, ...args } runs the action named by type ("money" is now "pay").\nconst act = ({ type, ...args }) => ctx.call(type === "money" ? "pay" : type, args);\n${code}`;
   }
   if (/\.(itemSheet|moneySheet)\(/.test(code) && !code.includes(OLD_SHEETS)) code = OLD_SHEETS + code;
-  return code === p.code ? p : { ...p, code };
+  return code;
+}
+
+/** A rule's layout: from the shared layouts of an earlier version (by id), or its own. */
+function ruleLayout(layout: unknown, shared: Legacy["layouts"]): TabLayout | undefined {
+  if (typeof layout === "string") {
+    const l = shared?.find((x) => x.id === layout);
+    return l ? { parts: (l.parts ?? []).map(upgradePart) } : undefined;
+  }
+  if (layout && typeof layout === "object" && Array.isArray((layout as TabLayout).parts)) return { parts: (layout as TabLayout).parts.map(upgradePart) };
+  return undefined;
 }
 
 /** The "config" library from the rules and modules of a version with built-in modules. */
@@ -152,12 +186,19 @@ export function loadSettings(saved: unknown): HubSettings {
     sessionTabOnStart: s.sessionTabOnStart ?? d.sessionTabOnStart,
     diceInText: s.diceInText ?? d.diceInText,
     templates: s.templates ?? [],
-    layouts: (s.layouts ?? structuredClone(DEFAULT_LAYOUTS)).map((l: TabLayout) => ({ id: l.id, name: l.name, parts: (l.parts ?? []).map(upgradePart) })),
     vaultAccess: s.vaultAccess ?? {},
     devices: s.devices ?? {},
     state: s.state ?? {},
   };
-  for (const t of out.templates) for (const r of t.rules) if (r.display === "inside") r.display = "tab";
+  // Each tab owns its layout (it named a shared one), tabs have no label of their own.
+  for (const t of out.templates)
+    for (const r of t.rules as (HubSettings["templates"][number]["rules"][number] & { label?: string })[]) {
+      if (r.display === "inside") r.display = "tab";
+      delete r.label;
+      const layout = ruleLayout(r.layout, s.layouts);
+      if (layout) r.layout = layout;
+      else delete r.layout;
+    }
 
   if (s.scripts) {
     // This version.

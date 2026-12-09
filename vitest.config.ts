@@ -21,8 +21,25 @@ const scriptPlugin = {
   },
 };
 
+const RAW = "\0raw:";
+
+/** `?raw` imports: the file's text, whatever it is (Vite's own leaves .css empty in tests). */
+const rawPlugin = {
+  name: "raw-text",
+  enforce: "pre" as const,
+  resolveId(id: string, importer?: string) {
+    if (!id.endsWith("?raw")) return null;
+    // Not ending in .css: Vite's CSS plugin would make it empty.
+    return RAW + path.resolve(path.dirname(importer ?? ""), id.slice(0, -"?raw".length)) + "#text";
+  },
+  load(id: string) {
+    if (!id.startsWith(RAW)) return null;
+    return `export default ${JSON.stringify(fs.readFileSync(id.slice(RAW.length, -"#text".length), "utf8"))};`;
+  },
+};
+
 export default defineConfig({
-  plugins: [scriptPlugin],
+  plugins: [scriptPlugin, rawPlugin],
   resolve: { alias: { obsidian: fileURLToPath(new URL("./tests/mocks/obsidian.ts", import.meta.url)) } },
   test: { include: ["tests/**/*.test.ts"] },
 });

@@ -41,6 +41,8 @@ async function setup() {
 }
 
 import { newTemplate, type TabRule } from "../src/settings";
+import { defaultTabLayout } from "../src/kit/layouts";
+import { newElement } from "../src/layout/model";
 
 async function withTemplates() {
   const ctx = await setup();
@@ -48,7 +50,7 @@ async function withTemplates() {
   files.set("Rules/Combat.md", "## Attack\nroll 1d20\n## Defense\nblock\n");
   files.set("Rules/Old/Magic.md", "spells\n");
   files.set("P/Dara.md", "## Inventory\n```inventory\nitems: []\n```\n");
-  const chars = { ...newTemplate("P"), id: "c", name: "Character", visibility: "own" as const, rules: [{ match: "Inventory", display: "tab" as const, layout: "inventory" }] as TabRule[] };
+  const chars = { ...newTemplate("P"), id: "c", name: "Character", visibility: "own" as const, rules: [{ match: "Inventory", display: "tab" as const, layout: defaultTabLayout("inventory") }] as TabRule[] };
   const rules = { ...newTemplate("Rules"), id: "r" };
   ctx.hub.settings.templates = [chars, rules];
   return { ...ctx, chars, rules };
@@ -80,8 +82,7 @@ describe("page templates", () => {
     const { hub, pages, rules } = await withTemplates();
     rules.visibility = "own";
     const chars = hub.settings.templates[0];
-    hub.settings.layouts.push({ id: "s", name: "S", parts: [{ id: "sp", name: "S", code: "", file: "s.js" }] });
-    chars.rules.push({ match: "Connaissances", display: "tab", layout: "s" });
+    chars.rules.push({ match: "Connaissances", display: "tab", layout: { parts: [{ id: "sp", name: "S", elements: [newElement("script", { file: "s.js" })] }] } });
     await pages.saveTab("P/Arek.md", "h:Connaissances", "people\n", "people\nmore\n", "P/Arek.md");
     expect((hub.app.vault as unknown as { files: Map<string, string> }).files.get("P/Arek.md")).toContain("## Connaissances\npeople\nmore\n## ");
     await expect(pages.saveTab("P/Arek.md", "h:Connaissances", "people\n", "x\n", "P/Arek.md")).rejects.toThrow(/changed/);

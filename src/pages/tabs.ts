@@ -2,6 +2,9 @@
 import { frontmatterEnd, headings, normHeading } from "../vault/markdown";
 import type { PageTemplate, TabLayout, TabRule } from "../settings";
 
+/** A rule's layout, when it has parts (an empty layout: the tab shows its text as in the vault). */
+export const layoutOf = (rule: TabRule | undefined): TabLayout | undefined => (rule?.layout?.parts?.length ? rule.layout : undefined);
+
 export interface TabPlan {
   /** "intro" for the top of the note, else `h:<title>` (with `#2`... for repeated titles). */
   id: string;
@@ -51,7 +54,7 @@ export function matchRule(rules: TabRule[], title: string): TabRule | undefined 
  * The tabs of a note: the top of the note, then each title at the template's tab level. Every title
  * is a tab unless a rule hides it; a rule's layout says what the tab shows.
  */
-export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel">, noteTitle: string, layouts: TabLayout[] = []): TabPlan[] {
+export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel">, noteTitle: string): TabPlan[] {
   const fm = frontmatterEnd(text);
   const level = t.tabLevel || 2;
   const marks = headings(text).filter((h) => h.level === level);
@@ -66,7 +69,7 @@ export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel
     const rule = matchRule(t.rules, plain);
     const intro = seg.heading === "";
     if (rule?.display === "hidden") continue;
-    const layout = rule?.layout ? layouts.find((l) => l.id === rule.layout) : undefined;
+    const layout = layoutOf(rule);
     // An empty top of the note is no tab, unless a rule gives it a layout.
     if (intro && !text.slice(seg.bodyStart, seg.end).trim() && !layout) continue;
     const base = intro ? "intro" : `h:${plain}`;
@@ -74,7 +77,7 @@ export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel
     seen.set(base, n);
     tabs.push({
       id: n > 1 ? `${base}#${n}` : base,
-      title: rule?.label?.trim() || (intro ? noteTitle : plain),
+      title: intro ? noteTitle : plain,
       heading: seg.heading,
       layout,
       rule,

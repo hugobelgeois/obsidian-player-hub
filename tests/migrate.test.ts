@@ -4,8 +4,40 @@ import { mockApp } from "./mocks/obsidian";
 import { Hub } from "../src/hub";
 import { Scripts } from "../src/scripts/runtime";
 import { Pages } from "../src/pages/registry";
-import { loadSettings, upgradePart } from "../src/migrate";
-import { DEFAULT_LAYOUTS, PART_STARTERS, newPlayerTemplate, partFromStarter } from "../src/settings";
+import { loadSettings, upgradeCode, upgradePart, type OldPart } from "../src/migrate";
+import { newTemplate, type LayoutPart } from "../src/settings";
+import { examplePart } from "../src/kit/layouts";
+import { newElement } from "../src/layout/model";
+
+const fixture = (name: string) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+/** The script of a part made of one Script element. */
+const scriptOf = (p: LayoutPart) => p.elements[0].script ?? "";
+/** A part is this example (ids aside). */
+const isExample = (p: LayoutPart, id: string) => {
+  expect(p.origin).toBe(id);
+  expect(p.elements).toEqual(examplePart(id)!.elements);
+};
+
+/** The player page of the versions with shared layouts (named by id, tabs with labels). */
+const OLD_PLAYER = {
+  ...newTemplate("P"),
+  name: "Character",
+  visibility: "own",
+  icon: "user",
+  player: true,
+  rules: [
+    { match: "", display: "tab", layout: "player" },
+    { match: "Inventory", display: "tab", layout: "inventory", label: "Bag" },
+  ],
+};
+const OLD_LAYOUTS = [
+  { id: "player", name: "Player", parts: [{ id: "player-text", name: "Text", code: "ctx.ui.text(ctx.el);", origin: "text" }] },
+  {
+    id: "inventory",
+    name: "Inventory",
+    parts: ["equipment", "bag", "places"].map((id) => ({ id: `inventory-${id}`, name: id, code: fixture(`script-${id}.js`), origin: id })),
+  },
+];
 import { langsOf } from "../src/scripts/runtime";
 
 /** Settings saved by the version with built-in modules. */
@@ -20,8 +52,8 @@ const OLD = (modules: string[] | undefined) => ({
   playersFolder: "P",
   objectFolder: "Object",
   categoryTabs: [{ name: "Gear", categories: "Gear" }],
-  templates: [newPlayerTemplate("P")],
-  layouts: structuredClone(DEFAULT_LAYOUTS),
+  templates: [structuredClone(OLD_PLAYER)],
+  layouts: structuredClone(OLD_LAYOUTS),
   session: { activePlayers: ["P/Arek.md"], modes: ["town", "bank"], merchants: [], stashes: [], shops: {}, haggle: false, haggled: {} },
   devices: {},
   vaultAccess: {},
@@ -105,24 +137,40 @@ describe("settings of the version with modules", () => {
   });
 });
 
-describe("parts of the version with ctx.data", () => {
-  it("an unchanged example becomes the new one", () => {
-    const old = fs.readFileSync(new URL("./fixtures/old-bag.js", import.meta.url), "utf8");
-    // Its comments may differ (they changed between versions).
-    const p = upgradePart({ id: "b", name: "Bag", code: old.replace(/^\/\/ Bag:.*$/m, "// My bag"), origin: "bag" });
-    expect(p.code).toBe(PART_STARTERS.find((x) => x.id === "bag")!.code);
+describe("parts of the versions where a part was a script", () => {
+  it("shared layouts become each tab's own, unchanged examples the visual ones, labels go", () => {
+    const s = loadSettings(OLD([]));
+    const [top, inv] = s.templates[0].rules;
+    expect(top.layout?.parts.map((p) => p.origin)).toEqual(["text"]);
+    expect(inv.layout?.parts.map((p) => p.origin)).toEqual(["equipment", "bag", "places"]);
+    for (const p of inv.layout!.parts) isExample(p, p.origin!);
+    expect("label" in inv).toBe(false);
+    expect("layouts" in s).toBe(false);
+    // Loading again changes nothing.
+    expect(loadSettings(JSON.parse(JSON.stringify(s))).templates).toEqual(s.templates);
   });
-  it("a changed part reads the inventory action and runs actions by name", () => {
+  it("an unchanged example of any earlier version becomes the visual one", () => {
+    // Its comments may differ (they changed between versions).
+    const old = fixture("old-bag.js").replace(/^\/\/ Bag:.*$/m, "// My bag");
+    isExample(upgradePart({ id: "b", name: "Bag", code: old, origin: "bag" }), "bag");
+    isExample(upgradePart({ id: "b", name: "Bag", code: fixture("prev-bag.js"), origin: "bag" }), "bag");
+    // With the older sheets added to it, it is still the example.
+    const shim = upgradeCode("ui.itemSheet(").replace("ui.itemSheet(", "");
+    isExample(upgradePart({ id: "b", name: "Bag", code: shim + fixture("prev-bag.js"), origin: "bag" }), "bag");
+    for (const id of ["equipment", "places"]) isExample(upgradePart({ id, name: id, code: fixture(`script-${id}.js`), origin: id }), id);
+  });
+  it("a changed part becomes a Script element, reading the inventory action and running actions by name", () => {
     const code = 'const { h, data } = ctx;\nif (!data) return;\nctx.act({ type: "money", from: data.me.loc, to: data.bank.loc, amount: "1 gp" });\n';
     const p = upgradePart({ id: "x", name: "Mine", code, origin: "bag" });
-    expect(p.code).toContain('const data = ctx.editable ? await ctx.get("inventory") : null;');
-    expect(p.code).toContain("const { h } = ctx;");
-    expect(p.code).toContain('act({ type: "money"');
-    expect(p.code).toContain('ctx.call(type === "money" ? "pay" : type, args)');
-    expect(p.code).not.toContain("ctx.act");
-    // Valid as an async function body.
+    expect(p.name).toBe("Mine");
+    expect(p.elements.map((e) => e.type)).toEqual(["script"]);
+    const out = scriptOf(p);
+    expect(out).toContain('const data = ctx.editable ? await ctx.get("inventory") : null;');
+    expect(out).toContain("const { h } = ctx;");
+    expect(out).toContain('ctx.call(type === "money" ? "pay" : type, args)');
+    expect(out).not.toContain("ctx.act");
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-    expect(() => new AsyncFunction("ctx", p.code)).not.toThrow();
+    expect(() => new AsyncFunction("ctx", out)).not.toThrow();
   });
   it("a part using the older item and coin sheets gets them back, made with ui.sheet", async () => {
     const code = [
@@ -135,46 +183,43 @@ describe("parts of the version with ctx.data", () => {
     const sheets: { title: string; inputs: unknown[]; actions: { run: (v: unknown) => unknown }[] }[] = [];
     const ctx = { ui: { sheet: (o: (typeof sheets)[0]) => sheets.push(o) }, dropped: [] as unknown[] };
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-    await new AsyncFunction("ctx", p.code)(ctx);
+    await new AsyncFunction("ctx", scriptOf(p))(ctx);
     expect(sheets.map((x) => x.title)).toEqual(["Rope", "Coins"]);
     expect(sheets[0].inputs).toHaveLength(1);
     await sheets[0].actions[0].run({ qty: 2 });
     await sheets[1].actions[0].run({ sp: 4, gp: 0 });
     expect(ctx.dropped).toEqual([2, "4 sp"]);
   });
-  it("the example of the version with ui.itemSheet becomes the new one, even with the older sheets added", () => {
-    const prev = fs.readFileSync(new URL("./fixtures/prev-bag.js", import.meta.url), "utf8");
-    const starter = PART_STARTERS.find((x) => x.id === "bag")!.code;
-    expect(upgradePart({ id: "b", name: "Bag", code: prev, origin: "bag" }).code).toBe(starter);
-    const shimmed = upgradePart({ id: "b", name: "Bag", code: prev });
-    expect(shimmed.code).not.toBe(prev);
-    expect(upgradePart({ ...shimmed, origin: "bag" }).code).toBe(starter);
-  });
-  it("other parts are left alone", () => {
-    const p = { id: "t", name: "Text", code: "ctx.ui.text(ctx.el);", origin: "text" };
-    expect(upgradePart(p)).toEqual(p);
+  it("a part from a vault file keeps its file; visual parts are left alone", () => {
+    const f = upgradePart({ id: "f", name: "F", code: "", file: "Scripts/part.js" } as OldPart);
+    expect(f.elements[0]).toMatchObject({ type: "script", file: "Scripts/part.js" });
+    const v = examplePart("bag")!;
+    expect(upgradePart(v)).toBe(v);
   });
 });
 
 describe("layouts", () => {
-  it("sends a layout's own parts, in order", async () => {
+  it("sends a tab's own parts, in order, with script files read", async () => {
     const s = start(OLD([]));
     s.app.vault.files.set("Scripts/part.js", "ctx.el.dataset.x = 1;");
-    const inv = s.settings.layouts.find((l) => l.id === "inventory")!;
-    inv.parts = [
-      partFromStarter("bag"),
-      { id: "f", name: "From a file", code: "", file: "Scripts/part.js" },
-      { id: "m", name: "Missing file", code: "", file: "Scripts/missing.js" },
-      { id: "mine", name: "Mine", code: "ctx.el.textContent = 'mine';" },
+    const part = (name: string, o: Parameters<typeof newElement>[1]): LayoutPart => ({ id: name, name, source: "none", elements: [newElement("script", o)] });
+    s.settings.templates[0].rules = [
+      {
+        match: "Inventaire",
+        display: "tab",
+        layout: { parts: [examplePart("bag")!, part("From a file", { file: "Scripts/part.js" }), part("Missing file", { file: "Scripts/missing.js" }), part("Mine", { script: "ctx.el.textContent = 'mine';" })] },
+      },
     ];
-    s.settings.templates[0].rules = [{ match: "Inventaire", display: "tab", layout: "inventory" }];
     const iv = await s.pages.page("P/Arek.md", "h:Inventaire", "P/Arek.md", (p) => p, () => null);
     expect(iv.content.kind).toBe("layout");
     if (iv.content.kind !== "layout") return;
-    // A part whose file is missing is left out.
-    expect(iv.content.parts.map((p) => p.name)).toEqual(["Bag", "From a file", "Mine"]);
-    expect(iv.content.parts[0].code).toContain('await ctx.get("inventory")');
-    expect(iv.content.parts[1].code).toBe("ctx.el.dataset.x = 1;");
+    expect(iv.content.parts.map((p) => p.name)).toEqual(["Bag", "From a file", "Missing file", "Mine"]);
+    expect(iv.content.parts[0].action).toBe("inventory");
+    expect(iv.content.parts[1].elements[0].script).toBe("ctx.el.dataset.x = 1;");
+    // A missing file: its element says so on the phone.
+    expect(iv.content.parts[2].elements[0].script).toContain("No file Scripts/missing.js");
+    // The settings keep the file, not its text.
+    expect(s.settings.templates[0].rules[0].layout!.parts[1].elements[0].script).toBeUndefined();
     // Blocks drawn by block views are not part of the phone's text.
     expect(iv.content.markdown).toContain("```inventory");
     expect(iv.content.text?.html ?? "").not.toContain("purse");

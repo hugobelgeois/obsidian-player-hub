@@ -721,3 +721,44 @@ body.ph-dragging * {
 .ph-hidden {
   display: none !important;
 }
+
+/* ---------- elements of visual layouts (src/web/layout/render.ts) ---------- */
+.ph-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ph-flex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ph-grid { display: grid; gap: 8px; }
+.ph-card.ph-group { gap: 8px; }
+.ph-card > .ph-section-title { margin-bottom: 0; }
+.ph-collapse > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.ph-lines { list-style: none; margin: 0; padding: 0; }
+.ph-lines > li { border-bottom: 1px solid var(--background-modifier-border); }
+.ph-lines > li:last-child { border-bottom: 0; }
+.ph-tabs-info { margin-left: auto; flex: none; align-self: center; padding-left: 8px; color: var(--text-muted); font-size: 0.85em; white-space: nowrap; }
+.ph-meter { height: 6px; border-radius: 3px; background: var(--background-modifier-border); overflow: hidden; }
+.ph-meter > div { height: 100%; background: var(--interactive-accent); }
+.ph-meter.full > div { background: var(--text-error); }
+.ph-prop-inline { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.ph-prop-inline .ph-prop-label { font-weight: 600; }
+.ph-prop-stacked .ph-prop-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.ph-trait { margin: 2px 0; }
+.ph-editable { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.ph-table-wrap { overflow-x: auto; }
+.ph-table { border-collapse: collapse; width: 100%; }
+.ph-table th, .ph-table td { border: 1px solid var(--background-modifier-border); padding: 4px 6px; text-align: center; }
+.ph-table th { font-weight: 600; background: var(--background-secondary); }
+.ph-image { max-width: 100%; border-radius: 10px; }
+.ph-icon-el { display: inline-flex; }
+.ph-icon-el svg { width: 16px; height: 16px; }
+.ph-no-statblock .block-language-statblock, .ph-no-statblock .obsidian-statblock-plugin { display: none; }
+.ph-tap { cursor: pointer; }
+.ph-part-errors { color: var(--text-error); font-size: 12px; margin: 6px 0; }
+.ph-s-big { font-size: 1.15em; }
+.ph-s-bold { font-weight: 600; }
+.ph-s-accent { color: var(--text-accent); }
+.ph-s-small { font-size: 0.85em; }
+.ph-s-right { text-align: right; }
+.ph-s-center { text-align: center; }
+.ph-s-end { margin-left: auto; }
+.ph-s-wide { flex: 1; }
+.ph-s-h1 { font-size: 1.6em; font-weight: 700; }
+.ph-s-h2 { font-size: 1.3em; font-weight: 700; }
+.ph-s-h3 { font-size: 1.1em; font-weight: 600; }

@@ -1,12 +1,13 @@
 import { TFile, TFolder } from "obsidian";
 import type { Hub } from "../hub";
-import { findBlocks, findSection, headings } from "../vault/markdown";
+import { findBlocks, findSection, headings, normHeading } from "../vault/markdown";
 import { dropLive, renderMarkdownToHtml, type LinkResolver, type RenderedHtml } from "../render/html";
 import type { PageTemplate } from "../settings";
 import { allElements, type LayoutPart } from "../layout/model";
 import { partsShown } from "../layout/switches";
 import { sessionValues } from "../scripts/runtime";
 import { planTabs, tabMarkdown, titlesIn, type TabPlan } from "./tabs";
+import { pieceMarkdown } from "../vault/pieces";
 
 /** A note the phone can open as a page. */
 export interface NoteRef {
@@ -131,6 +132,20 @@ export class Pages {
     return titlesIn(texts, t.tabLevel || 2).map((x) => ({ ...x, of: notes.length }));
   }
 
+  /**
+   * What the layout editor's live view draws a tab with, for one note: the tab's text (as parts get
+   * it, and as Note text shows it), and the player whose actions it calls (the note's own character,
+   * or the first character).
+   */
+  async previewOf(t: PageTemplate, title: string, path: string): Promise<{ path: string; markdown: string; text: string; tabText: string; player: string | null; editable: boolean } | null> {
+    const { text, tabs } = await this.tabsOf(path, t);
+    const cur = tabs.find((x) => normHeading(x.heading) === normHeading(title));
+    if (!cur) return null;
+    const chars = this.hub.characters().map((c) => c.path);
+    const player = chars.includes(path) ? path : (chars[0] ?? null);
+    return { path, markdown: text.slice(cur.bodyStart, cur.bodyEnd), text: this.stripBlocks(tabMarkdown(text, cur)), tabText: tabMarkdown(text, cur), player, editable: player === path };
+  }
+
   private async tabsOf(path: string, t: PageTemplate): Promise<{ text: string; tabs: TabPlan[] }> {
     const f = this.hub.file(path);
     const text = await this.hub.app.vault.cachedRead(f);
@@ -168,6 +183,12 @@ export class Pages {
           if (e.type !== "script" || !e.file) continue;
           const f = vault.getAbstractFileByPath(e.file);
           e.script = f instanceof TFile ? await vault.cachedRead(f) : `throw new Error(${JSON.stringify(`No file ${e.file}`)});`;
+        }
+        // Note text showing one piece of the tab ("table:1"): that piece, rendered.
+        for (const e of allElements(part.elements ?? [])) {
+          if (e.type !== "note" || !e.piece) continue;
+          const piece = pieceMarkdown(tabMarkdown(text, cur), e.piece);
+          e.html = piece === null ? "" : (await renderMarkdownToHtml(this.hub.app, piece, path, fileUrl, resolveLink)).html;
         }
         parts.push(part);
       }

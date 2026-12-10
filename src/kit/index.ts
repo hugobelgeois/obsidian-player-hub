@@ -28,6 +28,7 @@ import UI from "./lib/ui.ts?script";
 
 import A_INVENTORY from "./actions/inventory.ts?script";
 import A_ITEM_NOTE from "./actions/item-note.ts?script";
+import A_LINK from "./actions/link.ts?script";
 import A_MOVE from "./actions/move.ts?script";
 import A_PAY from "./actions/pay.ts?script";
 import A_EQUIP from "./actions/equip.ts?script";
@@ -74,6 +75,7 @@ export const LIB_STARTERS: Starter[] = [
 export const ACTION_STARTERS: Starter[] = [
   s("inventory", "inventory", "Everything the inventory parts show: ctx.get(\"inventory\").", A_INVENTORY),
   s("item-note", "item-note", "An item's note, for the phone's item sheet.", A_ITEM_NOTE),
+  s("link", "link", "What a tapped [[link]] shows on the phone: an item opens as its sheet.", A_LINK),
   s("move", "move", "Moves items between inventory, bank, stashes and other players.", A_MOVE),
   s("pay", "pay", "Moves money between containers (bank fee included).", A_PAY),
   s("equip", "equip", "Equips or unequips an item.", A_EQUIP),
@@ -92,6 +94,11 @@ export const BLOCK_STARTERS: Starter[] = [
 ];
 
 const toDef = (st: Starter): ScriptDef => ({ id: st.id, name: st.name, desc: st.desc, code: st.code, origin: st.id });
+
+/** Ids of every script of the kit. */
+export function kitIds(): string[] {
+  return [...LIB_STARTERS, ...ACTION_STARTERS, ...BLOCK_STARTERS].map((s) => s.id);
+}
 
 /** The kit as settings: every script, as on a new install. */
 export function kitScripts(): { libs: ScriptDef[]; actions: ScriptDef[]; blocks: ScriptDef[] } {

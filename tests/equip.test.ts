@@ -112,6 +112,14 @@ describe("item notes with several statblocks", () => {
     // A note with one statblock is also found by its file name.
     expect((await lookup("axe"))?.block).toBe("Axe");
   });
+  it("a tapped link to an item opens its sheet: [[Note#Item]], [[\"Note/Item\"]]; other links are left to the phone", async () => {
+    type Sheet = { title: string; page?: { action: string; args: { key: string } } } | null;
+    const link = async (l: string) => (await k.run("link", { link: l, from: A }, A)) as Sheet;
+    for (const l of ["[[Object/Equipment/Weapons#Dagger]]", '"Object/Equipment/Weapons/Dagger"', "Weapons/Bow"]) expect((await link(l))?.title, l).toBe(l.includes("Bow") ? "Bow" : "Dagger");
+    expect((await link('"Object/Equipment/Weapons/Dagger"'))?.page).toEqual({ action: "item-note", args: { key: entryKey({ ref: "[[Object/Equipment/Weapons#Dagger]]", qty: 1 }), ref: "[[Object/Equipment/Weapons#Dagger]]" } });
+    expect(await link("[[Weapons]]")).toBeNull();
+    expect(await link("[[Nowhere/Thing]]")).toBeNull();
+  });
   it("tells apart items with the same name in different notes", async () => {
     k.app.vault.files.set("Object/Equipment/Leoric.md", "# Leoric\n" + item("Dagger", "2H") + "\n" + item("Shield", "1H"));
     expect((await lookup(entryKey({ ref: "[[Object/Equipment/Leoric#Dagger]]", qty: 1 })))?.category).toBe("2H");

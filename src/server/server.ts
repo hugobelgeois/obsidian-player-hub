@@ -247,6 +247,25 @@ data: ${JSON.stringify({ paths })}
       const dest = this.hub.app.metadataCache.getFirstLinkpathDest(link.split("|")[0].split("#")[0].trim(), url.searchParams.get("from") ?? "");
       return this.file(res, dest?.path ?? "");
     }
+    /*
+     * A tapped link ([[...]] anywhere on the phone): the "link" action says what it shows (e.g. an
+     * item's sheet); else a note the player may see opens in the vault browser.
+     */
+    if (req.method === "POST" && p === "/api/link") {
+      const body = await this.body(req);
+      const link = String(body.link ?? "").trim().replace(/^!?\[\[|\]\]$/g, "").trim();
+      const from = String(body.from ?? "");
+      if (link && this.scripts.defs("actions").some((d) => d.name === "link")) {
+        try {
+          const out = await this.scripts.call("link", { link, from }, me, { fileUrl, resolveLink });
+          if (out.result) return this.json(res, 200, { sheet: out.result });
+        } catch (e) {
+          console.error("Player Hub: the link action failed", e);
+        }
+      }
+      const note = link ? resolveLink(link.split("|")[0].trim().replace(/^["']+|["']+$/g, ""), from) : null;
+      return this.json(res, 200, note ? { note } : {});
+    }
     // An action of the settings (Settings → Scripts → Actions), run for this player.
     if (req.method === "POST" && p === "/api/call") {
       const body = await this.body(req);

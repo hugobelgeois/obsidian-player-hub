@@ -146,3 +146,23 @@ export function fsToElements(layout: FsLayout): { elements: LayoutElement[]; ski
   };
   return { elements: conv(layout.blocks ?? []), skipped };
 }
+
+/**
+ * The fields of a block as it is in a note (without a Fantasy Statblocks layout): its keys, and the
+ * keys one level down in objects, each as the element that suits its value.
+ */
+export function blockFields(data: unknown): FsField[] {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return [];
+  const out: FsField[] = [];
+  const kind = (v: unknown): FsField["kind"] => {
+    if (Array.isArray(v)) return v.some((x) => x && typeof x === "object" && "name" in (x as object)) ? "traits" : "table";
+    if (typeof v === "string" && /\.(png|jpe?g|webp|gif|svg|avif)(\]\])?$/i.test(v.trim())) return "image";
+    return "field";
+  };
+  for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) out.push({ key: `${k}.${k2}`, label: `${nice(k)} · ${nice(k2)}`, kind: kind(v2) });
+    } else out.push({ key: k, label: nice(k), kind: kind(v) });
+  }
+  return out;
+}

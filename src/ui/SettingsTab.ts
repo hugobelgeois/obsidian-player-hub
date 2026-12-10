@@ -376,6 +376,12 @@ export class HubSettingsTab extends PluginSettingTab {
         others: others(title),
         actions: this.hub.settings.scripts.actions.map((a) => a.name).filter(Boolean),
         developer: this.hub.settings.developer,
+        preview: {
+          notes: this.pages.templateNotes(t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
+          load: (path) => this.pages.previewOf(t, title, path),
+          get: async (name, args, player) => (await this.scripts.call(name, args, player)).result,
+          globalCss: this.hub.settings.globalCss,
+        },
         onChange: () => {
           edit(title, (r) => (r.layout = layout));
           this.saveSoon();

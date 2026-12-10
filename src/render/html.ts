@@ -157,12 +157,15 @@ async function asActiveFile<T>(app: App, path: string, fn: () => Promise<T>): Pr
 /** One-time rewrite of a fresh render: media URLs, links, Obsidian-only buttons. */
 function prepare(app: App, host: HTMLElement, sourcePath: string, fileUrl: (p: string) => string, resolveLink?: LinkResolver) {
   rewriteMedia(app, host, fileUrl);
-  // Links to notes the player may see open in the phone's vault browser; others are plain text.
+  // Links: tapped on the phone, the server says what they show (the "link" action, e.g. an item's
+  // sheet, or the note when the player may see it). Links to no note are marked unresolved.
   host.querySelectorAll("a.internal-link").forEach((a) => {
     const link = a.getAttribute("data-href") ?? a.getAttribute("href") ?? "";
     a.removeAttribute("href");
     a.removeAttribute("target");
     a.removeAttribute("data-href");
+    a.setAttribute("data-ph-link", link);
+    a.setAttribute("data-ph-from", sourcePath);
     const dest = resolveLink?.(link, sourcePath);
     if (dest) a.setAttribute("data-ph-note", dest);
     else a.classList.add("is-unresolved");
@@ -182,7 +185,7 @@ function snapshot(host: HTMLElement, interactive: boolean): RenderedHtml {
   host.querySelectorAll("[data-ph-ctl]").forEach((e) => e.removeAttribute("data-ph-ctl"));
   let n = 0;
   host.querySelectorAll<HTMLElement>("*").forEach((e) => {
-    if (e.hasAttribute("data-ph-note")) return;
+    if (e.hasAttribute("data-ph-note") || e.hasAttribute("data-ph-link")) return;
     if (!e.matches(CONTROLS) && typeof e.onclick !== "function") return;
     if (interactive) e.setAttribute("data-ph-ctl", String(n++));
     else if (e.matches("input, select, textarea, button")) e.setAttribute("disabled", "");

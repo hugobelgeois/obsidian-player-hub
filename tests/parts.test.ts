@@ -198,7 +198,7 @@ describe("statblock parts", () => {
   });
   it("draws fields, tables, traits and images, and saves an editable field", async () => {
     const part = newPart("Sheet", {
-      source: "statblock",
+      source: "block",
       elements: [
         newElement("row", {}, ),
         newElement("field", { path: "name", display: "value", style: "h1" }),
@@ -231,12 +231,12 @@ describe("statblock parts", () => {
     expect(b.rec.redraws).toBe(1);
   });
   it("draws nothing without a statblock", async () => {
-    const el = await draw(newPart("S", { source: "statblock", elements: [newElement("text", { label: "x" })] }), base({ markdown: "no block" }));
+    const el = await draw(newPart("S", { source: "block", elements: [newElement("text", { label: "x" })] }), base({ markdown: "no block" }));
     expect(el.children).toEqual([]);
   });
   it("lists, tabs, conditions and element scripts", async () => {
     const part = newPart("L", {
-      source: "statblock",
+      source: "block",
       setup: "return { twice: (n) => n * 2 };",
       elements: [
         newElement("list", { path: "learnings", tabsBy: "item.kind", empty: "None" }, ),
@@ -287,11 +287,28 @@ describe("Fantasy Statblocks layouts", () => {
     expect(f.find((x) => x.key === "lvl")!.label).toBe("Level");
     expect(fieldElement(f.find((x) => x.key === "stats")!)).toMatchObject({ type: "table", path: "stats", headers: "Force, Dextérité" });
   });
+  it("reads and writes a block of any language; lists its keys without a layout", async () => {
+    const md = "Intro\n```inventory\npurse: 3 gp\nstats: { str: 12 }\nitems:\n  - { name: Rope }\nimage: Rope.webp\n```\n";
+    const b = base({ markdown: md });
+    const part = newPart("I", { source: "block", block: "inventory", elements: [newElement("field", { path: "purse", editable: true }), newElement("text", { label: "Str {stats.str}" })] });
+    const el = await draw(part, b);
+    expect(el.text().replace(/\s+/g, " ")).toContain("3 gp Str 12");
+    // Without the block: nothing; another language is not read.
+    expect((await draw({ ...part, block: "bank" }, base({ markdown: md }))).children).toEqual([]);
+    expect(writeStatblock(md, ["purse"], "5 gp", "inventory")).toContain("purse: 5 gp\nstats:");
+    const { blockFields } = await import("../src/layout/fantasy");
+    expect(blockFields(readStatblock(md, "inventory")).map((f) => [f.key, f.kind])).toEqual([
+      ["purse", "field"],
+      ["stats.str", "field"],
+      ["items", "traits"],
+      ["image", "image"],
+    ]);
+  });
   it("turns its blocks into elements, and they draw", async () => {
     const { elements, skipped } = fsToElements(FS);
     expect(skipped).toBe(1);
     expect(elements.map((e) => e.type)).toEqual(["row", "table", "collapse"]);
-    const el = await draw(newPart("S", { source: "statblock", elements }), base({ markdown: DARA.replace("lvl: 14", "lvl: 14\nrace: Humain\nsize: Medium") }));
+    const el = await draw(newPart("S", { source: "block", elements }), base({ markdown: DARA.replace("lvl: 14", "lvl: 14\nrace: Humain\nsize: Medium") }));
     const text = el.text().replace(/\s+/g, " ");
     expect(text).toContain("Dara");
     expect(text).toContain("Humain, Medium");
@@ -312,4 +329,54 @@ it("reads expressions: missing names are undefined, braces filled", () => {
   expect(evaluate("missing", {})).toBeUndefined();
   expect(evaluate("Math.max(a, 3)", { a: 5 })).toBe(5);
   expect(fill("{a} / {b ?? '-'} {[1, 2]}", { a: 1 })).toBe("1 / - 1, 2");
+});
+
+it("a Note text showing one piece draws the HTML the server put in, or nothing", async () => {
+  const texts: (string | undefined)[] = [];
+  const b = base();
+  (b.ctx.ui as unknown as { text: (el: unknown, html?: string) => void }).text = (_el, html) => void texts.push(html);
+  const el = await draw(newPart("N", { elements: [newElement("note", { piece: "table:1", html: "<table></table>" }), newElement("note", { piece: "table:2" }), newElement("note")] }), b);
+  expect(texts).toEqual(["<table></table>", undefined]);
+  expect(el.all((e) => e.className.includes("ph-note"))).toHaveLength(2);
+});
+
+it("every part reads the tab's markdown tables as `tables`", async () => {
+  const md = "Text\n\n| Name | Qty |\n|---|---|\n| Rope | 2 |\n| Torch | 1 |\n";
+  const el = await draw(newPart("T", { elements: [newElement("table", { path: "tables[0]", headers: "Name, Qty" }), newElement("text", { label: "{tables[0].length} rows" })] }), base({ markdown: md }));
+  expect(el.text().replace(/\s+/g, " ")).toContain("Name Qty Rope 2 Torch 1 2 rows");
+});
+
+it("a table's columns: their headers, what they read, their format; the header row", async () => {
+  const rows = [{ name: "Rope", qty: 2 }];
+  const part = newPart("T", {
+    source: "none",
+    setup: `return { rows: ${JSON.stringify(rows)} };`,
+    elements: [
+      newElement("table", {
+        path: "part.rows",
+        cols: [{ name: "Qty", key: "qty", format: { bold: true } }, { name: "Name" }],
+        headerFormat: { color: "#ff0000" },
+      }),
+      newElement("table", { path: "part.rows", headers: "Name", hideHeader: true }),
+    ],
+  });
+  const el = await draw(part, base());
+  const [a, b] = el.all((e) => e.tag === "table");
+  expect(a.text().replace(/\s+/g, " ").trim()).toBe("Qty Name 2 Rope");
+  expect(a.find((e) => e.tag === "th")!.attrs.style).toBe("color:#ff0000");
+  expect(a.find((e) => e.tag === "td")!.attrs.style).toBe("font-weight:700");
+  expect(b.find((e) => e.tag === "th")).toBeUndefined();
+  expect(b.text().replace(/\s+/g, " ").trim()).toBe("Rope");
+});
+
+it("[[links]] in texts and table cells become tappable links, shown by their alias or last name", async () => {
+  const md = '| Item |\n|---|\n| [["Object/Equipment/Dara/Dague"]] |\n| [[Notes/Rope\\|A rope]] |\n';
+  const el = await draw(newPart("L", { elements: [newElement("table", { path: "tables[0]", headers: "Item" }), newElement("text", { label: "See [[Places/Town#Market]]." })] }), base({ markdown: md }));
+  const links = el.all((e) => e.className === "ph-link");
+  expect(links.map((a) => [a.attrs["data-ph-link"], a.textContent])).toEqual([
+    ['"Object/Equipment/Dara/Dague"', "Dague"],
+    ["Notes/Rope|A rope", "A rope"],
+    ["Places/Town#Market", "Market"],
+  ]);
+  expect(el.text().replace(/\s+/g, " ")).toContain("See Market .");
 });

@@ -8,7 +8,7 @@
   "sessionTabOnStart": true,
   "diceInText": true,
   "globalCss": "",
-  "developer": false,
+  "developer": true,
   "templates": [
     {
       "id": "4iw3vmt0",
@@ -26,7 +26,7 @@
           "layout": {
             "parts": [
               {
-                "id": "lpncc8ex",
+                "id": "piedyben",
                 "name": "Equipment",
                 "origin": "equipment",
                 "source": "action",
@@ -34,6 +34,7 @@
                 "ownOnly": true,
                 "when": "equipment",
                 "setup": "// Equipment: what its elements' scripts use (ctx.part.…): the sheet of an equipped item, equipping.\n// ctx.data is what the \"inventory\" action returns; its slots come from EQUIPMENT.slots of the \"config\" library.\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst slotName = (id) => ((data.equipment || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (to, it) => (qty) => ctx.call(\"move\", { from: me.loc, to, index: it.index, key: it.key, qty });\n\nreturn {\n  /** The sheet of an equipped item, tapped in slot `inSlot`. */\n  select(it, inSlot) {\n    const actions = [];\n    if (it.inSlots.length > 1) actions.push({ label: \"Unequip (\" + slotName(inSlot) + \")\", run: () => unequip(it, inSlot) });\n    actions.push({ label: \"Unequip (\" + slotNames(it.inSlots) + \")\", run: () => unequip(it) });\n    for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s, inSlot) });\n    if (data.others.length)\n      actions.push({\n        label: \"Give…\",\n        withQty: true,\n        run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move({ kind: \"inventory\", path }, it)(qty) }),\n      });\n    if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(data.bank.loc, it) });\n    for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(s.loc, it) });\n    for (const shop of data.shops) {\n      const p = shop.sell[it.index];\n      if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n    }\n    itemSheet({ item: it, actions, maxQty: it.qty, subtitle: \"Equipped: \" + slotNames(it.inSlots) });\n  },\n\n  /** The item in a slot, as a one-entry list (empty when the slot is free). */\n  inSlot: (slot) => (slot.item === null ? [] : [me.items[slot.item]]),\n\n  /** Items from the bag or another slot that fit in `slot`. */\n  accepts: (slot, src) => !!src.item && (src.from === \"bag\" || src.from === \"slot\") && src.item.slots.includes(slot.id) && !src.item.inSlots.includes(slot.id),\n  dropped: (slot, src) => equip(src.item, slot.id, src.slot),\n};\n",
+                "css": ".ph-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px; min-height: 64px; gap: 4px; transition: background 0.15s, border-color 0.15s, opacity 0.15s; }\n.ph-slot.filled { border-style: solid; background: var(--background-secondary); }\n.ph-slot.shared .ph-slot-item { opacity: 0.6; }\n.ph-slot-name { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); }\n.ph-slot-item { font-weight: 600; font-size: 15px; color: var(--text-normal); overflow-wrap: anywhere; gap: 2px; }\n.ph-slot-label { gap: 0; flex-wrap: nowrap; }\n.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }\n.ph-type-icon svg { width: 16px; height: 16px; }\n.ph-summary { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 12px; color: var(--text-accent); }\n.ph-slot .ph-empty { padding: 0; text-align: left; font-style: italic; font-size: 14px; color: var(--text-faint); }\n",
                 "elements": [
                   {
                     "id": "equipment-9",
@@ -47,12 +48,14 @@
                       {
                         "id": "equipment-8",
                         "type": "group",
+                        "style": "ph-slot{item.item !== null ? ' filled' : ''}{item.shared ? ' shared' : ''}",
                         "script": "// Items from the bag or another slot that fit here.\nconst slot = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(slot, src), drop: (src) => ctx.part.dropped(slot, src) });",
                         "children": [
                           {
                             "id": "equipment-1",
                             "type": "text",
-                            "label": "{item.name}"
+                            "label": "{item.name}",
+                            "style": "ph-slot-name"
                           },
                           {
                             "id": "equipment-7",
@@ -64,16 +67,19 @@
                               {
                                 "id": "equipment-6",
                                 "type": "group",
+                                "style": "ph-slot-item",
                                 "script": "// Tap: the item's sheet. Hold: drag it to another slot or to the bag.\nctx.tap(() => ctx.part.select(ctx.item, ctx.parent.id));\nctx.drag({ from: \"slot\", item: ctx.item, slot: ctx.parent.id }, ctx.item.name);",
                                 "children": [
                                   {
                                     "id": "equipment-4",
                                     "type": "row",
+                                    "style": "ph-slot-label",
                                     "children": [
                                       {
                                         "id": "equipment-2",
                                         "type": "icon",
-                                        "path": "item.icon"
+                                        "path": "item.icon",
+                                        "style": "ph-type-icon"
                                       },
                                       {
                                         "id": "equipment-3",
@@ -87,7 +93,10 @@
                                     "type": "text",
                                     "label": "{item.summary}",
                                     "style": "ph-summary",
-                                    "when": "item.summary"
+                                    "when": "item.summary",
+                                    "format": {
+                                      "align": "right"
+                                    }
                                   }
                                 ]
                               }
@@ -98,107 +107,6 @@
                     ]
                   }
                 ]
-              },
-              {
-                "id": "ja5faccm",
-                "name": "Part 5",
-                "source": "statblock",
-                "elements": [
-                  {
-                    "id": "06lz7hq5",
-                    "type": "group",
-                    "children": [
-                      {
-                        "id": "dm9bsfm3",
-                        "type": "row",
-                        "children": [
-                          {
-                            "id": "ar36lsbz",
-                            "type": "field",
-                            "path": "vs",
-                            "label": "VS",
-                            "display": "inline"
-                          }
-                        ]
-                      },
-                      {
-                        "id": "ethn9stf",
-                        "type": "field",
-                        "path": "special",
-                        "label": "",
-                        "display": "stacked"
-                      },
-                      {
-                        "id": "cyabg8wo",
-                        "type": "field",
-                        "path": "magic",
-                        "label": "Magie",
-                        "display": "inline"
-                      },
-                      {
-                        "id": "zbg0gus1",
-                        "type": "field",
-                        "path": "infusion",
-                        "label": "Infusion",
-                        "display": "stacked"
-                      }
-                    ]
-                  },
-                  {
-                    "id": "o3vi51kc",
-                    "type": "collapse",
-                    "label": "More",
-                    "open": false,
-                    "children": [
-                      {
-                        "id": "xocztqa7",
-                        "type": "group",
-                        "children": [
-                          {
-                            "id": "0t6c0z53",
-                            "type": "group",
-                            "children": [
-                              {
-                                "id": "pi08h958",
-                                "type": "field",
-                                "path": "material",
-                                "label": "Material",
-                                "display": "stacked"
-                              },
-                              {
-                                "id": "eb5ldq1e",
-                                "type": "table",
-                                "path": "gem",
-                                "headers": "Gemme, Dégâts, Mod, Effets"
-                              },
-                              {
-                                "id": "iv5xf6xr",
-                                "type": "field",
-                                "path": "enchant",
-                                "label": "Enchant",
-                                "display": "stacked"
-                              }
-                            ]
-                          },
-                          {
-                            "id": "gtbkeml3",
-                            "type": "field",
-                            "path": "weight",
-                            "display": "value"
-                          },
-                          {
-                            "id": "y2y5kdck",
-                            "type": "field",
-                            "path": "lore",
-                            "display": "value"
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                ],
-                "action": "inventory",
-                "statblock": "Aerethios - Equipment"
               },
               {
                 "id": "9wpq87f6",
@@ -884,18 +792,6 @@
                     ]
                   }
                 ]
-              },
-              {
-                "id": "gqq7rayw",
-                "name": "Text",
-                "source": "none",
-                "origin": "text",
-                "elements": [
-                  {
-                    "id": "text-1",
-                    "type": "note"
-                  }
-                ]
               }
             ]
           }
@@ -1124,6 +1020,13 @@
         "desc": "Keeps the sheet fields computed from equipped items up to date.",
         "code": "/**\n * Action \"sheet\": keeps the character sheet fields computed from equipped items up to date\n * (equipment mappings of the \"config\" library). Runs by itself when a character note changes;\n * call it to update every character ({}), or to see what one would get: { preview: path }.\n */\nconst { applySheet, preview } = require(\"equip\");\nconst { isCharacter } = require(\"game\");\nasync function run(args) {\n    if (args.preview)\n        return preview(args.preview);\n    for (const c of hub.players())\n        await applySheet(c.path);\n    return { message: \"Character sheets updated.\" };\n}\nasync function onModify(path) {\n    if (isCharacter(path))\n        await applySheet(path);\n}\n\nObject.assign(exports, { run, onModify });\n",
         "origin": "sheet"
+      },
+      {
+        "id": "link",
+        "name": "link",
+        "desc": "What a tapped [[link]] shows on the phone: an item opens as its sheet.",
+        "code": "/**\n * Action \"link\": what a tapped [[link]] shows on the phone (in a page, a table, a text…). An item of\n * the catalog opens as its sheet: its name and fields, and its page drawn by the \"item-note\" action\n * (loaded in the sheet). Anything else returns null, and the phone opens the note when the player\n * may see it.\n * Args: { link, from }. The link may be [[Note]], [[Note#Item]], or [[Note/Item]] (the item named\n * Item in the note Note, for notes holding several items); quotes around it are ignored.\n */\nconst { catalog } = require(\"game\");\nconst { entryKey } = require(\"items\");\nasync function run(args) {\n    const target = String(args.link ?? \"\")\n        .trim()\n        .replace(/^!?\\[\\[|\\]\\]$/g, \"\")\n        .split(\"|\")[0]\n        .trim()\n        .replace(/^[\"']+|[\"']+$/g, \"\")\n        .trim();\n    if (!target)\n        return null;\n    const cat = await catalog();\n    const refs = [`[[${target}]]`];\n    // Note/Item: the item Item in the note Note, when no note has that path.\n    const m = /^(.+)\\/([^/#]+)$/.exec(target);\n    if (m && !hub.resolve(target, args.from ?? \"\"))\n        refs.unshift(`[[${m[1]}#${m[2]}]]`);\n    for (const ref of refs) {\n        const info = cat.lookup(entryKey({ ref, qty: 1 }));\n        if (!info)\n            continue;\n        const fields = [\n            [\"Category\", info.category],\n            [\"Rarity\", info.rarity],\n            ...Object.entries(info.details ?? {}).filter(([k]) => k !== \"Catalog\"),\n        ];\n        const key = entryKey({ ref, qty: 1 });\n        return { title: info.name, fields: fields.filter(([, v]) => v !== undefined && v !== \"\"), page: { action: \"item-note\", args: { key, ref } } };\n    }\n    return null;\n}\n\nObject.assign(exports, { run });\n",
+        "origin": "link"
       }
     ],
     "blocks": [
@@ -1150,6 +1053,43 @@
       }
     ]
   },
+  "kitOffered": [
+    "config",
+    "game",
+    "views",
+    "access",
+    "equip",
+    "shops",
+    "ui",
+    "ruleset",
+    "expr",
+    "money",
+    "items",
+    "blocks",
+    "catalog",
+    "categories",
+    "equipment",
+    "formula",
+    "sheet",
+    "trade",
+    "bank",
+    "loot",
+    "inventory",
+    "item-note",
+    "link",
+    "move",
+    "pay",
+    "equip",
+    "buy",
+    "sell",
+    "haggle",
+    "grant",
+    "restock",
+    "sheet",
+    "container",
+    "merchant",
+    "loot"
+  ],
   "state": {
     "shops": {
       "Player Hub/Examples/Example merchant.md": {
@@ -1198,7 +1138,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1796910648013
+      "lastSeen": 1796916268655
     }
   },
   "session": {

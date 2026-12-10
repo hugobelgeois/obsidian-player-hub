@@ -1,5 +1,5 @@
 import type { ScriptDef } from "./scripts/api";
-import { kitScripts } from "./kit";
+import { kitIds, kitScripts } from "./kit";
 import { defaultTabLayout } from "./kit/layouts";
 import type { TabLayout } from "./layout/model";
 
@@ -107,6 +107,8 @@ export interface HubSettings {
   developer: boolean;
   templates: PageTemplate[];
   scripts: ScriptSettings;
+  /** Ids of the kit's scripts already added once: a script the kit gains later is added to the settings once. */
+  kitOffered: string[];
   /** Data scripts keep (hub.state). */
   state: Record<string, unknown>;
   /** Vault browser: path -> visible. A folder rule covers everything inside; the closest rule wins. "/" = whole vault. */
@@ -130,6 +132,7 @@ export function defaultSettings(): HubSettings {
     developer: false,
     templates: [],
     scripts: kitScripts(),
+    kitOffered: kitIds(),
     state: {},
     vaultAccess: {},
     devices: {},

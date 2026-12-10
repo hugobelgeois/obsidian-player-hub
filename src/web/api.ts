@@ -107,6 +107,14 @@ export interface CallResult {
 /** Runs an action of the settings (Settings → Scripts → Actions) for this player. */
 export const callAction = (name: string, args?: unknown) => call<CallResult>("POST", "/api/call", { name, args: args ?? {} });
 
+/** What a tapped link shows: a sheet (the "link" action's), a note to open, or nothing. */
+export interface LinkView {
+  /** page: its HTML, or the action that draws it ({ html, css }), loaded once the sheet is open. */
+  sheet?: { title?: string; text?: string; html?: string; css?: string; fields?: [string, unknown][]; page?: { action: string; args?: unknown } };
+  note?: string;
+}
+export const openLink = (link: string, from: string) => call<LinkView>("POST", "/api/link", { link, from });
+
 /** Subscribes to server events; reconnects automatically. Returns an unsubscribe function. */
 export function subscribe(on: (event: string, data: unknown) => void): () => void {
   let es: EventSource | null = null;

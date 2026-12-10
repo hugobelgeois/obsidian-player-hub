@@ -2,7 +2,7 @@
  * The visual editor of a tab's layout: its parts (each with a data source) and their elements,
  * arranged by drag and drop. Fields of a Fantasy Statblocks layout can be placed as elements.
  */
-import { Modal, Notice, Setting, setIcon, type App } from "obsidian";
+import { Component, MarkdownRenderer, Modal, Notice, Setting, setIcon, type App } from "obsidian";
 import {
   ELEMENT_TYPES,
   allElements,
@@ -13,15 +13,37 @@ import {
   newPart,
   type DmSwitch,
   type TextFormat,
+  tableColumns,
   type ElementType,
   type LayoutElement,
   type LayoutPart,
   type TabLayout,
 } from "../layout/model";
-import { fieldElement, fsFields, fsToElements, type FsLayout } from "../layout/fantasy";
+import { blockFields, fieldElement, fsFields, fsToElements, type FsLayout } from "../layout/fantasy";
+import { readStatblock } from "../layout/statblock";
+import { PIECE_KINDS, pieceMarkdown, tabPieces, tabTables, type PieceKind } from "../vault/pieces";
 import { PART_EXAMPLES, examplePart } from "../kit/layouts";
 import { layoutSwitches } from "../layout/switches";
 import type { SwitchButton } from "../scripts/api";
+import { renderPart, type BaseCtx } from "../web/layout/render";
+import { h } from "../web/h";
+import { scopeCss } from "./scopeCss";
+import PHONE_CSS from "../web/app.css?raw";
+
+/** A note the live view draws the tab of (see Pages.previewOf). */
+export interface PreviewSource {
+  path: string;
+  /** The tab's text, as parts get it (statblock parts read it). */
+  markdown: string;
+  /** The tab's text as Note text shows it. */
+  text: string;
+  /** The tab's text with everything in it (where pieces are found: tables, code blocks…). */
+  tabText: string;
+  /** Whose actions parts call. */
+  player: string | null;
+  /** The note is the player's own: "own note only" parts are drawn. */
+  editable: boolean;
+}
 
 export interface LayoutEditorOptions {
   /** Shown in the title: the page and the tab. */
@@ -33,6 +55,14 @@ export interface LayoutEditorOptions {
   actions: string[];
   /** Developer mode: shows setup scripts, CSS, element scripts and Script elements. */
   developer?: boolean;
+  /** The live view: notes to draw the tab of, their data, and actions run for a player (read only). */
+  preview?: {
+    notes: { path: string; title: string }[];
+    load(path: string): Promise<PreviewSource | null>;
+    get(name: string, args: unknown, player: string | null): Promise<unknown>;
+    /** Settings → General → Phone → Global CSS. */
+    globalCss: string;
+  };
   /** Called after every change (the caller saves). */
   onChange: () => void;
   /** Called when the editor closes. */
@@ -64,8 +94,18 @@ export class LayoutEditor extends Modal {
   private treeEl!: HTMLElement;
   private paletteEl!: HTMLElement;
   private inspectorEl!: HTMLElement;
+  private modeEl!: HTMLElement;
+  /** The middle column: the list of elements, or the tab drawn as on the phone (still editable). */
+  private mode: "tree" | "live" = "live";
+  private liveNote = "";
+  private liveData = new Map<string, PreviewSource | null>();
+  /** What the live view was drawn from (parts and note): drawn again only when it changes. */
+  private liveKey = "";
+  private liveGen = 0;
+  private liveTimer: number | undefined;
+  private liveCleanup: (() => void) | null = null;
   /** What is being dragged: an element of the tree, or something new from the palette. */
-  private dragging: { id: string } | { make: () => LayoutElement } | null = null;
+  private dragging: { id: string } | { make: () => LayoutElement; block?: string } | null = null;
 
   constructor(app: App, private o: LayoutEditorOptions) {
     super(app);
@@ -76,7 +116,11 @@ export class LayoutEditor extends Modal {
     this.titleEl.setText(`Layout: ${this.o.title}`);
     const main = this.contentEl.createDiv({ cls: "phle-main" });
     this.paletteEl = main.createDiv({ cls: "phle-palette" });
-    this.treeEl = main.createDiv({ cls: "phle-tree" });
+    const center = main.createDiv({ cls: "phle-center" });
+    this.modeEl = center.createDiv({ cls: "phle-modebar" });
+    this.treeEl = center.createDiv({ cls: "phle-tree" });
+    this.liveNote = this.o.preview?.notes[0]?.path ?? "";
+    if (!this.o.preview) this.mode = "tree";
     this.inspectorEl = main.createDiv({ cls: "phle-inspector" });
     if (this.o.layout.parts[0]) this.sel = { part: this.o.layout.parts[0], el: null };
     // On the document: clicking a row doesn't focus anything inside the modal.
@@ -104,6 +148,7 @@ export class LayoutEditor extends Modal {
       // Ctrl+Shift+Z redoes too (as on a Mac).
       if (ev.shiftKey) done = key === "z" && this.undoLast(false);
       else if (key === "c" && !activeWindow.getSelection()?.toString()) done = this.copy();
+      else if (key === "x") done = this.cut();
       else if (key === "v") done = this.paste();
       else if (key === "z") done = this.undoLast();
       else if (key === "y") done = this.undoLast(false);
@@ -116,6 +161,9 @@ export class LayoutEditor extends Modal {
 
   onClose() {
     activeDocument.removeEventListener("keydown", this.onKey, true);
+    window.clearTimeout(this.liveTimer);
+    this.liveGen++;
+    this.stopLive();
     this.contentEl.empty();
     this.o.onDone?.();
   }
@@ -126,6 +174,7 @@ export class LayoutEditor extends Modal {
 
   private changed(redraw: "tree" | "all" | "none" = "tree") {
     this.o.onChange();
+    if (redraw === "none" && this.mode === "live") this.drawTree();
     if (redraw === "all") this.drawAll();
     else if (redraw === "tree") {
       this.drawTree();
@@ -270,25 +319,122 @@ export class LayoutEditor extends Modal {
       chip.addClass("is-type");
     }
     const part = this.sel?.part;
-    const fs = part?.source === "statblock" && part.statblock ? this.fsLayouts.find((l) => l.name === part.statblock) : undefined;
-    if (part?.source === "statblock") {
-      el.createDiv({ cls: "phle-head", text: "Statblock fields" });
-      if (!fs) el.createDiv({ cls: "phle-hint", text: "Choose this part's Fantasy Statblocks layout (on the right) to list its fields." });
+    const fs = part?.source === "block" && part.statblock ? this.fsLayouts.find((l) => l.name === part.statblock) : undefined;
+    if (part?.source === "block") {
+      const lang = part.block?.trim() || "statblock";
+      el.createDiv({ cls: "phle-head", text: "Block fields" });
+      let fields = fs ? fsFields(fs) : null;
+      if (fs) el.createDiv({ cls: "phle-hint", text: `From "${fs.name}". Each is placed as the element that suits it.` });
       else {
-        el.createDiv({ cls: "phle-hint", text: `From "${fs.name}". Each is placed as the element that suits it.` });
-        const list = el.createDiv({ cls: "phle-chips" });
-        for (const f of fsFields(fs)) this.chip(list, kindIcon(f.kind), f.label, `${f.key} (${f.kind})`, () => fieldElement(f));
+        // Without a Fantasy Statblocks layout: the keys of the block in the drawn note.
+        const loaded = this.liveData.has(this.liveNote);
+        const src = this.liveData.get(this.liveNote);
+        if (!loaded && this.o.preview && this.liveNote) void this.liveSource().then(() => this.drawPalette());
+        const data = src ? readStatblock(src.markdown, lang) : null;
+        fields = blockFields(data);
+        const note = this.o.preview?.notes.find((n) => n.path === this.liveNote)?.title ?? "the note";
+        el.createDiv({
+          cls: "phle-hint",
+          text: !loaded ? "Reading the note…" : fields.length ? `The \`${lang}\` block of ${note} (pick another note above the live view).` : `${note} has no \`${lang}\` block in this tab (or it is empty).`,
+        });
       }
+      const list = el.createDiv({ cls: "phle-chips" });
+      for (const f of fields ?? []) this.chip(list, kindIcon(f.kind), f.label, `${f.key} (${f.kind})`, () => fieldElement(f));
+    }
+    this.drawTabBlocks(el);
+  }
+
+  /**
+   * What the tab of the drawn note holds: tables, code blocks, math blocks, callouts, footnotes,
+   * rules. Each becomes a Note text showing that piece (the same piece of every note); a YAML code
+   * block brings its fields instead (+ makes a new part reading it).
+   */
+  private drawTabBlocks(el: HTMLElement) {
+    if (!this.o.preview || !this.liveNote) return;
+    el.createDiv({ cls: "phle-head", text: "Elements in this tab" });
+    if (!this.liveData.has(this.liveNote)) {
+      el.createDiv({ cls: "phle-hint", text: "Reading the note…" });
+      void this.liveSource().then(() => this.drawPalette());
+      return;
+    }
+    const src = this.liveData.get(this.liveNote);
+    const note = this.o.preview.notes.find((n) => n.path === this.liveNote)?.title ?? "the note";
+    if (!src) {
+      el.createDiv({ cls: "phle-hint", text: `${note} has no such tab.` });
+      return;
+    }
+    const pieces = tabPieces(src.tabText);
+    if (!pieces.length) {
+      el.createDiv({ cls: "phle-hint", text: `No tables, code blocks, math, callouts, footnotes or rules in this tab of ${note}.` });
+      return;
+    }
+    el.createDiv({ cls: "phle-hint", text: `In ${note}. Click or drag to show one in a part (the same piece of each note). A YAML code block brings its fields; + makes a part reading it.` });
+    const list = el.createDiv({ cls: "phle-chips is-list" });
+    const firstOf = new Set<string>();
+    // Tables parts can read (`tables[i]`): those of the tab's own text (not of titles shown inside it).
+    const ownTables = tabPieces(src.markdown).filter((x) => x.kind === "table");
+    const tableData = tabTables(src.markdown);
+    for (const p of pieces) {
+      const ti = p.kind === "table" ? ownTables.findIndex((x) => x.markdown === p.markdown) : -1;
+      if (ti >= 0) {
+        // A markdown table: a Table element reading it, so each note shows its own.
+        const headers = tableData[ti].headers;
+        this.chip(list, "table", `Table ${p.index} · ${p.label}`, `A Table element showing tables[${ti}] (${tableData[ti].rows.length} rows): the same table of each note.`, () =>
+          newElement("table", { path: `tables[${ti}]`, headers: headers.join(", ") }),
+        );
+        continue;
+      }
+      const info = PIECE_KINDS[p.kind];
+      // The first YAML block of a language: its fields (parts read the first block of a language).
+      const data = p.kind === "code" && p.lang && !firstOf.has(p.lang) ? readStatblock(src.markdown, p.lang) : null;
+      if (p.lang) firstOf.add(p.lang);
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        const lang = p.lang!;
+        const layout = typeof (data as Record<string, unknown>).layout === "string" ? String((data as Record<string, unknown>).layout) : "";
+        const fs = layout ? this.fsLayouts.find((l) => l.name === layout) : undefined;
+        const fields = () => (fs ? fsToElements(fs).elements : blockFields(data).map(fieldElement));
+        const chip = this.chip(
+          list,
+          "braces",
+          `${lang}${layout ? ` · ${layout}` : ""} (fields)`,
+          `The \`${lang}\` block's fields: ${Object.keys(data).slice(0, 8).join(", ")}${fs ? ` (as the "${fs.name}" layout arranges them)` : ""}`,
+          () => newElement("group", { children: fields() }),
+          lang,
+        );
+        const plus = chip.createSpan({ cls: "phle-chip-plus", attr: { "aria-label": "As a new part reading this block" } });
+        setIcon(plus, "plus-square");
+        plus.onclick = (ev) => {
+          ev.stopPropagation();
+          const part = newPart(fs ? fs.name : lang, { source: "block", block: lang, statblock: fs?.name, elements: fields() });
+          this.remember();
+          const i = this.sel ? this.parts.indexOf(this.sel.part) : -1;
+          this.parts.splice(i >= 0 ? i + 1 : this.parts.length, 0, part);
+          this.sel = { part, el: null };
+          this.changed("all");
+        };
+        continue;
+      }
+      this.chip(list, info.icon, `${info.name} ${p.index}${p.kind === "hr" ? "" : ` · ${p.label}`}`, p.markdown.slice(0, 300), () => newElement("note", { piece: p.ref }));
     }
   }
 
-  private chip(parent: HTMLElement, icon: string, text: string, tip: string, make: () => LayoutElement): HTMLElement {
+  /** A part gets fields of a code block: a part reading nothing reads it from now on; another source is told. */
+  private useBlock(part: LayoutPart, lang: string | undefined) {
+    if (!lang) return;
+    if (!part.source || part.source === "none") {
+      part.source = "block";
+      part.block = lang;
+    } else if (part.source !== "block" || (part.block?.trim() || "statblock") !== lang)
+      new Notice(`"${part.name}" doesn't read the \`${lang}\` block: its new fields stay empty unless its Data is that block.`, 5000);
+  }
+
+  private chip(parent: HTMLElement, icon: string, text: string, tip: string, make: () => LayoutElement, block?: string): HTMLElement {
     const chip = parent.createDiv({ cls: "phle-chip", attr: { draggable: "true", "aria-label": tip } });
     setIcon(chip.createSpan({ cls: "phle-chip-icon" }), icon);
     chip.createSpan({ text });
-    chip.onclick = () => this.add(make());
+    chip.onclick = () => this.add(make(), block);
     chip.ondragstart = (e) => {
-      this.dragging = { make };
+      this.dragging = { make, block };
       e.dataTransfer?.setData("text/plain", text);
     };
     chip.ondragend = () => (this.dragging = null);
@@ -296,7 +442,7 @@ export class LayoutEditor extends Modal {
   }
 
   /** Adds an element where the selection says: into a selected container, after a selected element, or at the end of the part. */
-  private add(e: LayoutElement) {
+  private add(e: LayoutElement, block?: string) {
     let part = this.sel?.part;
     if (!part) {
       part = this.parts[this.parts.length - 1];
@@ -305,6 +451,7 @@ export class LayoutEditor extends Modal {
         this.parts.push(part);
       }
     }
+    this.useBlock(part, block);
     const at = this.sel?.el;
     if (at && ELEMENT_TYPES[at.type].container) (at.children ??= []).push(e);
     else if (at) {
@@ -333,6 +480,12 @@ export class LayoutEditor extends Modal {
     copied = { els: top.map((e) => structuredClone(e)), from: top.map((e) => e.id) };
     new Notice(top.length > 1 ? `Copied ${top.length} elements` : `Copied: ${ELEMENT_TYPES[el.type].name}${el.label ? ` "${el.label}"` : ""}`, 1500);
     return true;
+  }
+
+  /** Copies the selection, then deletes it (one Ctrl+Z puts it back). */
+  private cut(): boolean {
+    if (!this.copy()) return false;
+    return this.deleteSelected();
   }
 
   /**
@@ -371,14 +524,60 @@ export class LayoutEditor extends Modal {
 
   // ---------- tree ----------
 
+  /** The middle column: the list of elements, or the live view. */
   private drawTree() {
+    this.drawModeBar();
+    if (this.mode === "live") this.drawLive();
+    else this.drawList();
+  }
+
+  private drawModeBar() {
+    const bar = this.modeEl;
+    bar.empty();
+    const seg = bar.createDiv({ cls: "phle-seg" });
+    for (const [m, icon, text] of [["tree", "list-tree", "Elements"], ["live", "smartphone", "Live"]] as const) {
+      const b = seg.createEl("button", { cls: this.mode === m ? "is-active" : "" });
+      setIcon(b.createSpan(), icon);
+      b.createSpan({ text });
+      b.onclick = () => {
+        if (this.mode === m) return;
+        this.mode = m;
+        this.stopLive();
+        this.liveKey = "";
+        this.treeEl.empty();
+        this.drawTree();
+      };
+    }
+    if (this.mode !== "live" || !this.o.preview) return;
+    const notes = this.o.preview.notes;
+    if (notes.length) {
+      const sel = bar.createEl("select", { cls: "dropdown phle-live-note", attr: { "aria-label": "Note drawn" } });
+      for (const n of notes) sel.createEl("option", { value: n.path, text: n.title });
+      sel.value = this.liveNote;
+      sel.onchange = () => {
+        this.liveNote = sel.value;
+        this.drawLive();
+        this.drawPalette();
+      };
+    }
+    const reload = bar.createEl("button", { cls: "phle-format-btn", attr: { "aria-label": "Read the note and the actions again" } });
+    setIcon(reload, "refresh-cw");
+    reload.onclick = () => {
+      this.liveData.clear();
+      this.liveKey = "";
+      this.drawLive();
+      this.drawPalette();
+    };
+  }
+
+  private drawList() {
     const el = this.treeEl;
     el.empty();
     if (!this.parts.length) el.createDiv({ cls: "phle-hint", text: "No parts: the tab shows its text as in the vault. Add a part below." });
     this.parts.forEach((part, i) => {
       const box = el.createDiv({ cls: "phle-part" + (this.sel?.part === part && !this.sel.el ? " is-selected" : "") });
       const head = box.createDiv({ cls: "phle-part-head" });
-      setIcon(head.createSpan({ cls: "phle-row-icon" }), part.source === "statblock" ? "scroll-text" : part.source === "action" ? "zap" : "square");
+      setIcon(head.createSpan({ cls: "phle-row-icon" }), part.source === "block" ? "scroll-text" : part.source === "action" ? "zap" : "square");
       head.createSpan({ cls: "phle-part-name", text: part.name || "(unnamed part)" });
       head.createSpan({ cls: "phle-row-desc", text: sourceText(part) });
       if (part.dmSwitch?.key) setIcon(head.createSpan({ cls: "phle-row-marks", attr: { "aria-label": `Toggled by the DM (${part.dmSwitch.key})` } }), "toggle-right");
@@ -401,6 +600,222 @@ export class LayoutEditor extends Modal {
       this.dropZone(end, (moved) => part.elements.push(moved), part);
     });
     this.drawAddPart(el);
+  }
+
+  // ---------- live view ----------
+
+  /** Draws the tab as on the phone when the layout or the note changed; otherwise only marks the selection. */
+  private drawLive() {
+    const key = JSON.stringify([this.parts, this.liveNote]);
+    if (key === this.liveKey) return this.markLive();
+    this.liveKey = key;
+    window.clearTimeout(this.liveTimer);
+    // Typing in the inspector: draw once it pauses.
+    this.liveTimer = window.setTimeout(() => void this.renderLive(), this.treeEl.hasChildNodes() ? 250 : 0);
+  }
+
+  private stopLive() {
+    try {
+      this.liveCleanup?.();
+    } catch (e) {
+      console.error(e);
+    }
+    this.liveCleanup = null;
+  }
+
+  private async renderLive() {
+    const gen = ++this.liveGen;
+    const pv = this.o.preview;
+    const root = createDiv({ cls: "phle-preview" });
+    const style = root.createEl("style");
+    style.textContent = scopeCss(PHONE_CSS, ".phle-preview") + "\n" + scopeCss(pv?.globalCss ?? "", ".phle-preview");
+    // Parts' own CSS, before the global CSS so that it still wins.
+    const partStyle = createEl("style");
+    root.insertBefore(partStyle, style);
+    const cleanups: (() => void)[] = [];
+    if (!pv || !this.liveNote) root.createDiv({ cls: "phle-hint", text: "No note to draw this tab with: this page's folder has no notes." });
+    const src = await this.liveSource();
+    if (pv && this.liveNote) {
+      if (!src) root.createDiv({ cls: "phle-hint", text: "This note has no such tab: the parts are drawn without its text." });
+    }
+    const markdown = src?.markdown ?? "";
+    const store = new Map<string, unknown>();
+    if (!this.parts.length) root.createDiv({ cls: "phle-hint", text: "No parts: the tab shows its text as in the vault. Add a part from the list view." });
+    for (const part of this.parts) {
+      const box = root.createDiv({ cls: "phle-pv-part", attr: { "data-phle-part": part.id } });
+      const head = box.createDiv({ cls: "phle-pv-head", text: part.name || "(unnamed part)" });
+      head.onclick = (ev) => {
+        ev.stopPropagation();
+        this.select({ part, el: null });
+      };
+      this.dropZone(head, (moved) => part.elements.unshift(moved), part);
+      const body = box.createDiv({ cls: "phle-pv-body" });
+      const ctx: BaseCtx = {
+        h: h as BaseCtx["h"],
+        ui: {
+          text: (el: HTMLElement, html?: string) => {
+            if (html !== undefined) {
+              el.innerHTML = html;
+              return;
+            }
+            const c = new Component();
+            c.load();
+            cleanups.push(() => c.unload());
+            el.addClass("markdown-rendered");
+            void MarkdownRenderer.render(this.app, src?.text ?? "", el, src?.path ?? "", c);
+          },
+          sheet: () => new Notice("Sheets open on the phone."),
+          style: (css: string) => {
+            partStyle.textContent += "\n" + scopeCss(css, ".phle-preview");
+          },
+          draggable: () => {},
+          dropTarget: () => {},
+          pickPlayer: () => new Notice("Opens on the phone."),
+        } as BaseCtx["ui"],
+        markdown,
+        note: src?.path ?? "",
+        tab: "",
+        editable: src?.editable ?? false,
+        store: { get: (k: string) => store.get(k), set: (k: string, v: unknown) => void store.set(k, v) },
+        get: (name: string, args?: unknown) => pv!.get(name, args ?? {}, src?.player ?? null),
+        call: async () => {
+          new Notice("Actions don't run in the live view.");
+          return null;
+        },
+        redraw: () => {
+          this.liveKey = "";
+          this.drawLive();
+        },
+        setMarkdown: () => {},
+        save: async () => {},
+        toast: (t: string) => new Notice(String(t)),
+        roll: () => null,
+        onElement: (e: LayoutElement, node: HTMLElement) => this.hookLive(part, e, node),
+      };
+      try {
+        const fileUrl = (link: string) => {
+          const f = this.app.metadataCache.getFirstLinkpathDest(link, src?.path ?? "");
+          return f ? this.app.vault.getResourcePath(f) : link;
+        };
+        // Note text showing one piece: rendered here, as the server does for the phone.
+        const shown = structuredClone(part);
+        for (const e of allElements(shown.elements)) {
+          if (e.type !== "note" || !e.piece) continue;
+          const md = src ? pieceMarkdown(src.tabText, e.piece) : null;
+          if (md === null) continue;
+          const div = createDiv();
+          const c = new Component();
+          c.load();
+          cleanups.push(() => c.unload());
+          await MarkdownRenderer.render(this.app, md, div, src?.path ?? "", c);
+          e.html = div.innerHTML;
+        }
+        cleanups.push(await renderPart(shown, body, ctx, fileUrl));
+      } catch (e) {
+        body.createDiv({ cls: "phle-error", text: (e as Error).message });
+      }
+      if (!body.hasChildNodes())
+        body.createDiv({
+          cls: "phle-hint",
+          text: part.ownOnly && !src?.editable ? "Nothing shown: only on the player's own note." : "Nothing shown with this note (its data, or Show when).",
+        });
+      const end = box.createDiv({ cls: "phle-end" });
+      this.dropZone(end, (moved) => part.elements.push(moved), part);
+    }
+    if (gen !== this.liveGen || this.mode !== "live") {
+      for (const f of cleanups) f();
+      return;
+    }
+    // Clicks select (Shift and Ctrl as in the list); tabs and collapses still open.
+    root.addEventListener(
+      "click",
+      (ev) => {
+        const t = ev.target as HTMLElement;
+        const node = t.closest<HTMLElement>("[data-phle-id]");
+        if (!node || !root.contains(node)) return;
+        const found = this.findById(node.dataset.phleId!);
+        if (found) this.clickRow(ev, found.part, found.e);
+        if (t.closest(".ph-tabs, summary")) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+      },
+      true,
+    );
+    this.stopLive();
+    this.liveCleanup = () => cleanups.forEach((f) => f());
+    this.treeEl.replaceChildren(root);
+    this.markLive();
+  }
+
+  /** The note the live view draws (read once; ↻ reads it again). */
+  private async liveSource(): Promise<PreviewSource | null> {
+    const pv = this.o.preview;
+    if (!pv || !this.liveNote) return null;
+    if (!this.liveData.has(this.liveNote)) this.liveData.set(this.liveNote, await pv.load(this.liveNote).catch(() => null));
+    return this.liveData.get(this.liveNote) ?? null;
+  }
+
+  private findById(id: string): { part: LayoutPart; e: LayoutElement } | null {
+    for (const part of this.parts) for (const e of allElements(part.elements)) if (e.id === id) return { part, e };
+    return null;
+  }
+
+  /** Marks the selected elements and part in the live view. */
+  private markLive() {
+    const ids = new Set(this.selected().map((e) => e.id));
+    for (const n of Array.from(this.treeEl.querySelectorAll<HTMLElement>("[data-phle-id]"))) n.toggleClass("phle-pv-selected", ids.has(n.dataset.phleId!));
+    const part = this.sel && !this.sel.el ? this.sel.part.id : null;
+    for (const n of Array.from(this.treeEl.querySelectorAll<HTMLElement>("[data-phle-part]"))) n.toggleClass("is-selected", n.dataset.phlePart === part);
+  }
+
+  /** A drawn element of the live view: dragged, and dropped on (before, after, or inside a container). */
+  private hookLive(part: LayoutPart, drawn: LayoutElement, node: HTMLElement) {
+    // The part is drawn from a copy: changes go to the layout's own element.
+    const e = this.findById(drawn.id)?.e ?? drawn;
+    node.dataset.phleId = e.id;
+    node.draggable = true;
+    const info = ELEMENT_TYPES[e.type];
+    const parentEl = [...allElements(part.elements)].find((x) => x.children?.includes(e));
+    // In a row, before and after are left and right.
+    const across = parentEl?.type === "row";
+    node.addEventListener("dragstart", (ev) => {
+      ev.stopPropagation();
+      this.dragging = { id: e.id };
+      ev.dataTransfer?.setData("text/plain", e.id);
+    });
+    node.addEventListener("dragend", () => (this.dragging = null));
+    const zone = (ev: DragEvent): "before" | "after" | "inside" => {
+      const r = node.getBoundingClientRect();
+      const f = across ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
+      if (info.container && f > 0.25 && f < 0.75) return "inside";
+      return f < 0.5 ? "before" : "after";
+    };
+    const clear = () => node.removeClass("phle-drop-before", "phle-drop-after", "phle-drop-inside", "phle-drop-across");
+    node.addEventListener("dragover", (ev) => {
+      if (!this.dragging || ("id" in this.dragging && (this.dragging.id === e.id || isInside(e, this.dragging.id)))) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      clear();
+      node.addClass(`phle-drop-${zone(ev)}`);
+      if (across) node.addClass("phle-drop-across");
+    });
+    node.addEventListener("dragleave", (ev) => {
+      if (!node.contains(ev.relatedTarget as Node)) clear();
+    });
+    node.addEventListener("drop", (ev) => {
+      if (!this.dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      clear();
+      const z = zone(ev);
+      this.drop((moved) => {
+        if (z === "inside") (e.children ??= []).push(moved);
+        else {
+          const p = findParent(part.elements, e.id);
+          if (p) p.list.splice(z === "before" ? p.index : p.index + 1, 0, moved);
+        }
+      }, part);
+    });
   }
 
   private drawRow(parent: HTMLElement, part: LayoutPart, e: LayoutElement, depth: number) {
@@ -480,6 +895,7 @@ export class LayoutEditor extends Modal {
     const d = this.dragging;
     this.dragging = null;
     if (!d) return;
+    this.remember();
     let moved: LayoutElement;
     if ("make" in d) moved = d.make();
     else {
@@ -495,7 +911,9 @@ export class LayoutEditor extends Modal {
       moved = found;
     }
     put(moved);
-    this.sel = { part: part ?? this.parts.find((p) => [...allElements(p.elements)].includes(moved))!, el: moved };
+    const into = part ?? this.parts.find((p) => [...allElements(p.elements)].includes(moved))!;
+    if ("make" in d) this.useBlock(into, d.block);
+    this.sel = { part: into, el: moved };
     this.changed("all");
   }
 
@@ -503,14 +921,14 @@ export class LayoutEditor extends Modal {
     new Setting(el).setName("Add a part").addDropdown((d) => {
       d.addOption("", "Choose…");
       d.addOption("empty", "Empty part");
-      d.addOption("statblock", "Statblock part (Fantasy Statblocks fields)");
+      d.addOption("block", "Code block part (a YAML block of the tab: statblock…)");
       for (const [id, ex] of Object.entries(PART_EXAMPLES)) d.addOption(`example:${id}`, `Example: ${ex.name}`);
       this.o.others.forEach((other, i) => other.layout.parts.forEach((p, j) => d.addOption(`copy:${i}:${j}`, `Copy of ${p.name || "(unnamed)"} (${other.label})`)));
       d.onChange((v) => {
         if (!v) return;
         let part: LayoutPart | null = null;
         if (v === "empty") part = newPart(`Part ${this.parts.length + 1}`);
-        else if (v === "statblock") part = newPart("Statblock", { source: "statblock", statblock: this.fsLayouts[0]?.name });
+        else if (v === "block") part = newPart("Block", { source: "block", block: "statblock" });
         else if (v.startsWith("example:")) part = examplePart(v.slice(8));
         else if (v.startsWith("copy:")) {
           const [, i, j] = v.split(":").map(Number);
@@ -641,23 +1059,28 @@ export class LayoutEditor extends Modal {
           .onClick(() => this.deletePart(part)),
       );
 
-    new Setting(el)
-      .setName("Data")
-      .setDesc("What its elements read.")
-      .addDropdown((d) =>
-        d
-          .addOptions({ none: "Nothing", statblock: "The statblock in the tab", action: "An action's result" })
-          .setValue(part.source ?? "none")
-          .onChange((v) => {
-            part.source = v as LayoutPart["source"];
-            if (part.source === "statblock" && !part.statblock) part.statblock = this.fsLayouts[0]?.name;
-            this.changed("all");
-          }),
-      );
-    if (part.source === "statblock") {
+    // What it reads is set by what is put in it (a code block's fields, an example part); its settings show here.
+    if (part.source === "block") {
+      new Setting(el)
+        .setName("Code block")
+        .setDesc("The language of the block: its YAML is the part's data (the first such block of the tab). statblock, inventory, or any other.")
+        .addText((t) =>
+          t
+            .setPlaceholder("statblock")
+            .setValue(part.block ?? "")
+            .onChange((v) => {
+              part.block = v.trim() || undefined;
+              this.changed("tree");
+              this.drawPalette();
+            }),
+        );
       new Setting(el)
         .setName("Fantasy Statblocks layout")
-        .setDesc(this.fsLayouts.length ? "Its fields are listed on the left, to place where you want." : "No Fantasy Statblocks layouts found (is that plugin on?).")
+        .setDesc(
+          this.fsLayouts.length
+            ? "Optional. Lists its fields on the left (else the block's own keys, from the drawn note), and can place them all as it arranges them."
+            : "Optional; none found (is that plugin on?). The block's own keys are listed on the left.",
+        )
         .addDropdown((d) => {
           d.addOption("", "None");
           for (const l of this.fsLayouts) d.addOption(l.name, l.name);
@@ -681,7 +1104,7 @@ export class LayoutEditor extends Modal {
               this.changed("all");
             }),
         );
-      el.createDiv({ cls: "phle-hint", text: "Fields marked editable are written back into the note's statblock when a player changes them." });
+      el.createDiv({ cls: "phle-hint", text: "Fields marked editable are written back into the note's block when a player changes them." });
     }
     if (part.source === "action") {
       new Setting(el)
@@ -754,17 +1177,7 @@ export class LayoutEditor extends Modal {
           this.sel = { part, el: null };
           this.changed("all");
         }),
-      )
-      .addDropdown((d) => {
-        // Change the type, keeping what applies.
-        for (const [t, i] of Object.entries(ELEMENT_TYPES)) if (t !== "script" || this.o.developer || e.type === "script") d.addOption(t, i.name);
-        d.setValue(e.type).onChange((v) => {
-          e.type = v as ElementType;
-          if (ELEMENT_TYPES[e.type].container) e.children ??= [];
-          else if (e.children && !e.children.length) delete e.children;
-          this.changed("all");
-        });
-      });
+      );
 
     const t = e.type;
     const label: Partial<Record<ElementType, [string, string]>> = {
@@ -804,19 +1217,37 @@ export class LayoutEditor extends Modal {
       this.toggle(
         el,
         "Editable",
-        part.source === "statblock" ? "Players can change it from the phone; it is written into the note's statblock." : "Only fields of a statblock part (and named by a plain path) can be changed.",
+        part.source === "block" ? "Players can change it from the phone; it is written into the note's code block." : "Only fields of a code block part (and named by a plain path) can be changed.",
         () => !!e.editable,
         (v) => (e.editable = v || undefined),
       );
     }
     if (t === "table") {
-      this.text(el, "Headers", "Comma separated.", () => e.headers, (v) => (e.headers = v || undefined), "Force, Dextérité");
+      this.drawColumns(el, e);
       this.text(el, "When empty", "", () => e.fallback, (v) => (e.fallback = v || undefined), "—");
     }
     if (t === "bar") this.text(el, "Maximum", EXPR_HELP, () => e.max, (v) => (e.max = v.trim() || undefined), "me.max");
     if (t === "grid") this.number(el, "Columns", "None: as many as fit.", () => e.columns, (v) => (e.columns = v));
     if (t === "collapse") this.toggle(el, "Open at first", "", () => !!e.open, (v) => (e.open = v || undefined));
-    if (t === "note") this.toggle(el, "Hide statblocks", "When they are drawn by elements of this layout.", () => !!e.hideStatblocks, (v) => (e.hideStatblocks = v || undefined));
+    if (t === "note") {
+      const [kind, n] = (e.piece ?? "").split(":");
+      new Setting(el)
+        .setName("Shows")
+        .setDesc("The tab's whole text, or one piece of it: the same piece (e.g. the first table) of every note.")
+        .addDropdown((d) => {
+          d.addOption("", "The whole text");
+          for (const [k, i] of Object.entries(PIECE_KINDS)) d.addOption(k, i.name);
+          d.setValue(kind ?? "").onChange((v) => {
+            e.piece = v ? `${v}:${Number(n) || 1}` : undefined;
+            this.changed("all");
+          });
+        });
+      if (e.piece)
+        this.number(el, `Which ${PIECE_KINDS[kind as PieceKind]?.name.toLowerCase() ?? "piece"}`, "1 for the first of the tab, 2 for the second…", () => Number(n) || 1, (v) => {
+          e.piece = `${kind}:${v ?? 1}`;
+        });
+      else this.toggle(el, "Hide statblocks", "When they are drawn by elements of this layout.", () => !!e.hideStatblocks, (v) => (e.hideStatblocks = v || undefined));
+    }
     if (t === "list") {
       new Setting(el)
         .setName("Look")
@@ -857,25 +1288,133 @@ export class LayoutEditor extends Modal {
     this.code(el, t === "script" ? "Script" : "Script (optional)", ELEMENT_SCRIPT_HELP, () => e.script, (v) => (e.script = v.trim() ? v : undefined), t === "script" ? 14 : 6);
   }
 
-  /** Bold, italic, underline, strikethrough, size, color and alignment of a text, field or button. */
-  private formatBar(el: HTMLElement, e: LayoutElement) {
-    const setting = new Setting(el).setName("Format").setClass("phle-format-setting");
+  /** Which column tab is open, per table. */
+  private openCol = new Map<string, number>();
+
+  /**
+   * A table's columns as tabs: click one to change it (header, the name it reads, its format), drag
+   * them to reorder, + adds one. Then the header row: shown or not, and its format.
+   */
+  private drawColumns(el: HTMLElement, e: LayoutElement) {
+    if (!e.cols) {
+      // Tables made before columns: their comma separated headers become columns.
+      e.cols = tableColumns(e);
+      delete e.headers;
+    }
+    const cols = e.cols;
+    const box = el.createDiv({ cls: "phle-cols" });
+    let dragFrom: number | null = null;
+    const draw = () => {
+      box.empty();
+      let open = Math.min(this.openCol.get(e.id) ?? 0, Math.max(0, cols.length - 1));
+      new Setting(box).setName("Columns").setDesc(cols.length ? "Click a column to change it, drag to reorder, + to add one." : "None: a list of values shows in one row; rows of a list show all their names. + adds a column.");
+      const strip = box.createDiv({ cls: "phle-col-tabs" });
+      const tabs: HTMLElement[] = [];
+      cols.forEach((c, i) => {
+        const tab = strip.createEl("button", { cls: "phle-col-tab" + (i === open ? " is-active" : ""), text: c.name || `Column ${i + 1}`, attr: { draggable: "true" } });
+        tabs.push(tab);
+        tab.onclick = () => {
+          this.openCol.set(e.id, i);
+          draw();
+        };
+        tab.ondragstart = (ev) => {
+          ev.stopPropagation();
+          dragFrom = i;
+          ev.dataTransfer?.setData("text/plain", c.name);
+        };
+        tab.ondragend = () => (dragFrom = null);
+        const after = (ev: DragEvent) => {
+          const r = tab.getBoundingClientRect();
+          return ev.clientX > r.left + r.width / 2;
+        };
+        tab.ondragover = (ev) => {
+          if (dragFrom === null) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          tab.toggleClass("drop-before", !after(ev));
+          tab.toggleClass("drop-after", after(ev));
+        };
+        tab.ondragleave = () => tab.removeClass("drop-before", "drop-after");
+        tab.ondrop = (ev) => {
+          if (dragFrom === null) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const from = dragFrom;
+          dragFrom = null;
+          let to = i + (after(ev) ? 1 : 0);
+          const [moved] = cols.splice(from, 1);
+          if (from < to) to--;
+          cols.splice(to, 0, moved);
+          this.openCol.set(e.id, to);
+          this.changed("tree");
+          draw();
+        };
+      });
+      const add = strip.createEl("button", { cls: "phle-col-add", attr: { "aria-label": "Add a column" } });
+      setIcon(add, "plus");
+      add.onclick = () => {
+        cols.push({ name: `Column ${cols.length + 1}` });
+        this.openCol.set(e.id, cols.length - 1);
+        this.changed("tree");
+        draw();
+      };
+      const c = cols[open];
+      if (!c) return;
+      const panel = box.createDiv({ cls: "phle-col-panel" });
+      new Setting(panel).setName("Header").addText((t) =>
+        t.setValue(c.name).onChange((v) => {
+          c.name = v;
+          tabs[open]?.setText(v || `Column ${open + 1}`);
+          this.changed("tree");
+        }),
+      );
+      this.text(panel, "Reads", "The name in each row, for rows of a list (empty: the header). A list of values goes by position.", () => c.key, (v) => (c.key = v.trim() || undefined), c.name);
+      this.formatBar(panel, c, "Format");
+      new Setting(panel).addButton((b) =>
+        b
+          .setWarning()
+          .setButtonText("Delete this column")
+          .onClick(() => {
+            cols.splice(open, 1);
+            open = Math.max(0, open - 1);
+            this.openCol.set(e.id, open);
+            this.changed("tree");
+            draw();
+          }),
+      );
+    };
+    draw();
+    this.toggle(el, "Header row", "Shows the columns' headers above the rows.", () => !e.hideHeader, (v) => (e.hideHeader = v ? undefined : true));
+    const header = {
+      get format() {
+        return e.headerFormat;
+      },
+      set format(v: TextFormat | undefined) {
+        e.headerFormat = v;
+      },
+    };
+    this.formatBar(el, header, "Header format");
+  }
+
+  /** Bold, italic, underline, strikethrough, size, color and alignment (of a text, field, button, table column or header). */
+  private formatBar(el: HTMLElement, holder: { format?: TextFormat }, name = "Format") {
+    const setting = new Setting(el).setName(name).setClass("phle-format-setting");
     const bar = setting.controlEl.createDiv({ cls: "phle-format" });
-    const f = (): TextFormat => (e.format ??= {});
+    const f = (): TextFormat => (holder.format ??= {});
     const tidy = () => {
-      const x = e.format;
+      const x = holder.format;
       if (x) for (const k of Object.keys(x) as (keyof TextFormat)[]) if (!x[k]) delete x[k];
-      if (x && !Object.keys(x).length) delete e.format;
+      if (x && !Object.keys(x).length) holder.format = undefined;
       this.changed("tree");
       draw();
     };
     const draw = () => {
       bar.empty();
       const flag = (k: "bold" | "italic" | "underline" | "strike", icon: string, tip: string) => {
-        const b = bar.createEl("button", { cls: "phle-format-btn" + (e.format?.[k] ? " is-active" : ""), attr: { "aria-label": tip } });
+        const b = bar.createEl("button", { cls: "phle-format-btn" + (holder.format?.[k] ? " is-active" : ""), attr: { "aria-label": tip } });
         setIcon(b, icon);
         b.onclick = () => {
-          f()[k] = !e.format?.[k];
+          f()[k] = !holder.format?.[k];
           tidy();
         };
       };
@@ -884,16 +1423,16 @@ export class LayoutEditor extends Modal {
       flag("underline", "underline", "Underline");
       flag("strike", "strikethrough", "Strikethrough");
       for (const [a, icon] of [["left", "align-left"], ["center", "align-center"], ["right", "align-right"]] as const) {
-        const b = bar.createEl("button", { cls: "phle-format-btn" + (e.format?.align === a ? " is-active" : ""), attr: { "aria-label": `Align ${a}` } });
+        const b = bar.createEl("button", { cls: "phle-format-btn" + (holder.format?.align === a ? " is-active" : ""), attr: { "aria-label": `Align ${a}` } });
         setIcon(b, icon);
         b.onclick = () => {
-          f().align = e.format?.align === a ? undefined : a;
+          f().align = holder.format?.align === a ? undefined : a;
           tidy();
         };
       }
       const size = bar.createEl("select", { cls: "dropdown phle-format-size", attr: { "aria-label": "Font size" } });
       const sizes: [string, string][] = [["", "Size"], ["0.75em", "Tiny"], ["0.85em", "Small"], ["1.15em", "Large"], ["1.4em", "Larger"], ["1.8em", "Huge"], ["2.4em", "Giant"]];
-      const cur = e.format?.size ?? "";
+      const cur = holder.format?.size ?? "";
       if (cur && !sizes.some(([v]) => v === cur)) sizes.push([cur, cur]);
       for (const [v, n] of sizes) size.createEl("option", { value: v, text: n });
       size.value = cur;
@@ -902,8 +1441,8 @@ export class LayoutEditor extends Modal {
         tidy();
       };
       const color = bar.createEl("input", { cls: "phle-format-color", attr: { type: "color", "aria-label": "Color" } });
-      color.value = /^#[0-9a-f]{6}$/i.test(e.format?.color ?? "") ? e.format!.color! : "#000000";
-      if (!e.format?.color) color.addClass("is-unset");
+      color.value = /^#[0-9a-f]{6}$/i.test(holder.format?.color ?? "") ? holder.format!.color! : "#000000";
+      if (!holder.format?.color) color.addClass("is-unset");
       color.onchange = () => {
         f().color = color.value;
         tidy();
@@ -911,7 +1450,7 @@ export class LayoutEditor extends Modal {
       const clear = bar.createEl("button", { cls: "phle-format-btn", attr: { "aria-label": "Clear the format" } });
       setIcon(clear, "eraser");
       clear.onclick = () => {
-        delete e.format;
+        holder.format = undefined;
         tidy();
       };
     };
@@ -1036,7 +1575,7 @@ function kindIcon(kind: string): string {
 }
 
 function sourceText(p: LayoutPart): string {
-  if (p.source === "statblock") return p.statblock ? `Statblock · ${p.statblock}` : "Statblock";
+  if (p.source === "block") return `Block · ${p.block || "statblock"}${p.statblock ? ` · ${p.statblock}` : ""}`;
   if (p.source === "action") return p.action ? `Action · ${p.action}` : "Action (none chosen)";
   return "";
 }
@@ -1046,6 +1585,10 @@ function summary(e: LayoutElement): string {
   const bits: string[] = [];
   if (e.label) bits.push(e.type === "text" ? `"${e.label}"` : e.label);
   if (e.path) bits.push(e.type === "list" ? `each of ${e.path}` : e.path);
+  if (e.piece) {
+    const [k, n] = e.piece.split(":");
+    bits.push(`${PIECE_KINDS[k as PieceKind]?.name ?? k} ${n}`);
+  }
   if (e.style) bits.push(`[${e.style}]`);
   return bits.join(" · ");
 }

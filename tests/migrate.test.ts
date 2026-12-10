@@ -144,6 +144,15 @@ describe("settings of the version with modules", () => {
     expect(s.settings.session.values).toMatchObject({ town: false, bank: true });
     expect((await inventory(s)).bank?.purse).toBe("7 gp");
   });
+  it("a script the kit gained is added once; deleted, it stays deleted", () => {
+    const saved = JSON.parse(JSON.stringify(loadSettings(OLD([]))));
+    saved.scripts.actions = saved.scripts.actions.filter((x: { name: string }) => x.name !== "link");
+    delete saved.kitOffered;
+    const once = loadSettings(saved);
+    expect(once.scripts.actions.map((x) => x.name)).toContain("link");
+    once.scripts.actions = once.scripts.actions.filter((x) => x.name !== "link");
+    expect(loadSettings(JSON.parse(JSON.stringify(once))).scripts.actions.map((x) => x.name)).not.toContain("link");
+  });
   it("settings of this version are kept as they are", () => {
     const once = loadSettings(OLD([]));
     once.session.values = { x: true, merchants: ["m.md"] };
@@ -221,6 +230,10 @@ describe("parts of the versions where a part was a script", () => {
     await sheets[0].actions[0].run({ qty: 2 });
     await sheets[1].actions[0].run({ sp: 4, gp: 0 });
     expect(ctx.dropped).toEqual([2, "4 sp"]);
+  });
+  it("a statblock part becomes a code block part reading statblock", () => {
+    const p = one(upgradePart({ id: "s", name: "S", source: "statblock" as never, statblock: "L", elements: [] }));
+    expect(p).toMatchObject({ source: "block", block: "statblock", statblock: "L" });
   });
   it("a part from a vault file keeps its file; visual parts are left alone", () => {
     const f = one(upgradePart({ id: "f", name: "F", code: "", file: "Scripts/part.js" } as OldPart));

@@ -22,6 +22,20 @@ export interface TextFormat {
   align?: "left" | "center" | "right";
 }
 
+/** A column of a Table element. */
+export interface TableColumn {
+  /** Its header. */
+  name: string;
+  /** The name it reads in each row (rows of objects); empty: the header. Rows of values go by position. */
+  key?: string;
+  format?: TextFormat;
+}
+
+/** A table's columns (from `headers` for tables made before columns). */
+export function tableColumns(e: { cols?: TableColumn[]; headers?: string }): TableColumn[] {
+  return e.cols ?? (e.headers ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((name) => ({ name }));
+}
+
 /** A format as CSS declarations (empty: none). */
 export function formatCss(f: TextFormat | undefined): string {
   if (!f) return "";
@@ -118,29 +132,40 @@ export interface LayoutElement {
   layout?: string;
   /** Grid (or a list as grid): number of columns; none = as many as fit. */
   columns?: number;
-  /** Table: column headers, comma separated. */
+  /** Table: column headers, comma separated (older tables; `cols` replaces it once edited). */
   headers?: string;
+  /** Table: its columns, in order. */
+  cols?: TableColumn[];
+  /** Table: looks of the header row, or no header row. */
+  headerFormat?: TextFormat;
+  hideHeader?: boolean;
   /** Bar: expression of the maximum. */
   max?: string;
   /** Collapse: open at first. */
   open?: boolean;
   /** Note: hide statblocks in the tab's text. */
   hideStatblocks?: boolean;
+  /** Note: show only this piece of the tab's text ("table:1", "callout:2"… see vault/pieces.ts). */
+  piece?: string;
+  /** Note with a piece: the piece rendered, put in by the server for the phone (not saved). */
+  html?: string;
   /** Shown only while the DM turns it on (under the switch of the part or element around it). */
   dmSwitch?: DmSwitch;
 }
 
-export type SourceKind = "none" | "statblock" | "action";
+export type SourceKind = "none" | "block" | "action";
 
 export interface LayoutPart {
   id: string;
   name: string;
-  /** What its elements read: nothing, the statblock in the tab, or what an action returns. */
+  /** What its elements read: nothing, a YAML code block of the tab, or what an action returns. */
   source?: SourceKind;
+  /** Source "block": the code block's language (default "statblock"). */
+  block?: string;
   /** Source "action": the action's name and its arguments (JSON). */
   action?: string;
   args?: string;
-  /** Fantasy Statblocks layout whose fields the editor offers. */
+  /** Source "block": a Fantasy Statblocks layout whose fields the editor offers (optional). */
   statblock?: string;
   /** Shown only on the player's own note. */
   ownOnly?: boolean;

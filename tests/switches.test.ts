@@ -43,3 +43,14 @@ describe("text format", () => {
     expect(formatCss({ size: "1em;x:y", color: "red;background:url(x)" })).toBe("");
   });
 });
+
+describe("phone CSS in the live view", () => {
+  it("goes under the view; the phone's page becomes the view; other body states are left out", async () => {
+    const { scopeSelector } = await import("../src/ui/scopeCss");
+    expect(scopeSelector(".ph-card", ".v")).toBe(".v .ph-card");
+    expect(scopeSelector("html", ".v")).toBe(".v");
+    expect(scopeSelector("body.player-hub-web *", ".v")).toBe(".v *");
+    expect(scopeSelector("body.ph-dragging *", ".v")).toBeNull();
+    expect(scopeSelector("bodyish", ".v")).toBe(".v bodyish");
+  });
+});

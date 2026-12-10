@@ -407,8 +407,14 @@ body.player-hub-web { overflow-x: hidden; }
 }
 .ph-html a.internal-link.is-unresolved {
   color: inherit;
-  text-decoration: none;
-  cursor: default;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+/* [[links]] in element texts and table cells: tapped, the server says what they show. */
+a.ph-link {
+  cursor: pointer;
+  color: var(--link-color, var(--interactive-accent, #7f6df2));
+  text-decoration: underline;
 }
 
 /* ---------- vault drawer ---------- */

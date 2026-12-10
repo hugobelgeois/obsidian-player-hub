@@ -5,6 +5,10 @@
  * old values; the session's modes become the values of the example parts' DM switches.
  */
 import { configScript, type ConfigValues } from "./kit/configScript";
+import { kitIds, kitScripts } from "./kit";
+
+/** Settings saved before `kitOffered`: they had every script of the kit but these. */
+const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link");
 import { examplePart } from "./kit/layouts";
 import { newElement, newId, type LayoutPart, type TabLayout } from "./layout/model";
 import { defaultSettings, type HubSettings } from "./settings";
@@ -107,6 +111,11 @@ const DATA_LINE = 'const data = ctx.editable ? await ctx.get("inventory") : null
 export function upgradePart(p: LayoutPart | OldPart): LayoutPart[] {
   if ("elements" in p && Array.isArray(p.elements)) {
     const part = p as LayoutPart;
+    // "The statblock in the tab" is now a code block of any language.
+    if ((part.source as string) === "statblock") {
+      part.source = "block";
+      part.block ??= "statblock";
+    }
     // The visual "Bank, stashes and shops" example, unchanged: now three parts, each with its DM switch.
     if (part.origin === "places" && VISUAL_PLACES.includes(codeHash(JSON.stringify({ e: part.elements, s: part.setup, c: part.css })))) return PLACES_SPLIT.map((id) => examplePart(id)!);
     return [part];
@@ -214,6 +223,13 @@ export function loadSettings(saved: unknown): HubSettings {
   if (s.scripts) {
     // This version.
     out.scripts = { libs: s.scripts.libs ?? [], actions: s.scripts.actions ?? [], blocks: s.scripts.blocks ?? [] };
+    // Scripts the kit gained since these settings were saved are added, once (deleting one keeps it gone).
+    const offered = new Set(s.kitOffered ?? KIT_BEFORE_OFFERED);
+    const kit = kitScripts();
+    for (const kind of ["libs", "actions", "blocks"] as const)
+      for (const def of kit[kind])
+        if (!offered.has(def.id) && !out.scripts[kind].some((x) => x.id === def.id || x.name === def.name)) out.scripts[kind].push(def);
+    out.kitOffered = kitIds();
     out.session = { activePlayers: s.session?.activePlayers ?? [], values: s.session?.values ?? {} };
     return out;
   }

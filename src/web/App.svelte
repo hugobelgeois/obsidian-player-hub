@@ -17,6 +17,8 @@
     type PageView,
     type TemplateInfo,
     type TreeNode,
+    openLink,
+    callAction,
   } from "./api";
   import HtmlPage from "./HtmlPage.svelte";
   import LayoutPage from "./LayoutPage.svelte";
@@ -25,6 +27,9 @@
   import DiceTray from "./DiceTray.svelte";
   import { diceText } from "./dice";
   import { toast } from "./toast";
+  import { makeUi } from "./partApi";
+  /** Sheets opened by links. */
+  const linkUi = makeUi({ html: "", css: "" }).ui;
   import { changed } from "./calls";
   import { getNav, setNav } from "./nav";
   import { dragJustEnded } from "./dnd";
@@ -326,12 +331,32 @@
     setNav("n", null);
   }
 
-  /** Links to shared notes (in pages and notes) open in the vault browser. */
+  /**
+   * Links ([[...]] in pages, notes, tables, element texts): the server says what they show, an item's
+   * sheet (the "link" action) or a note the player may see, opened in the vault browser.
+   */
   function onClick(e: MouseEvent) {
-    const a = (e.target as HTMLElement).closest<HTMLElement>("[data-ph-note]");
+    const a = (e.target as HTMLElement).closest<HTMLElement>("[data-ph-link], [data-ph-note]");
     if (!a) return;
     e.preventDefault();
-    void openNote(a.dataset.phNote!);
+    e.stopPropagation();
+    const link = a.dataset.phLink;
+    if (link === undefined) return void openNote(a.dataset.phNote!);
+    void openLink(link, a.dataset.phFrom || note?.path || pagePath || "")
+      .then((r) => {
+        if (r.sheet) {
+          const s = r.sheet;
+          const page = s.page
+            ? async () => (await callAction(s.page!.action, s.page!.args)).result as { html?: string; css?: string } | null
+            : s.html
+              ? () => ({ html: s.html, css: s.css ?? "" })
+              : undefined;
+          linkUi.sheet({ title: s.title ?? link, text: s.text, fields: s.fields, page });
+        } else if (r.note) void openNote(r.note);
+        else if (a.dataset.phNote) void openNote(a.dataset.phNote);
+        else toast("Nothing to show for this link.");
+      })
+      .catch((err: Error) => toast(err.message, true));
   }
 
   async function join(e: Event) {
@@ -428,7 +453,9 @@
 </div>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<main class="ph-main {slide}" class:with-nav={linked} onclick={onClick}>
+<!-- On the document: links also work in sheets and the vault browser, shown outside <main>. -->
+<svelte:document onclickcapture={onClick} />
+<main class="ph-main {slide}" class:with-nav={linked}>
   {#if error}
     <div class="ph-card" style="color: var(--text-error)">{error}</div>
   {/if}

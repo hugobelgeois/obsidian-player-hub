@@ -4,8 +4,9 @@
  * Uses only `h` and `ui` from `base` to make things, so tests can run it with a fake DOM.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { formatCss, pathKeys, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { formatCss, pathKeys, tableColumns, type LayoutElement, type LayoutPart } from "../../layout/model";
 import { readStatblock, writeStatblock } from "../../layout/statblock";
+import { tabTables } from "../../vault/pieces";
 
 type H = (tag: string, props?: Record<string, unknown> | null, ...children: unknown[]) => HTMLElement;
 
@@ -30,6 +31,8 @@ export interface BaseCtx {
   setMarkdown(text: string): void;
   save(): Promise<void>;
   toast(text: string): void;
+  /** Called with each element drawn and its node (the layout editor's live view uses it). */
+  onElement?(e: LayoutElement, node: HTMLElement): void;
   [k: string]: unknown;
 }
 
@@ -57,6 +60,15 @@ const STYLES: Record<string, string> = {
   h3: "ph-s-h3",
 };
 
+/** [[links]] in a text: their target, and what is shown (the alias, else the last name of the path). */
+const LINK = /\[\[([^\]]+?)\]\]/g;
+function linkText(inner: string): string {
+  const [target, alias] = inner.split("|");
+  if (alias?.trim()) return alias.trim();
+  const bare = target.trim().replace(/^["']+|["']+$/g, "");
+  return (bare.split("#").pop() || bare).split("/").pop() || bare;
+}
+
 const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 
 /** Draws a part into `el`; returns what to call when it goes away (its scripts' cleanups). */
@@ -71,8 +83,9 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
 
   // ---------- data ----------
   let data: unknown = null;
-  if (part.source === "statblock") {
-    data = readStatblock(base.markdown);
+  const lang = part.block?.trim() || "statblock";
+  if (part.source === "block") {
+    data = readStatblock(base.markdown, lang);
     if (!data) return done;
   } else if (part.source === "action" && part.action) {
     let args: unknown = {};
@@ -85,7 +98,9 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     if (data === null || data === undefined) return done;
   }
   const names = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
-  const top: Scope = { ...names, data, note: base.note, tab: base.tab, editable: base.editable };
+  // `tables`: the tab's markdown tables, rows keyed by header (a name of the data wins over it).
+  const tables = /\|/.test(base.markdown ?? "") ? tabTables(base.markdown).map((t) => t.rows) : [];
+  const top: Scope = { tables, ...names, data, note: base.note, tab: base.tab, editable: base.editable };
 
   if (part.css?.trim()) ui.style(part.css);
 
@@ -105,14 +120,28 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
 
   /** Writes a statblock field (the element's path) into the note. */
   const setter = (e: LayoutElement) => {
-    const keys = part.source === "statblock" && e.path ? pathKeys(e.path) : null;
+    const keys = part.source === "block" && e.path ? pathKeys(e.path) : null;
     if (!keys) return null;
     return async (v: unknown) => {
       if (!base.editable) return base.toast("This page is read-only.");
-      base.setMarkdown(writeStatblock(base.markdown, keys, v));
+      base.setMarkdown(writeStatblock(base.markdown, keys, v, lang));
       await base.save();
       base.redraw();
     };
+  };
+
+  /** A text with its [[links]] as tappable links (what they show is up to the server: an item's sheet, a note…). */
+  const linked = (text: string): (HTMLElement | string)[] => {
+    if (!text.includes("[[")) return [text];
+    const out: (HTMLElement | string)[] = [];
+    let last = 0;
+    for (const m of text.matchAll(LINK)) {
+      out.push(text.slice(last, m.index));
+      out.push(h("a", { class: "ph-link", "data-ph-link": m[1], "data-ph-from": base.note, text: linkText(m[1]) }));
+      last = (m.index ?? 0) + m[0].length;
+    }
+    out.push(text.slice(last));
+    return out.filter((x) => x !== "");
   };
 
   const classes = (e: LayoutElement, scope: Scope, own: string) =>
@@ -173,9 +202,12 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         node = h("div", { class: classes(e, scope, "ph-group") }, title && h("div", { class: "ph-section-title", text: title }));
         await drawList(e, node, scope, value);
         break;
-      case "text":
-        node = h("div", { class: classes(e, scope, "ph-text"), text: fill(e.label, scope, onError), style: formatCss(e.format) || undefined });
+      case "text": {
+        const text = fill(e.label, scope, onError);
+        const props = { class: classes(e, scope, "ph-text"), style: formatCss(e.format) || undefined };
+        node = text.includes("[[") ? h("div", props, ...linked(text)) : h("div", { ...props, text });
         break;
+      }
       case "field": {
         const set = e.editable ? setter(e) : null;
         if (empty(value) && e.fallback === undefined && !set) return;
@@ -187,7 +219,7 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         else if (Array.isArray(value) && value.some((x) => x && typeof x === "object" && "name" in x))
           for (const x of value as Record<string, unknown>[])
             v.append(h("div", { class: "ph-trait" }, h("b", { text: show(x.name) }), "desc" in x ? ` ${show(x.desc)}` : ""));
-        else v.append(show(value));
+        else v.append(...linked(show(value)));
         node.append(v);
         if (set)
           v.addEventListener("click", () =>
@@ -224,8 +256,10 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         node = h("button", { class: classes(e, scope, "ph-btn"), text: fill(e.label, scope, onError) || "Button", style: formatCss(e.format) || undefined });
         break;
       case "note":
+        // One piece of the tab's text (rendered by the server), or all of it.
+        if (e.piece && !e.html) return;
         node = h("div", { class: classes(e, scope, e.hideStatblocks ? "ph-note ph-no-statblock" : "ph-note") });
-        ui.text(node);
+        ui.text(node, e.piece ? e.html : undefined);
         break;
       case "script":
         node = h("div", { class: classes(e, scope, "") });
@@ -234,6 +268,7 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         return;
     }
     parent.append(node);
+    base.onElement?.(e, node);
     if (e.script?.trim()) {
       const set = setter(e);
       const ctx = Object.assign(Object.create(partCtx) as object, {
@@ -309,20 +344,21 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
   }
 
   function table(value: unknown, e: LayoutElement): HTMLElement {
-    const headers = (e.headers ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const cols = tableColumns(e);
+    const headers = cols.map((c) => c.name);
     let rows: unknown[][];
     if (empty(value)) rows = [[e.fallback ?? "—"]];
     else if (!Array.isArray(value)) rows = [[value]];
     else if (value.every((r) => Array.isArray(r))) rows = value as unknown[][];
     else if (value.every((r) => r && typeof r === "object")) {
-      const cols = headers.length ? headers : Object.keys(value[0] as object);
-      rows = (value as Record<string, unknown>[]).map((r) => cols.map((c) => r[c] ?? r[c.toLowerCase()] ?? Object.entries(r).find(([k]) => k.toLowerCase() === c.toLowerCase())?.[1]));
+      const keys = cols.length ? cols.map((c) => c.key?.trim() || c.name) : Object.keys(value[0] as object);
+      rows = (value as Record<string, unknown>[]).map((r) => keys.map((c) => r[c] ?? r[c.toLowerCase()] ?? Object.entries(r).find(([k]) => k.toLowerCase() === c.toLowerCase())?.[1]));
     } else rows = [value];
     return h(
       "table",
       { class: "ph-table" },
-      headers.length ? h("thead", {}, h("tr", {}, ...headers.map((x) => h("th", { text: x })))) : null,
-      h("tbody", {}, ...rows.map((r) => h("tr", {}, ...r.map((c) => h("td", { text: show(c) }))))),
+      headers.length && !e.hideHeader ? h("thead", {}, h("tr", {}, ...headers.map((x) => h("th", { text: x, style: formatCss(e.headerFormat) || undefined })))) : null,
+      h("tbody", {}, ...rows.map((r) => h("tr", {}, ...r.map((c, j) => h("td", { style: formatCss(cols[j]?.format) || undefined }, ...linked(show(c))))))),
     );
   }
 

@@ -11,7 +11,7 @@ The plugin knows no game system. It is a skeleton: you choose which notes become
 - [Expressions, texts and styles](#expressions-texts-and-styles)
 - [Scripts on elements](#scripts-on-elements)
 - [Shown only when the DM opens it](#shown-only-when-the-dm-opens-it)
-- [Statblock parts](#statblock-parts-fantasy-statblocks)
+- [Code block parts](#code-block-parts-statblocks-and-others)
 - [Parts that read an action](#parts-that-read-an-action)
 - [Example: a character sheet tab](#example-a-character-sheet-tab)
 - [Other settings](#other-settings)
@@ -54,8 +54,8 @@ Notes whose name contains the text of **Ignore notes containing** (Settings → 
 
 | Column | What it holds |
 | --- | --- |
-| Left | Elements you can add. For a statblock part, also the statblock's fields. **Click** one to add it to the selection, or **drag** it into the middle column. |
-| Middle | The tab's **parts**, top to bottom, and the elements in each. Drag elements to reorder them: drop on the top or bottom edge of a row to place it before or after; drop in the middle of a group, row or list to put it inside. **Add a part** is at the bottom. |
+| Left | Elements you can add. For a code block part, also the block's fields. **Click** one to add it to the selection, or **drag** it into the middle column. |
+| Middle | **Live** (the default): the tab as the phone draws it, still editable (see [Elements or Live](#elements-or-live)). **Elements**: the tab's **parts**, top to bottom, and the elements in each. Drag elements to reorder them: drop on the top or bottom edge of a row to place it before or after; drop in the middle of a group, row or list to put it inside. **Add a part** is at the bottom. |
 | Right | Settings of what is selected. |
 
 Every change is saved at once, and the phones reload the tab.
@@ -64,10 +64,10 @@ Every change is saved at once, and the phones reload the tab.
 
 A tab is made of **parts**, drawn one below the other. A part has:
 
-- **Data**: what its elements read.
-  - *Nothing*: texts, buttons, the note's text…
-  - *The statblock in the tab*: the first `statblock` code block under the tab's title (see [Statblock parts](#statblock-parts-fantasy-statblocks)).
-  - *An action's result*: what an action script returns (see [Parts that read an action](#parts-that-read-an-action)).
+- **Data**: what its elements read. There is no setting for it: it comes from what you put in the part.
+  - *Nothing*: a new part (texts, buttons, the note's text, the tab's markdown tables as `tables`…).
+  - *A code block of the tab*: once you add a code block's fields from **Elements in this tab** (or make a **Code block part**). Its settings then show the block's language and Fantasy Statblocks layout (see [Code block parts](#code-block-parts-statblocks-and-others)).
+  - *An action's result*: the inventory examples. Their settings show the action (see [Parts that read an action](#parts-that-read-an-action)).
 - **Only on the player's own note**: hide it on notes of other characters.
 - **Show when**: an [expression](#expressions-texts-and-styles); the part is drawn only when it is true.
 - **Visibility**: *Always visible*, or *Toggleable by the DM* (see [below](#shown-only-when-the-dm-opens-it)).
@@ -78,15 +78,25 @@ Setup scripts, CSS, an action's **Arguments**, element scripts and the **Script*
 
 **Add a part** offers:
 - an empty part;
-- a statblock part;
+- a code block part;
 - the examples: *Text*, *Equipment*, *Bag*, *Bank*, *Stashes*, *Shops*;
 - a copy of any part of another tab.
 
 **Reset** (↺ on a part made from an example) puts the example back.
 
-**Ctrl+C / Ctrl+V** (Cmd on a Mac) copy the selected element, with what is inside it, or the selected part, and paste a copy. An element is pasted where *Add* would put it: inside a selected container, or after the selected element (after itself, if it is the one copied). A part is pasted after the selected part. The copy stays while Obsidian is open, so you can paste it into another tab's layout. Typing in a field keeps the usual copy and paste.
+### Elements or Live
 
-In the tree, **Shift+click** selects every element between the last click and this one, and **Ctrl+click** (Cmd on a Mac) adds an element to the selection or takes it out. **Ctrl+C** then copies them all, and **Delete** (or Backspace) removes them with what is inside them; with a part selected (its title), it removes the part. **Ctrl+Z** undoes the last delete or paste, **Ctrl+Y** (or Ctrl+Shift+Z) redoes it.
+At the top of the middle column, **Live** (the editor opens on it) shows the tab as the phone draws it, with one of the page's notes (pick it next to the switch; ↻ reads it again), and **Elements** shows the list of parts and elements. The live view stays an editor:
+- click an element to select it and change it on the right (Shift+click and Ctrl+click work as in the list); click a part's name to select the part;
+- drag an element onto another: on its middle, it goes inside (groups, rows, grids, collapses, tabs, lists), near its edges, before or after it (left or right in a row);
+- drag elements and block fields from the left into it, or onto a part's name (first in the part) or the space under a part (last);
+- every change is drawn again at once.
+
+Actions are read for the note's character (or the first character, for notes that aren't one), but nothing is changed: buttons and sheets don't run there. A part that shows nothing with this note says why.
+
+**Ctrl+C / Ctrl+X / Ctrl+V** (Cmd on a Mac) copy or cut the selected element, with what is inside it, or the selected part, and paste a copy. An element is pasted where *Add* would put it: inside a selected container, or after the selected element (after itself, if it is the one copied). A part is pasted after the selected part. The copy stays while Obsidian is open, so you can paste it into another tab's layout. Typing in a field keeps the usual copy and paste.
+
+In the tree, **Shift+click** selects every element between the last click and this one, and **Ctrl+click** (Cmd on a Mac) adds an element to the selection or takes it out. **Ctrl+C** then copies them all, and **Delete** (or Backspace) removes them with what is inside them; with a part selected (its title), it removes the part. **Ctrl+Z** undoes the last delete, cut, paste or drop, **Ctrl+Y** (or Ctrl+Shift+Z) redoes it.
 
 ## Elements
 
@@ -100,15 +110,17 @@ In the tree, **Shift+click** selects every element between the last click and th
 | **List** | Its elements repeated for each entry of a list; inside, `item` is the entry. | Entries, look (lines, grid, stacked), keep when, tabs by, tab order, "All" tab, text next to the tabs, text when empty. |
 | **Text** | A text, with `{expressions}`. | Text. |
 | **Field** | A value with its label. | Value, display (label: value, label above, value only), text when empty, **Editable**. |
-| **Table** | A list of values, or of rows, under headers. | Value, headers (comma separated). |
+| **Table** | A list of values, or of rows, under headers. | Value; **columns** as tabs (click one to set its header, the name it reads in each row and its format; drag to reorder; **+** adds one); header row shown or not, and its format. |
 | **Bar** | A value out of a maximum. | Value, maximum. |
 | **Image** | An image of the vault, by file name or link (`Dara.webp`, `[[Maps/Town.png]]`). | Image. |
 | **Icon** | SVG markup (e.g. an item's type icon). | SVG markup. |
 | **Button** | A button. Its script says what a tap does. | Label, script. |
-| **Note text** | The tab's text, as in the vault. Its buttons and checkboxes work on the player's own note. | Hide statblocks. |
+| **Note text** | The tab's text, as in the vault, or one piece of it (a table, code block, math block, callout, footnote, horizontal rule). The whole text's buttons and checkboxes work on the player's own note. | Shows (the whole text, or a piece and which one: 1 for the first), hide statblocks. |
 | **Script** | Whatever its script draws. | Script, or a `.js` file of the vault. |
 
 A field with no value and no "When empty" text is hidden.
+
+An element's type is set when it is added and can't be changed: add a new element of the other type and move the children into it.
 
 Every element also has **Show when**, **Visibility**, **Style** and an optional **Script** (Developer mode).
 
@@ -120,11 +132,12 @@ Every element also has **Show when**, **Visibility**, **Style** and an optional 
 
 | Write | Means |
 | --- | --- |
-| `hp`, `stats[0]`, `learnings` | A field of the statblock (statblock parts), or a name of the action's result (`me.purse`, `equipment`). |
+| `hp`, `stats[0]`, `learnings` | A field of the block (code block parts), or a name of the action's result (`me.purse`, `equipment`). |
 | `data` | All of the part's data. |
 | `item`, `index`, `parent` | Inside a list: the entry, its position in the whole list, and the entry of the list around this one. |
 | `part` | What the setup script returned: `part.of('shop')`, `part.tabCap(tab)`. |
 | `note`, `editable` | The note's path, and whether it is the player's own note. |
+| `tables` | The markdown tables of the tab's text, in order: `tables[0]` is the first, a list of rows keyed by header (`tables[0][1].Qty`). Cells are plain text, except `[[links]]`, kept so they can be tapped. A name of the part's data called `tables` wins over it. |
 
 A name the data lacks reads as nothing instead of an error, so `hp` works on a note with no `hp`.
 
@@ -167,7 +180,7 @@ A script on an element runs once the element is drawn, and only concerns that el
 | `tap(fn)` | Runs `fn` when the element is tapped. |
 | `drag(data, label)` | Hold the element to drag `data` onto a drop target of any part. |
 | `drop({ accept, drop })` | Makes the element a drop target. `accept(data)` says yes or no; `drop(data)` runs on release. |
-| `set(value)` | Writes the element's statblock field into the note. |
+| `set(value)` | Writes the element's field into the note's code block (code block parts). |
 | `get(action, args)` | What an action returns (cached, shared by the parts on screen). |
 | `call(action, args)` | Runs an action for this player; its `{ message }` is shown. |
 | `ui.sheet({...})` | A panel over the page: title, text, fields, inputs, buttons. |
@@ -217,9 +230,9 @@ The example parts use it:
 
 The kit's actions read the same values (`hub.values.bank`…) to refuse what the DM has not opened, so a crafted request can't use a closed bank.
 
-## Statblock parts (Fantasy Statblocks)
+## Code block parts (statblocks and others)
 
-A part whose data is *the statblock in the tab* reads the first `statblock` code block under the tab's title:
+A part whose data is *a code block of the tab* reads the YAML of the first code block of its language under the tab's title. Set the language in **Code block**: `statblock` (the default, as Fantasy Statblocks uses), `inventory`, `bank`, or any block you write in YAML. For example:
 
 ````
 ## Personnage
@@ -231,11 +244,17 @@ stats: [6, 20, 20, 16, 7]
 ```
 ````
 
-In the part's settings, choose its **Fantasy Statblocks layout**. Its fields then appear on the left of the editor, each ready as the element that suits it: a table with its headers, an image, a list of name and description, a heading. Drag them where you want.
+The block's fields appear on the left of the editor, each ready as the element that suits it (a table for a list, an image, a list of name and description). Without a layout, they are the keys of the block in the note drawn in the live view (and one level down: `stats.str`); pick another note to see its keys.
+
+**Elements in this tab** (left column) lists what the tab holds in the drawn note: tables, code blocks, math blocks, callouts, footnotes and horizontal rules, in order. Click or drag one into a part to show it there. A markdown **table** becomes a **Table** element reading `tables[0]`, `tables[1]`… with its headers (see below). Anything else becomes a **Note text** showing that piece, by its kind and number ("Table 2" is the second table of the tab), so each note shows its own second table.
+
+A YAML code block (the first of its language) is listed with its **fields** instead: click or drag it to add a group of its fields to a part (a part that reads nothing then reads that block), or click **+** to make a new part reading it. A statblock whose `layout:` is a Fantasy Statblocks layout comes with its fields arranged as that layout arranges them.
+
+For a statblock, you can also choose its **Fantasy Statblocks layout** (optional): its fields are then listed as that layout names them, with headings and table headers.
 
 **Place all its fields** adds the whole layout at once, arranged as Fantasy Statblocks arranges it: groups, inline rows, headings, properties, tables, traits, image, collapse. Its JavaScript blocks have no equivalent and are skipped; the editor says how many. For values those scripts calculate, add a Text with an expression, or an element with a script.
 
-Turn on **Editable** on a field to let the player change it. Tapping the value on the phone opens a small panel, and the new value is written into the note's statblock. The rest of the YAML stays as written.
+Turn on **Editable** on a field to let the player change it. Tapping the value on the phone opens a small panel, and the new value is written into the note's block. The rest of the YAML stays as written.
 
 Put a **Note text** element with **Hide statblocks** in the same tab to show the rest of the tab's text without the statblock again.
 
@@ -250,7 +269,7 @@ To show data of your own, write an action that returns it, then make a part that
 ## Example: a character sheet tab
 
 1. Phone pages → Character → **Personnage** → **Edit**.
-2. **Add a part → Statblock part**. Choose the layout *Aerethios - Player*.
+2. **Add a part → Code block part** (its block is `statblock`). Choose the Fantasy Statblocks layout *Aerethios - Player*.
 3. Either click **Place all its fields**, or drag fields from the left:
    1. Add a **Group** with Style `card`. Drag `name` into it, and set its Style to `h1`.
    2. Add a **Row** in the group. Drag `hp` and `mp` into it. Select `hp` and turn on **Editable**.
@@ -260,12 +279,24 @@ To show data of your own, write an action that returns it, then make a part that
 
 The phone now shows the sheet, and HP can be changed from the phone.
 
+## Links on the phone
+
+Any `[[link]]` on the phone can be tapped: in a tab's text, a piece of it, a table (markdown tables and Table elements), a Text or a Field. The tap asks Obsidian what it shows:
+
+1. The **`link` action** (Settings → Scripts → Actions), if there is one, gets `{ link, from }` and returns a sheet: `{ title, text?, fields?, html?, css?, page?: { action, args } }` (`page` is an action drawing the sheet's page, loaded once the sheet is open), or null.
+2. Otherwise, a note the player may see (Vault browser) opens in the vault browser.
+3. Otherwise, the phone says there is nothing to show.
+
+The kit's `link` action opens items of the catalog as their sheet, like an item of the bag: `[[Object/Equipment/Dara#Dague]]`, or `[[Object/Equipment/Dara/Dague]]` (the item *Dague* in the note *Dara*, when no note has that path). Quotes around the link are ignored: `[["Object/Equipment/Dara/Dague"]]`. Scripts the kit gains in a new version are added to your settings once when the plugin loads; delete one and it stays deleted.
+
+In Text and Field elements and table cells, a link is shown by its alias (`[[Note|alias]]`), else by the last name of its path. Links that lead to no note are drawn with a dotted underline.
+
 ## Other settings
 
 - **Developer mode** (at the top): shows the Scripts settings, the global CSS, and in the layout editor the setup scripts, CSS, an action's arguments, element scripts and Script elements. Off, they are hidden but still run.
 - **General**
   - **Notes**: ignored note names, and the log note that scripts write to.
-  - **Vault browser**: which folders and notes players can read from the ☰ button. Links in pages open there, but only to notes allowed here; others show as plain text.
+  - **Vault browser**: which folders and notes players can read from the ☰ button. Links to notes allowed here open there (see [Links on the phone](#links-on-the-phone)).
   - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once.
   - **Server**: its port, starting it with Obsidian, forgetting all devices.
 - **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).

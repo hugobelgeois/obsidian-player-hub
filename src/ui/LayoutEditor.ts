@@ -33,6 +33,7 @@ import type { SwitchButton } from "../scripts/api";
 import { renderPart, type BaseCtx } from "../web/layout/render";
 import { h } from "../web/h";
 import { scopeCss } from "./scopeCss";
+import { localCopy, makeGlobal, setPartContent } from "../layout/globals";
 import PHONE_CSS from "../web/app.css?raw";
 
 /** A note the live view draws the tab of (see Pages.previewOf). */
@@ -60,6 +61,8 @@ export interface LayoutEditorOptions {
   actions: string[];
   /** Developer mode: shows setup scripts, CSS, element scripts and Script elements. */
   developer?: boolean;
+  /** Settings → Parts: the global parts (changed in place; the layout holds these same objects). */
+  globals?: LayoutPart[];
   /** The live view: notes to draw the tab of, their data, and actions run for a player (read only). */
   preview?: {
     notes: { path: string; title: string }[];
@@ -68,6 +71,8 @@ export interface LayoutEditorOptions {
     /** Settings → General → Phone → Global CSS. */
     globalCss: string;
   };
+  /** The part selected when it opens (default: the first). */
+  select?: LayoutPart;
   /** Called after every change (the caller saves). */
   onChange: () => void;
   /** Called when the editor closes. */
@@ -127,7 +132,8 @@ export class LayoutEditor extends Modal {
     this.liveNote = this.o.preview?.notes[0]?.path ?? "";
     if (!this.o.preview) this.mode = "tree";
     this.inspectorEl = main.createDiv({ cls: "phle-inspector" });
-    if (this.o.layout.parts[0]) this.sel = { part: this.o.layout.parts[0], el: null };
+    const first = this.o.select && this.o.layout.parts.includes(this.o.select) ? this.o.select : this.o.layout.parts[0];
+    if (first) this.sel = { part: first, el: null };
     // On the document: clicking a row doesn't focus anything inside the modal.
     activeDocument.addEventListener("keydown", this.onKey, true);
     this.drawAll();
@@ -303,7 +309,14 @@ export class LayoutEditor extends Modal {
     const prev = from.pop();
     if (!prev) return false;
     to.push(structuredClone(this.parts));
-    this.parts.splice(0, this.parts.length, ...prev);
+    // A global part comes back as itself, with its content of then (in every tab).
+    const restored = prev.map((p) => {
+      const g = p.global ? this.o.globals?.find((x) => x.global === p.global) : undefined;
+      if (!g) return p;
+      setPartContent(g, p);
+      return g;
+    });
+    this.parts.splice(0, this.parts.length, ...restored);
     this.sel = this.parts[0] ? { part: this.parts[0], el: null } : null;
     this.picked = [];
     this.changed("all");
@@ -346,7 +359,46 @@ export class LayoutEditor extends Modal {
       const list = el.createDiv({ cls: "phle-chips" });
       for (const f of fields ?? []) this.chip(list, kindIcon(f.kind), f.label, `${f.key} (${f.kind})`, () => fieldElement(f));
     }
+    this.drawGlobalParts(el);
     this.drawTabBlocks(el);
+  }
+
+  /** Settings → Parts: click one to put it in this tab, linked (editing it changes it everywhere). */
+  private drawGlobalParts(el: HTMLElement) {
+    const globals = this.o.globals;
+    if (!globals) return;
+    el.createDiv({ cls: "phle-head", text: "Global parts" });
+    if (!globals.length) {
+      el.createDiv({ cls: "phle-hint", text: "None yet: select a part and use \"Make it global\" to share it between tabs." });
+      return;
+    }
+    el.createDiv({ cls: "phle-hint", text: "Click to add one to this tab, linked: editing it here changes it in every tab." });
+    const list = el.createDiv({ cls: "phle-chips is-list" });
+    for (const g of globals) {
+      const here = this.parts.includes(g);
+      const chip = list.createDiv({ cls: "phle-chip" + (here ? " is-disabled" : ""), attr: { "aria-label": here ? "Already in this tab" : `Add "${g.name}" to this tab` } });
+      setIcon(chip.createSpan({ cls: "phle-chip-icon" }), "link");
+      chip.createSpan({ text: g.name || "(unnamed)" });
+      chip.onclick = () => {
+        if (this.parts.includes(g)) return void new Notice(`"${g.name}" is already in this tab.`);
+        this.remember();
+        this.parts.push(g);
+        this.sel = { part: g, el: null };
+        this.changed("all");
+      };
+    }
+  }
+
+  /** Takes a part out of its global part: this tab gets its own copy. */
+  private unlink(part: LayoutPart) {
+    const i = this.parts.indexOf(part);
+    if (i < 0) return;
+    this.remember();
+    const c = localCopy(part);
+    this.parts[i] = c;
+    this.sel = { part: c, el: null };
+    new Notice(`"${part.name}" is now this tab's own copy; the global part is unchanged.`);
+    this.changed("all");
   }
 
   /**
@@ -587,6 +639,10 @@ export class LayoutEditor extends Modal {
       head.createSpan({ cls: "phle-row-desc", text: sourceText(part) });
       if (part.dmSwitch?.key) setIcon(head.createSpan({ cls: "phle-row-marks", attr: { "aria-label": `Toggled by the DM (${part.dmSwitch.key})` } }), "toggle-right");
       const btns = head.createSpan({ cls: "phle-row-btns" });
+      if (part.global) {
+        this.iconBtn(btns, "link", "Global part: editing it changes it in every tab. Click to unlink (this tab gets its own copy).", false, () => this.unlink(part));
+        btns.lastElementChild?.addClass("phle-linked");
+      }
       this.iconBtn(btns, "arrow-up", "Move up", i === 0, () => {
         [this.parts[i - 1], this.parts[i]] = [this.parts[i], this.parts[i - 1]];
         this.changed();
@@ -931,6 +987,9 @@ export class LayoutEditor extends Modal {
       d.addOption("empty", "Empty part");
       d.addOption("block", "Code block part (a YAML block of the tab: statblock…)");
       for (const [id, ex] of Object.entries(PART_EXAMPLES)) d.addOption(`example:${id}`, `Example: ${ex.name}`);
+      (this.o.globals ?? []).forEach((g, i) => {
+        if (!this.parts.includes(g)) d.addOption(`global:${i}`, `Global: ${g.name || "(unnamed)"} (linked)`);
+      });
       this.o.others.forEach((other, i) => other.layout.parts.forEach((p, j) => d.addOption(`copy:${i}:${j}`, `Copy of ${p.name || "(unnamed)"} (${other.label})`)));
       d.onChange((v) => {
         if (!v) return;
@@ -938,6 +997,7 @@ export class LayoutEditor extends Modal {
         if (v === "empty") part = newPart(`Part ${this.parts.length + 1}`);
         else if (v === "block") part = newPart("Block", { source: "block", block: "statblock" });
         else if (v.startsWith("example:")) part = examplePart(v.slice(8));
+        else if (v.startsWith("global:")) part = this.o.globals?.[Number(v.slice(7))] ?? null;
         else if (v.startsWith("copy:")) {
           const [, i, j] = v.split(":").map(Number);
           const src = this.o.others[i]?.layout.parts[j];
@@ -1055,8 +1115,13 @@ export class LayoutEditor extends Modal {
           .onClick(() => {
             const ex = part.origin ? examplePart(part.origin) : null;
             if (!ex) return;
-            this.parts[i] = ex;
-            this.sel = { part: ex, el: null };
+            this.remember();
+            // A global part is reset in place (in every tab).
+            if (part.global) setPartContent(part, ex);
+            else {
+              this.parts[i] = ex;
+              this.sel = { part: ex, el: null };
+            }
             this.changed("all");
           }),
       )
@@ -1066,6 +1131,26 @@ export class LayoutEditor extends Modal {
           .setTooltip("Delete this part")
           .onClick(() => this.deletePart(part)),
       );
+    if (this.o.globals) {
+      const g = new Setting(el).setName(part.global ? "Global part" : "Make it global");
+      if (part.global) {
+        g.setDesc("Linked: editing it here changes it in every tab holding it (Settings → Parts). Unlink to give this tab its own copy.").addButton((b) =>
+          b
+            .setIcon("unlink")
+            .setButtonText("Unlink")
+            .onClick(() => this.unlink(part)),
+        );
+      } else
+        g.setDesc("Saves it in Settings → Parts, so other tabs can hold it too. It stays here, linked: edits change it everywhere.").addButton((b) =>
+          b
+            .setIcon("link")
+            .setButtonText("Make it global")
+            .onClick(() => {
+              makeGlobal(part, this.o.globals!);
+              this.changed("all");
+            }),
+        );
+    }
 
     // What it reads is set by what is put in it (a code block's fields, an example part); its settings show here.
     if (part.source === "block") {

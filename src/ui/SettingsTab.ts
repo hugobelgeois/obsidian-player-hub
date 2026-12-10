@@ -2,7 +2,8 @@ import { Notice, PluginSettingTab, Setting, TFile, TFolder, normalizePath, setIc
 import { IconSuggestModal } from "./IconSuggestModal";
 import type { Pages } from "../pages/registry";
 import { newTemplate, type PageTemplate, type TabLayout, type TabRule } from "../settings";
-import { newId } from "../layout/model";
+import { newId, type LayoutPart } from "../layout/model";
+import { localCopy } from "../layout/globals";
 import { LayoutEditor } from "./LayoutEditor";
 import { matchRule } from "../pages/tabs";
 import { normHeading } from "../vault/markdown";
@@ -165,8 +166,96 @@ export class HubSettingsTab extends PluginSettingTab {
       );
 
     if (s.developer) this.drawScripts(fold("g:scripts", "Scripts", "Libraries, actions and block views, run in Obsidian"));
+    this.drawGlobalParts(fold("g:parts", "Parts", s.globalParts.length ? `${s.globalParts.length} global part(s), shared by tabs` : "Parts shared by several tabs"));
 
     this.drawTemplates(el);
+  }
+
+  /**
+   * Global parts: made with "Make it global" in the layout editor; tabs hold them linked (the same
+   * object), so an edit anywhere changes every tab. Rename, edit (in the layout editor of a tab
+   * using it, else alone) or delete (tabs keep their own copy).
+   */
+  private drawGlobalParts(el: HTMLElement) {
+    const s = this.hub.settings;
+    const draw = () => {
+      el.empty();
+      el.createDiv({
+        cls: "setting-item-description",
+        text: "In the layout editor, \"Make it global\" saves a part here; the left column lists these parts to add them to any tab. Tabs hold them linked: editing one in any tab changes it everywhere (the link icon unlinks it).",
+      });
+      if (!s.globalParts.length) return;
+      for (const g of s.globalParts) {
+        const uses = this.globalUses(g);
+        new Setting(el)
+          .setName(g.name || "(unnamed)")
+          .setDesc(uses.length ? `In: ${uses.map((u) => u.label).join(", ")}` : "In no tab")
+          .addText((t) =>
+            t.setValue(g.name).onChange((v) => {
+              g.name = v.trim();
+              this.saveSoon();
+            }),
+          )
+          .addExtraButton((b) =>
+            b
+              .setIcon("pencil")
+              .setTooltip("Edit")
+              .onClick(() => this.editGlobal(g, draw)),
+          )
+          .addExtraButton((b) =>
+            b
+              .setIcon("trash")
+              .setTooltip("Delete: the tabs holding it keep their own copy")
+              .onClick(async () => {
+                for (const u of uses) u.layout.parts = u.layout.parts.map((p) => (p === g ? localCopy(p) : p));
+                s.globalParts = s.globalParts.filter((x) => x !== g);
+                await this.hub.saveSettings();
+                this.hub.trigger("session");
+                new Notice(`"${g.name}" is no longer global${uses.length ? `; ${uses.length} tab(s) keep their own copy` : ""}.`);
+                draw();
+              }),
+          );
+      }
+    };
+    draw();
+  }
+
+  /** The tabs holding a global part. */
+  private globalUses(g: LayoutPart): { label: string; t: PageTemplate; r: TabRule; layout: TabLayout }[] {
+    const out: { label: string; t: PageTemplate; r: TabRule; layout: TabLayout }[] = [];
+    for (const t of this.hub.settings.templates)
+      for (const r of t.rules) if (r.layout?.parts.includes(g)) out.push({ label: `${t.name} → ${r.match || "Top of the note"}`, t, r, layout: r.layout });
+    return out;
+  }
+
+  /** Edits a global part: in the layout editor of the first tab holding it (its live view), else alone. */
+  private editGlobal(g: LayoutPart, redraw: () => void) {
+    const use = this.globalUses(g)[0];
+    const s = this.hub.settings;
+    const title = use ? use.r.match : "";
+    new LayoutEditor(this.app, {
+      title: use ? `${use.label} (global part "${g.name}")` : `Global part "${g.name}"`,
+      layout: use ? use.layout : { parts: [g] },
+      others: [],
+      actions: s.scripts.actions.map((a) => a.name).filter(Boolean),
+      developer: s.developer,
+      globals: s.globalParts,
+      preview: use
+        ? {
+            notes: this.pages.templateNotes(use.t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
+            load: (path) => this.pages.previewOf(use.t, title, path),
+            get: async (name, args, player) => (await this.scripts.call(name, args, player)).result,
+            globalCss: s.globalCss,
+          }
+        : undefined,
+      select: g,
+      onChange: () => this.saveSoon(),
+      onDone: async () => {
+        await this.hub.saveSettings();
+        this.hub.trigger("session");
+        redraw();
+      },
+    }).open();
   }
 
   /** Page templates: folders whose notes are pages on the phone, with rules for their titles. */
@@ -376,6 +465,7 @@ export class HubSettingsTab extends PluginSettingTab {
         others: others(title),
         actions: this.hub.settings.scripts.actions.map((a) => a.name).filter(Boolean),
         developer: this.hub.settings.developer,
+        globals: this.hub.settings.globalParts,
         preview: {
           notes: this.pages.templateNotes(t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
           load: (path) => this.pages.previewOf(t, title, path),
@@ -386,7 +476,10 @@ export class HubSettingsTab extends PluginSettingTab {
           edit(title, (r) => (r.layout = layout));
           this.saveSoon();
         },
-        onDone: () => void changed(true),
+        onDone: () => {
+          void changed(true);
+          this.display();
+        },
       }).open();
     };
     const row = (title: string, desc: string, gone = false) => {

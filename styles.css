@@ -588,3 +588,11 @@
 .phle-action.is-open .phle-action-head {
   border-bottom: 1px solid var(--background-modifier-border);
 }
+/* Global parts (LayoutEditor: link icon in the tree, palette chips) */
+.phle-row-btns .phle-linked {
+  color: var(--text-accent);
+}
+.phle-chip.is-disabled {
+  opacity: 0.5;
+  cursor: default;
+}

@@ -12,6 +12,7 @@ const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link");
 import { examplePart, itemDrags, KIT_GLOBAL_CSS, type ItemFrom } from "./kit/layouts";
 import { allElements, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
 import { defaultSettings, LAYOUTS_VERSION, type HubSettings } from "./settings";
+import { linkGlobalParts } from "./layout/globals";
 
 type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
 const ALL_MODULES: ModuleId[] = ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"];
@@ -278,11 +279,12 @@ export function upgradeDrags(parts: LayoutPart[]) {
 
 export function upgradeLayouts(out: HubSettings, from: number) {
   if (from >= LAYOUTS_VERSION) return;
+  // Every tab's layout, and the global parts (the same objects when tabs hold them).
+  const layouts: TabLayout[] = [...out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : []))), { parts: out.globalParts }];
   let usesKit = false;
   // 1: taps and the global CSS.
-  for (const t of from < 1 ? out.templates : [])
-    for (const r of t.rules)
-      for (const p of r.layout?.parts ?? []) {
+  for (const l of from < 1 ? layouts : [])
+      for (const p of l.parts) {
         if (p.css) {
           const lines = p.css.split(/\r?\n/);
           const kept = lines.filter((l) => !OLD_SHARED_CSS.has(l.trim())).map((l) => (l.trim() === OLD_SLOT_SUMMARY ? ".ph-slot .ph-summary { margin-left: 0; font-size: 12px; }" : l));
@@ -297,7 +299,7 @@ export function upgradeLayouts(out: HubSettings, from: number) {
         }
       }
   // 2: drags.
-  if (from < 2) for (const t of out.templates) for (const r of t.rules) if (r.layout) upgradeDrags(r.layout.parts);
+  if (from < 2) for (const l of layouts) upgradeDrags(l.parts);
   if (usesKit && !out.globalCss.includes("ph-itembtn")) out.globalCss = out.globalCss.trim() ? `${KIT_GLOBAL_CSS}\n${out.globalCss}` : KIT_GLOBAL_CSS;
 }
 
@@ -333,6 +335,9 @@ export function loadSettings(saved: unknown): HubSettings {
       else delete r.layout;
     }
 
+  // Tabs holding a global part get the global object itself.
+  out.globalParts = (s.globalParts ?? []).filter((p) => p && p.global);
+  linkGlobalParts(out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : []))), out.globalParts);
   upgradeLayouts(out, s.layoutsVersion ?? 0);
   out.layoutsVersion = LAYOUTS_VERSION;
 

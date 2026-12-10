@@ -1,7 +1,7 @@
 import type { ScriptDef } from "./scripts/api";
 import { kitIds, kitScripts } from "./kit";
 import { defaultTabLayout, KIT_GLOBAL_CSS } from "./kit/layouts";
-import type { TabLayout } from "./layout/model";
+import type { LayoutPart, TabLayout } from "./layout/model";
 
 export interface Device {
   token: string;
@@ -109,6 +109,8 @@ export interface HubSettings {
   scripts: ScriptSettings;
   /** Ids of the kit's scripts already added once: a script the kit gains later is added to the settings once. */
   kitOffered: string[];
+  /** Parts shared by several tabs (Settings → Parts); tabs hold these same objects (layout/globals.ts). */
+  globalParts: LayoutPart[];
   /** Version of the saved layouts: older ones are brought up to date once (migrate.ts, upgradeLayouts). */
   layoutsVersion: number;
   /** Data scripts keep (hub.state). */
@@ -142,6 +144,7 @@ export function defaultSettings(): HubSettings {
     scripts: kitScripts(),
     kitOffered: kitIds(),
     layoutsVersion: LAYOUTS_VERSION,
+    globalParts: [],
     state: {},
     vaultAccess: {},
     devices: {},

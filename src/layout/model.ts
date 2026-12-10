@@ -232,6 +232,8 @@ export interface LayoutPart {
   elements: LayoutElement[];
   /** What it is a copy of (an example): "Reset" uses it. */
   origin?: string;
+  /** A global part (Settings → Parts): its id there. Linked: tabs hold the same object (see globals.ts). */
+  global?: string;
 }
 
 /** What a tab shows on the phone, top to bottom. */
@@ -287,11 +289,14 @@ export function cloneElement(e: LayoutElement): LayoutElement {
   return c;
 }
 
+/** A copy with new ids, not linked to a global part. */
 export function clonePart(p: LayoutPart): LayoutPart {
   const ids = new Map<string, string>([[p.id, newId()]]);
   const elements = p.elements.map((e) => copyElement(e, ids));
   retarget(elements, ids);
-  return { ...structuredClone(p), id: ids.get(p.id)!, elements };
+  const c: LayoutPart = { ...structuredClone(p), id: ids.get(p.id)!, elements };
+  delete c.global;
+  return c;
 }
 
 function copyElement(e: LayoutElement, ids: Map<string, string>): LayoutElement {

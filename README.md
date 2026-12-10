@@ -80,9 +80,19 @@ Setup scripts, CSS, an action's **Arguments**, element scripts and the **Script*
 - an empty part;
 - a code block part;
 - the examples: *Text*, *Equipment*, *Bag*, *Bank*, *Stashes*, *Shops*;
-- a copy of any part of another tab.
+- a copy of any part of another tab;
+- a global part (linked).
 
 **Reset** (↺ on a part made from an example) puts the example back.
+
+### Global parts
+
+A part used by several tabs can be **global**: select it and press **Make it global** in its settings. It is saved in **Settings → Parts** and stays in its tab, **linked**: a 🔗 icon shows on its title. Editing a linked part in any tab changes it in every tab holding it (Reset and Ctrl+Z too).
+
+- **Global parts** (left column of the layout editor) lists them: click one to add it to the tab, linked.
+- Click the 🔗 icon (or **Unlink** in its settings) to give this tab its own copy; the global part and the other tabs are unchanged.
+- Duplicating, copying (Ctrl+C) or "Copy of…" a linked part makes a copy of its own, not linked.
+- **Settings → Parts** lists them with the tabs holding each: rename, edit (in the layout editor of the first tab holding it), or delete (the tabs holding it keep their own copy).
 
 ### Elements or Live
 
@@ -329,6 +339,7 @@ In Text and Field elements and table cells, a link is shown by its alias (`[[Not
   - **Vault browser**: which folders and notes players can read from the ☰ button. Links to notes allowed here open there (see [Links on the phone](#links-on-the-phone)).
   - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once. It starts with the look of the inventory examples' item lines (`.ph-itembtn`, `.ph-qty`, `.ph-name`, `.ph-type-icon`, `.ph-summary`, `.ph-price`), shared by the Bag, Bank, Stashes, Shops and Equipment parts: keep those rules if you use them. A part changes them with a more precise selector (the Equipment's `.ph-slot .ph-summary`).
   - **Server**: its port, starting it with Obsidian, forgetting all devices.
+- **Parts**: the global parts (see [Global parts](#global-parts)).
 - **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).
   - *Libraries*: shared code, loaded with `require("name")`. The kit's `config` holds the rules' values (currencies, capacity, slots…).
   - *Actions*: what parts call (`ctx.get("inventory")`, `ctx.call("buy", …)`). They know which player asks and refuse what isn't allowed.

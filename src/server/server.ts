@@ -284,6 +284,7 @@ data: ${JSON.stringify({ paths })}
       vault: linked && this.hub.visibleTree().length > 0,
       menuIcon: svg("menu"),
       diceInText: this.hub.settings.diceInText,
+      css: this.hub.settings.globalCss,
       theme: document.body.classList.contains("theme-dark") ? "theme-dark" : "theme-light",
     };
   }

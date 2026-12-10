@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { layoutSwitches, partsShown } from "../src/layout/switches";
+import { newElement, type LayoutPart } from "../src/layout/model";
+import { defaultTabLayout } from "../src/kit/layouts";
+
+const part = (o: Partial<LayoutPart>): LayoutPart => ({ id: o.name ?? "p", name: "P", source: "none", elements: [], ...o });
+
+describe("DM switches of the layouts", () => {
+  it("one switch per key, in layout order; an element's switch is under its part's; labels default to names", () => {
+    const a = part({
+      name: "Shop",
+      dmSwitch: { key: "town", notes: { key: "merchants", block: "merchant" } },
+      elements: [newElement("group", { children: [newElement("button", { label: "Haggle {x}", dmSwitch: { key: "haggle" } })] })],
+    });
+    const b = part({ name: "Again", dmSwitch: { key: "town", label: "Other" } });
+    const c = part({ name: "Open", elements: [newElement("text", { dmSwitch: { key: " " } })] });
+    expect(layoutSwitches([{ parts: [a] }, undefined, { parts: [b, c] }])).toEqual([
+      { key: "town", label: "Shop", desc: undefined, kind: "toggle", parent: undefined, buttons: undefined },
+      { key: "merchants", label: "Open notes", kind: "notes", block: "merchant", folder: undefined, parent: "town", buttons: undefined },
+      { key: "haggle", label: "Haggle", desc: undefined, kind: "toggle", parent: "town", buttons: undefined },
+    ]);
+  });
+  it("parts and elements whose switch is off are left out", () => {
+    const layout = defaultTabLayout("inventory");
+    const names = (values: Record<string, unknown>) => partsShown(layout.parts, values).map((p) => p.name);
+    expect(names({})).toEqual(["Equipment", "Bag", "Text"]);
+    expect(names({ bank: true, town: "yes" })).toEqual(["Equipment", "Bag", "Bank", "Text"]);
+    const shops = (values: Record<string, unknown>) => JSON.stringify(partsShown(layout.parts, values).find((p) => p.name === "Shops"));
+    expect(shops({ town: true })).not.toContain("Haggle (DC");
+    expect(shops({ town: true, haggle: true })).toContain("Haggle (DC");
+    // The layout itself is left as it was.
+    expect(JSON.stringify(layout)).toContain("Haggle (DC");
+  });
+});
+
+describe("text format", () => {
+  it("becomes CSS, unsafe values left out", async () => {
+    const { formatCss } = await import("../src/layout/model");
+    expect(formatCss(undefined)).toBe("");
+    expect(formatCss({ bold: true, italic: true, underline: true, strike: true, size: "1.4em", color: "#d04040", align: "center" })).toBe(
+      "font-weight:700;font-style:italic;text-decoration:underline line-through;font-size:1.4em;color:#d04040;text-align:center",
+    );
+    expect(formatCss({ size: "1em;x:y", color: "red;background:url(x)" })).toBe("");
+  });
+});

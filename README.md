@@ -10,6 +10,7 @@ The plugin knows no game system. It is a skeleton: you choose which notes become
 - [Elements](#elements)
 - [Expressions, texts and styles](#expressions-texts-and-styles)
 - [Scripts on elements](#scripts-on-elements)
+- [Shown only when the DM opens it](#shown-only-when-the-dm-opens-it)
 - [Statblock parts](#statblock-parts-fantasy-statblocks)
 - [Parts that read an action](#parts-that-read-an-action)
 - [Example: a character sheet tab](#example-a-character-sheet-tab)
@@ -69,16 +70,23 @@ A tab is made of **parts**, drawn one below the other. A part has:
   - *An action's result*: what an action script returns (see [Parts that read an action](#parts-that-read-an-action)).
 - **Only on the player's own note**: hide it on notes of other characters.
 - **Show when**: an [expression](#expressions-texts-and-styles); the part is drawn only when it is true.
+- **Visibility**: *Always visible*, or *Toggleable by the DM* (see [below](#shown-only-when-the-dm-opens-it)).
 - **Setup script** (optional): runs before the elements. What it returns is available to the elements as `part`.
 - **CSS** (optional): the look of the classes you use in the elements' **Style**.
+
+Setup scripts, CSS, an action's **Arguments**, element scripts and the **Script** element are shown only in **Developer mode** (top of the settings). Off, they are hidden but still run; the editor says when a part or element has one.
 
 **Add a part** offers:
 - an empty part;
 - a statblock part;
-- the examples: *Text*, *Equipment*, *Bag*, *Bank, stashes and shops*;
+- the examples: *Text*, *Equipment*, *Bag*, *Bank*, *Stashes*, *Shops*;
 - a copy of any part of another tab.
 
 **Reset** (↺ on a part made from an example) puts the example back.
+
+**Ctrl+C / Ctrl+V** (Cmd on a Mac) copy the selected element, with what is inside it, or the selected part, and paste a copy. An element is pasted where *Add* would put it: inside a selected container, or after the selected element (after itself, if it is the one copied). A part is pasted after the selected part. The copy stays while Obsidian is open, so you can paste it into another tab's layout. Typing in a field keeps the usual copy and paste.
+
+In the tree, **Shift+click** selects every element between the last click and this one, and **Ctrl+click** (Cmd on a Mac) adds an element to the selection or takes it out. **Ctrl+C** then copies them all, and **Delete** (or Backspace) removes them with what is inside them; with a part selected (its title), it removes the part. **Ctrl+Z** undoes the last delete or paste, **Ctrl+Y** (or Ctrl+Shift+Z) redoes it.
 
 ## Elements
 
@@ -102,7 +110,9 @@ A tab is made of **parts**, drawn one below the other. A part has:
 
 A field with no value and no "When empty" text is hidden.
 
-Every element also has **Show when**, **Style** and an optional **Script**.
+Every element also has **Show when**, **Visibility**, **Style** and an optional **Script** (Developer mode).
+
+**Text**, **Field** and **Button** have a **Format** bar: bold, italic, underline, strikethrough, alignment, font size and color. The eraser clears it. The format is applied on top of the Style.
 
 ## Expressions, texts and styles
 
@@ -113,7 +123,7 @@ Every element also has **Show when**, **Style** and an optional **Script**.
 | `hp`, `stats[0]`, `learnings` | A field of the statblock (statblock parts), or a name of the action's result (`me.purse`, `equipment`). |
 | `data` | All of the part's data. |
 | `item`, `index`, `parent` | Inside a list: the entry, its position in the whole list, and the entry of the list around this one. |
-| `part` | What the setup script returned: `part.places`, `part.tabCap(tab)`. |
+| `part` | What the setup script returned: `part.of('shop')`, `part.tabCap(tab)`. |
 | `note`, `editable` | The note's path, and whether it is the player's own note. |
 
 A name the data lacks reads as nothing instead of an error, so `hp` works on a note with no `hp`.
@@ -142,6 +152,8 @@ Any other word is a class for the part's CSS: write `ph-slot` in the Style and `
 Expression problems are listed under the part on the phone (*N problem(s) in …*), so you can see what went wrong.
 
 ## Scripts on elements
+
+Turn on **Developer mode** (top of the settings) to see and write scripts.
 
 A script on an element runs once the element is drawn, and only concerns that element. It gets `ctx`:
 
@@ -183,6 +195,28 @@ ctx.drag({ from: "bag", item: ctx.item }, ctx.item.name);
 
 A script may return a function: it is called when the part is drawn again or goes away.
 
+## Shown only when the DM opens it
+
+A part or an element can be **Toggleable by the DM** (its **Visibility** setting). It then becomes a switch in the DM view's **Session** tab, and phones get it only while the switch is on. Nothing else is needed: no settings elsewhere.
+
+- **Switch key**: the switch's name for scripts, which read it as `hub.values[key]` (`true` or `false`). Parts and elements with the same key share one switch.
+- **Label in the DM view** and **Description**: what the DM sees. An empty label uses the part's name or the element's label.
+- **Buttons**: next to the switch, each running an action as the DM. One per line: `icon | tooltip | action | args as JSON`, e.g. `refresh-cw | Restock | restock`.
+- **DM also picks notes** (parts only): under the switch, the DM picks notes, e.g. the open merchants or stashes. Set the key (scripts read the list of note paths as `hub.values[key]`), a label, the code block the notes must hold (`merchant`), a folder, and buttons shown on each picked note (they also get `{ note }`).
+
+An element's switch sits under the switch of its part (or of an element around it): in the DM view it is drawn inside it, and it is off while that one is off. In the tree, a toggle mark shows what the DM switches.
+
+The example parts use it:
+
+| Part | Switch | Notes the DM picks |
+| --- | --- | --- |
+| *Bank* | `bank` | |
+| *Stashes* | `stash` | `stashes` (notes with a `stash` block) |
+| *Shops* | `town` | `merchants` (notes with a `merchant` block, a Restock button) |
+| *Shops* → the Haggle row | `haggle`, under `town` (a button resets the results) | |
+
+The kit's actions read the same values (`hub.values.bank`…) to refuse what the DM has not opened, so a crafted request can't use a closed bank.
+
 ## Statblock parts (Fantasy Statblocks)
 
 A part whose data is *the statblock in the tab* reads the first `statblock` code block under the tab's title:
@@ -209,7 +243,7 @@ Put a **Note text** element with **Hide statblocks** in the same tab to show the
 
 Actions are scripts run inside Obsidian (Settings → Scripts → Actions). A part whose data is *an action's result* calls it when it is drawn. It is drawn again whenever a note the action read changes, in Obsidian or from another phone.
 
-The kit's `inventory` action returns the player's inventory, their equipment slots, and what the DM opened (bank, stashes, shops). The example parts *Equipment*, *Bag* and *Bank, stashes and shops* are built on it. Copy them into a tab, or open them in the editor to see how they work: lists of `me.items`, small element scripts, and a setup script that builds the item and coin sheets.
+The kit's `inventory` action returns the player's inventory, their equipment slots, and what the DM opened (bank, stashes, shops). The example parts *Equipment*, *Bag*, *Bank*, *Stashes* and *Shops* are built on it (the last three share one setup script; each lists its kind with `part.of('bank')`…). Copy them into a tab, or open them in the editor to see how they work: lists of `me.items`, small element scripts, and a setup script that builds the item and coin sheets.
 
 To show data of your own, write an action that returns it, then make a part that reads it.
 
@@ -228,15 +262,16 @@ The phone now shows the sheet, and HP can be changed from the phone.
 
 ## Other settings
 
+- **Developer mode** (at the top): shows the Scripts settings, the global CSS, and in the layout editor the setup scripts, CSS, an action's arguments, element scripts and Script elements. Off, they are hidden but still run.
 - **General**
   - **Notes**: ignored note names, and the log note that scripts write to.
   - **Vault browser**: which folders and notes players can read from the ☰ button. Links in pages open there, but only to notes allowed here; others show as plain text.
-  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them.
+  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once.
   - **Server**: its port, starting it with Obsidian, forgetting all devices.
-- **Scripts**
-  - *Libraries*: shared code, loaded with `require("name")`.
-  - *Actions*: what parts call.
-  - *Block views*: draw code blocks (`inventory`, `merchant`, `loot`…) in Obsidian.
+- **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).
+  - *Libraries*: shared code, loaded with `require("name")`. The kit's `config` holds the rules' values (currencies, capacity, slots…).
+  - *Actions*: what parts call (`ctx.get("inventory")`, `ctx.call("buy", …)`). They know which player asks and refuse what isn't allowed.
+  - *Block views*: draw code blocks (`inventory`, `merchant`, `loot`…) in your notes in Obsidian.
   - Examples from the kit can be added again or reset.
-- **Session switches**: what the DM opens during a session, in the DM view's Session tab (town, merchants, bank, stashes…). Scripts read them as `hub.values`.
+- What the DM opens during a session (town, merchants, bank, stashes…) is set in the tabs' layouts: see [Shown only when the DM opens it](#shown-only-when-the-dm-opens-it).
 - Command **Player Hub: Reload scripts** runs every script again after editing their files outside Obsidian.

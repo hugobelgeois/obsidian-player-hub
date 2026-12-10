@@ -122,19 +122,22 @@ items:
   });
   const els: Record<string, El> = {};
   const out: Record<string, string> = {};
-  for (const id of ["equipment", "bag", "places"]) {
+  for (const id of ["equipment", "bag", "bank", "stashes", "shops"]) {
     els[id] = await draw(examplePart(id)!, b);
     out[id] = els[id].text().replace(/\s+/g, " ").trim();
   }
-  for (const id of ["equipment", "bag", "places"]) expect(out[id], id).not.toContain("problem");
+  for (const id of ["equipment", "bag", "bank", "stashes", "shops"]) expect(out[id], id).not.toContain("problem");
   expect(out.bag).toContain("Rope");
   expect(out.bag).toContain("3 gp");
   // Equipped without a slot: in the bag, marked; its slot is empty.
   expect(out.bag).toContain("1× Torch Equipped");
   expect(out.equipment).toContain("Equipment Hand Empty");
-  expect(out.places).toContain("Gem");
-  expect(out.places).toContain("7 gp");
-  expect(out.places).toContain("Withdraw…");
+  expect(out.bank).toContain("Gem");
+  expect(out.bank).toContain("7 gp");
+  expect(out.bank).toContain("Withdraw…");
+  // No stash or shop open: those parts show nothing.
+  expect(out.stashes).toBe("");
+  expect(out.shops).toBe("");
   // Each part brings the CSS of its own classes.
   expect(b.rec.styles.some((c) => c.includes(".ph-slot"))).toBe(true);
   expect(b.rec.styles.some((c) => c.includes(".ph-itembtn"))).toBe(true);
@@ -160,7 +163,7 @@ items:
 });
 
 it("shows nothing of the inventory on another player's note", async () => {
-  for (const id of ["equipment", "bag", "places"]) {
+  for (const id of ["equipment", "bag", "bank", "stashes", "shops"]) {
     let asked = false;
     const b = base({ editable: false, get: async () => ((asked = true), null) });
     const el = await draw(examplePart(id)!, b);
@@ -295,6 +298,13 @@ describe("Fantasy Statblocks layouts", () => {
     expect(text).toContain("Level 14");
     expect(text).toContain("Force Dextérité 6 20");
   });
+});
+
+it("draws a text's format as its inline style", async () => {
+  const el = await draw(newPart("F", { elements: [newElement("text", { label: "Hi", format: { bold: true, color: "#ff0000" } }), newElement("text", { label: "Plain" })] }), base());
+  const [a, b] = el.all((e) => e.className.includes("ph-text"));
+  expect(a.attrs.style).toBe("font-weight:700;color:#ff0000");
+  expect(b.attrs.style).toBeUndefined();
 });
 
 it("reads expressions: missing names are undefined, braces filled", () => {

@@ -1,0 +1,45 @@
+/**
+ * Session switches come from the layouts: every part or element set "Toggleable by the DM" is a
+ * switch of the DM view (its notes picker too), and is sent to phones only while it is on.
+ */
+import type { SwitchDef } from "../scripts/api";
+import { ELEMENT_TYPES, type DmSwitch, type LayoutElement, type LayoutPart, type TabLayout } from "./model";
+
+/** Every switch of these layouts, once per key, in layout order; an element's switch is under the one around it. */
+export function layoutSwitches(layouts: (TabLayout | undefined)[]): SwitchDef[] {
+  const out: SwitchDef[] = [];
+  const seen = new Set<string>();
+  /** Adds a switch; returns the key the things inside it are under. */
+  const add = (sw: DmSwitch | undefined, name: string, parent: string | undefined): string | undefined => {
+    const key = sw?.key?.trim();
+    if (!sw || !key) return parent;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ key, label: sw.label?.trim() || name, desc: sw.desc, kind: "toggle", parent, buttons: sw.buttons });
+      const nk = sw.notes?.key?.trim();
+      if (sw.notes && nk && !seen.has(nk)) {
+        seen.add(nk);
+        out.push({ key: nk, label: sw.notes.label?.trim() || "Open notes", kind: "notes", block: sw.notes.block, folder: sw.notes.folder, parent: key, buttons: sw.notes.buttons });
+      }
+    }
+    return key;
+  };
+  const walk = (list: LayoutElement[], parent: string | undefined) => {
+    for (const e of list) {
+      const under = add(e.dmSwitch, e.label?.replace(/\{[^}]*\}/g, "").trim() || ELEMENT_TYPES[e.type].name, parent);
+      if (e.children) walk(e.children, under);
+    }
+  };
+  for (const l of layouts) for (const p of l?.parts ?? []) walk(p.elements ?? [], add(p.dmSwitch, p.name || "Part", undefined));
+  return out;
+}
+
+/** A switch is on: its toggle (values as scripts read them, so a switch under one that is off is off). */
+const isOn = (sw: DmSwitch | undefined, values: Record<string, unknown>) => !sw?.key?.trim() || values[sw.key.trim()] === true;
+
+/** The parts as a phone gets them: those (and the elements) whose switch is off are left out. */
+export function partsShown(parts: LayoutPart[], values: Record<string, unknown>): LayoutPart[] {
+  const prune = (list: LayoutElement[]): LayoutElement[] =>
+    list.filter((e) => isOn(e.dmSwitch, values)).map((e) => (e.children ? { ...e, children: prune(e.children) } : e));
+  return parts.filter((p) => isOn(p.dmSwitch, values)).map((p) => ({ ...p, elements: prune(p.elements ?? []) }));
+}

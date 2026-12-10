@@ -40,6 +40,16 @@
   let online = $state(true);
   let error = $state<string | null>(null);
   let menuOpen = $state(false);
+  // The DM's CSS for every page (Settings → General → Phone), after the plugin's and the parts'.
+  $effect(() => {
+    const css = me?.css ?? "";
+    let el = document.getElementById("ph-global-css");
+    if (!css) return void el?.remove();
+    if (!el) el = document.head.appendChild(Object.assign(document.createElement("style"), { id: "ph-global-css" }));
+    el.textContent = css;
+    // Last in <head> (parts' styles go before it): it wins over the plugin's and the parts'.
+    document.head.appendChild(el);
+  });
 
   // Vault browser
   let drawerOpen = $state(false);

@@ -1,5 +1,7 @@
 import { Events, TFile, TFolder, normalizePath, type App, type TAbstractFile } from "obsidian";
 import type { HubSettings, PageTemplate } from "./settings";
+import type { SwitchDef } from "./scripts/api";
+import { layoutSwitches } from "./layout/switches";
 
 export interface TreeNode {
   name: string;
@@ -91,6 +93,11 @@ export class Hub extends Events {
   // ---------- vault browser ----------
 
   /** Visibility of a path for players: the closest rule (itself, then its folders, then "/") wins. */
+  /** The session switches: the parts and elements of the tabs' layouts that the DM toggles. */
+  switches(): SwitchDef[] {
+    return layoutSwitches(this.settings.templates.flatMap((t) => t.rules.map((r) => r.layout)));
+  }
+
   isVisible(path: string): boolean {
     const rules = this.settings.vaultAccess;
     const parts = path.split("/");

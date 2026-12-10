@@ -3,6 +3,59 @@
  * layout editor, drawn by src/web/layout/render.ts). Shared by Obsidian and the phone.
  */
 
+import type { SwitchButton } from "../scripts/api";
+
+/**
+ * A part or element shown only while the DM turns it on (DM view → Session). Scripts read the
+ * switch as `hub.values[key]`: actions use it to check what players may do.
+ */
+/** Looks of a text set with the editor's format bar (inline styles on the phone). */
+export interface TextFormat {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  /** A CSS size: "0.85em", "1.25em", "18px". */
+  size?: string;
+  /** A CSS color: "#d04040". */
+  color?: string;
+  align?: "left" | "center" | "right";
+}
+
+/** A format as CSS declarations (empty: none). */
+export function formatCss(f: TextFormat | undefined): string {
+  if (!f) return "";
+  const out: string[] = [];
+  if (f.bold) out.push("font-weight:700");
+  if (f.italic) out.push("font-style:italic");
+  const lines = [f.underline && "underline", f.strike && "line-through"].filter(Boolean);
+  if (lines.length) out.push(`text-decoration:${lines.join(" ")}`);
+  if (f.size && /^[\d.]+(em|rem|px|%)$/.test(f.size)) out.push(`font-size:${f.size}`);
+  if (f.color && /^(#[0-9a-f]{3,8}|var\(--[\w-]+\)|[a-z]+)$/i.test(f.color)) out.push(`color:${f.color}`);
+  if (f.align) out.push(`text-align:${f.align}`);
+  return out.join(";");
+}
+
+export interface DmSwitch {
+  key: string;
+  /** In the DM view (default: the part's or element's name). */
+  label?: string;
+  desc?: string;
+  /** Buttons next to the switch in the DM view, each running an action as the DM. */
+  buttons?: SwitchButton[];
+  /** While it is on, the DM also picks notes (e.g. the open merchants): `hub.values[notes.key]` is their paths. */
+  notes?: {
+    key: string;
+    label?: string;
+    /** Only notes with a code block of this language. */
+    block?: string;
+    /** Only notes in this folder. */
+    folder?: string;
+    /** Shown on each ticked note; the action gets `{ note: path }`. */
+    buttons?: SwitchButton[];
+  };
+}
+
 export type ElementType =
   | "group"
   | "row"
@@ -39,6 +92,8 @@ export interface LayoutElement {
   style?: string;
   /** Field: players can change it (a statblock field is written back into the note). */
   editable?: boolean;
+  /** Text, field, button: bold, italic, size, color… (the editor's format bar). */
+  format?: TextFormat;
   /** Run once the element is drawn, with ctx.el, ctx.value, ctx.item, ctx.tap(fn), ctx.drag(data), ctx.drop({ accept, drop })… */
   script?: string;
   /** Script element: a .js file of the vault instead of `script`. */
@@ -71,6 +126,8 @@ export interface LayoutElement {
   open?: boolean;
   /** Note: hide statblocks in the tab's text. */
   hideStatblocks?: boolean;
+  /** Shown only while the DM turns it on (under the switch of the part or element around it). */
+  dmSwitch?: DmSwitch;
 }
 
 export type SourceKind = "none" | "statblock" | "action";
@@ -89,6 +146,8 @@ export interface LayoutPart {
   ownOnly?: boolean;
   /** Shown only when this expression is true. */
   when?: string;
+  /** Shown only while the DM turns it on. */
+  dmSwitch?: DmSwitch;
   /** Run first: what it returns is `ctx.part` for the elements' scripts (helpers, actions…). */
   setup?: string;
   /** CSS for the part's own classes. */

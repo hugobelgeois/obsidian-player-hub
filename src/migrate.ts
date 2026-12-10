@@ -2,10 +2,9 @@
  * Settings of older versions, carried over to this one. Before scripts, the plugin had built-in
  * modules (currencies, capacity, stats, equipment, inventory tabs, trade, bank, loot) and session
  * modes (town, bank, stashes): they become the kit's scripts, with a "config" library holding the
- * old values, and session switches.
+ * old values; the session's modes become the values of the example parts' DM switches.
  */
 import { configScript, type ConfigValues } from "./kit/configScript";
-import { DEFAULT_SWITCHES } from "./kit";
 import { examplePart } from "./kit/layouts";
 import { newElement, newId, type LayoutPart, type TabLayout } from "./layout/model";
 import { defaultSettings, type HubSettings } from "./settings";
@@ -70,6 +69,10 @@ const OLD_STARTERS: Record<string, string[]> = {
   places: ["b049d61b", "1c12cd24", "3a8a514e"],
 };
 
+/** The visual "Bank, stashes and shops" example part (elements, setup, CSS), by hash: now split in three. */
+const VISUAL_PLACES = ["f2d13585"];
+const PLACES_SPLIT = ["bank", "stashes", "shops"];
+
 /** `ui.itemSheet` and `ui.moneySheet` of an earlier version, made with `ui.sheet`, for parts that still use them. */
 const OLD_SHEETS = `// Sheets of an earlier version (items, coins), now made with ui.sheet.
 Object.assign(ctx.ui, {
@@ -101,18 +104,24 @@ const DATA_LINE = 'const data = ctx.editable ? await ctx.get("inventory") : null
  * `ctx.data` (the inventory) and `ctx.act({ type, ... })` are now `await ctx.get("inventory")` and
  * `ctx.call(type, args)`; `ui.itemSheet` / `ui.moneySheet` are defined with `ui.sheet`.
  */
-export function upgradePart(p: LayoutPart | OldPart): LayoutPart {
-  if ("elements" in p && Array.isArray(p.elements)) return p as LayoutPart;
+export function upgradePart(p: LayoutPart | OldPart): LayoutPart[] {
+  if ("elements" in p && Array.isArray(p.elements)) {
+    const part = p as LayoutPart;
+    // The visual "Bank, stashes and shops" example, unchanged: now three parts, each with its DM switch.
+    if (part.origin === "places" && VISUAL_PLACES.includes(codeHash(JSON.stringify({ e: part.elements, s: part.setup, c: part.css })))) return PLACES_SPLIT.map((id) => examplePart(id)!);
+    return [part];
+  }
   const old = p as OldPart;
   const bare = (old.code ?? "").startsWith(OLD_SHEETS) ? old.code.slice(OLD_SHEETS.length) : (old.code ?? "");
   // A starter that got the older sheets added is still a starter; so is any "show the text" part.
   const hash = codeHash(bare);
   const origin = old.origin && OLD_STARTERS[old.origin]?.includes(hash) ? old.origin : hash === codeHash("ctx.ui.text(ctx.el);") ? "text" : null;
   if (!old.file && origin) {
+    if (origin === "places") return PLACES_SPLIT.map((id) => examplePart(id)!);
     const ex = examplePart(origin);
-    if (ex) return ex;
+    if (ex) return [ex];
   }
-  return { id: old.id || newId(), name: old.name || "Script", source: "none", elements: [newElement("script", { script: upgradeCode(old.code ?? ""), file: old.file })] };
+  return [{ id: old.id || newId(), name: old.name || "Script", source: "none", elements: [newElement("script", { script: upgradeCode(old.code ?? ""), file: old.file })] }];
 }
 
 /** Script code of an earlier version brought up to date (see upgradePart). */
@@ -139,9 +148,9 @@ export function upgradeCode(src: string): string {
 function ruleLayout(layout: unknown, shared: Legacy["layouts"]): TabLayout | undefined {
   if (typeof layout === "string") {
     const l = shared?.find((x) => x.id === layout);
-    return l ? { parts: (l.parts ?? []).map(upgradePart) } : undefined;
+    return l ? { parts: (l.parts ?? []).flatMap(upgradePart) } : undefined;
   }
-  if (layout && typeof layout === "object" && Array.isArray((layout as TabLayout).parts)) return { parts: (layout as TabLayout).parts.map(upgradePart) };
+  if (layout && typeof layout === "object" && Array.isArray((layout as TabLayout).parts)) return { parts: (layout as TabLayout).parts.flatMap(upgradePart) };
   return undefined;
 }
 
@@ -185,6 +194,8 @@ export function loadSettings(saved: unknown): HubSettings {
     autoStartServer: s.autoStartServer ?? d.autoStartServer,
     sessionTabOnStart: s.sessionTabOnStart ?? d.sessionTabOnStart,
     diceInText: s.diceInText ?? d.diceInText,
+    globalCss: s.globalCss ?? d.globalCss,
+    developer: s.developer ?? d.developer,
     templates: s.templates ?? [],
     vaultAccess: s.vaultAccess ?? {},
     devices: s.devices ?? {},
@@ -203,7 +214,6 @@ export function loadSettings(saved: unknown): HubSettings {
   if (s.scripts) {
     // This version.
     out.scripts = { libs: s.scripts.libs ?? [], actions: s.scripts.actions ?? [], blocks: s.scripts.blocks ?? [] };
-    out.switches = s.switches ?? d.switches;
     out.session = { activePlayers: s.session?.activePlayers ?? [], values: s.session?.values ?? {} };
     return out;
   }
@@ -212,29 +222,21 @@ export function loadSettings(saved: unknown): HubSettings {
   const on = new Set(s.modules ?? ALL_MODULES);
   const config = out.scripts.libs.find((x) => x.id === "config");
   if (config) config.code = oldConfig(s);
-  let switches = structuredClone(DEFAULT_SWITCHES);
-  if (!on.has("trade")) {
-    switches = switches.filter((x) => !["town", "merchants", "haggle"].includes(x.key));
-    for (const x of switches) if (x.parent === "town") delete x.parent;
-  }
-  if (!on.has("bank")) switches = switches.filter((x) => x.key !== "bank");
-  out.switches = switches;
   const old = (s.session ?? {}) as NonNullable<Legacy["session"]>;
   const modes = old.modes ?? [];
   out.session = {
     activePlayers: old.activePlayers ?? [],
     values: {},
   };
-  const values: Record<string, unknown> = {
-    town: modes.includes("town"),
+  // The switches of the example parts (Shops, Bank, Stashes); a module that was off stays off.
+  out.session.values = {
+    town: on.has("trade") && modes.includes("town"),
     merchants: old.merchants ?? [],
-    haggle: !!old.haggle,
-    bank: modes.includes("bank"),
+    haggle: on.has("trade") && !!old.haggle,
+    bank: on.has("bank") && modes.includes("bank"),
     stash: modes.includes("stash"),
     stashes: old.stashes ?? [],
   };
-  // Only the switches kept (a module that was off has none).
-  for (const sw of switches) if (sw.key in values) out.session.values[sw.key] = values[sw.key];
   out.state = { ...out.state, shops: old.shops ?? {}, haggled: old.haggled ?? {} };
   return out;
 }

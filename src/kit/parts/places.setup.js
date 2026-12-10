@@ -1,4 +1,4 @@
-// Bank, stashes and shops: what its elements read and their scripts use (ctx.part.…).
+// Bank, stashes and shops (one setup for the three parts): what their elements read and their scripts use (ctx.part.…).
 // ctx.data is what the "inventory" action returns (on the player's own note).
 const { ui } = ctx;
 const data = ctx.data;
@@ -62,6 +62,9 @@ function selectStock(shop, it) {
 
 return {
   places,
+
+  /** The places of one kind (bank, stash, shop): what a part lists. */
+  of: (kind) => places.filter((p) => p.kind === kind),
 
   /** The items of a place: stored ones, or a shop's stock. */
   items: (place) => (place.stored ? place.stored.items : place.shop.stock),

@@ -479,3 +479,11 @@
 .phle-code-setting { border-bottom: 0; }
 .phle-code { width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-smaller); margin-bottom: 8px; }
 .phle-error { color: var(--text-error); padding: 8px; }
+.phle-format { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.phle-format-btn { padding: 4px 6px; height: auto; box-shadow: none; }
+.phle-format-btn.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
+.phle-format-btn svg { width: 14px; height: 14px; }
+.phle-format-size { height: auto; padding: 2px 22px 2px 6px; }
+.phle-format-color { width: 28px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.phle-format-color.is-unset { opacity: 0.4; }
+.phle-format-setting .setting-item-control { flex: 1 1 auto; }

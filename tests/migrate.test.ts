@@ -6,12 +6,18 @@ import { Scripts } from "../src/scripts/runtime";
 import { Pages } from "../src/pages/registry";
 import { loadSettings, upgradeCode, upgradePart, type OldPart } from "../src/migrate";
 import { newTemplate, type LayoutPart } from "../src/settings";
-import { examplePart } from "../src/kit/layouts";
+import { defaultTabLayout, examplePart } from "../src/kit/layouts";
+import { layoutSwitches } from "../src/layout/switches";
 import { newElement } from "../src/layout/model";
 
 const fixture = (name: string) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 /** The script of a part made of one Script element. */
 const scriptOf = (p: LayoutPart) => p.elements[0].script ?? "";
+/** The one part an upgrade gave. */
+const one = (parts: LayoutPart[]) => {
+  expect(parts).toHaveLength(1);
+  return parts[0];
+};
 /** A part is this example (ids aside). */
 const isExample = (p: LayoutPart, id: string) => {
   expect(p.origin).toBe(id);
@@ -77,7 +83,17 @@ describe("settings of the version with modules", () => {
     expect(s.scripts.libs.map((d) => d.name)).toContain("config");
     expect(s.scripts.actions.map((d) => d.name)).toEqual(expect.arrayContaining(["inventory", "move", "pay", "buy", "sell", "grant"]));
     expect(s.scripts.blocks.flatMap(langsOf)).toEqual(expect.arrayContaining(["inventory", "bank", "stash", "merchant", "loot"]));
-    expect(s.switches.map((x) => x.key)).toEqual(["town", "merchants", "haggle", "bank", "stash", "stashes"]);
+    expect("switches" in s).toBe(false);
+  });
+  it("the example parts make the session switches", () => {
+    expect(layoutSwitches([defaultTabLayout("inventory")]).map((x) => [x.key, x.kind, x.parent])).toEqual([
+      ["bank", "toggle", undefined],
+      ["stash", "toggle", undefined],
+      ["stashes", "notes", "stash"],
+      ["town", "toggle", undefined],
+      ["merchants", "notes", "town"],
+      ["haggle", "toggle", "town"],
+    ]);
   });
   it("every script of the kit loads", () => {
     const s = start(null);
@@ -87,7 +103,7 @@ describe("settings of the version with modules", () => {
   });
   it("switches under a toggle that is off read as off", async () => {
     const { sessionValues } = await import("../src/scripts/runtime");
-    const sw = loadSettings(null).switches;
+    const sw = layoutSwitches([defaultTabLayout("inventory")]);
     expect(sessionValues(sw, { town: false, merchants: ["m.md"], haggle: true, stash: true, stashes: ["s.md"] })).toMatchObject({
       town: false,
       merchants: [],
@@ -99,7 +115,7 @@ describe("settings of the version with modules", () => {
   });
   it("without modules: no money, no limit, no bank, no tabs", async () => {
     const s = start(OLD([]));
-    expect(s.settings.switches.map((x) => x.key)).toEqual(["stash", "stashes"]);
+    expect(s.settings.session.values).toMatchObject({ town: false, bank: false, haggle: false });
     const inv = await inventory(s);
     expect(inv.money).toBe(false);
     expect(inv.me.purse).toBe("");
@@ -125,14 +141,15 @@ describe("settings of the version with modules", () => {
     const saved = OLD(["currencies", "bank"]);
     saved.session.modes = ["bank"];
     const s = start(saved);
-    expect(s.settings.switches.find((x) => x.key === "bank")?.parent).toBeUndefined();
+    expect(s.settings.session.values).toMatchObject({ town: false, bank: true });
     expect((await inventory(s)).bank?.purse).toBe("7 gp");
   });
   it("settings of this version are kept as they are", () => {
     const once = loadSettings(OLD([]));
-    once.switches = [{ key: "x", label: "X", kind: "toggle" }];
+    once.session.values = { x: true, merchants: ["m.md"] };
     const again = loadSettings(JSON.parse(JSON.stringify(once)));
-    expect(again.switches).toEqual(once.switches);
+    expect(again.session.values).toEqual(once.session.values);
+    expect(again.templates).toEqual(once.templates);
     expect(again.scripts).toEqual(once.scripts);
   });
 });
@@ -142,7 +159,8 @@ describe("parts of the versions where a part was a script", () => {
     const s = loadSettings(OLD([]));
     const [top, inv] = s.templates[0].rules;
     expect(top.layout?.parts.map((p) => p.origin)).toEqual(["text"]);
-    expect(inv.layout?.parts.map((p) => p.origin)).toEqual(["equipment", "bag", "places"]);
+    // "Bank, stashes and shops" is now three parts.
+    expect(inv.layout?.parts.map((p) => p.origin)).toEqual(["equipment", "bag", "bank", "stashes", "shops"]);
     for (const p of inv.layout!.parts) isExample(p, p.origin!);
     expect("label" in inv).toBe(false);
     expect("layouts" in s).toBe(false);
@@ -152,16 +170,30 @@ describe("parts of the versions where a part was a script", () => {
   it("an unchanged example of any earlier version becomes the visual one", () => {
     // Its comments may differ (they changed between versions).
     const old = fixture("old-bag.js").replace(/^\/\/ Bag:.*$/m, "// My bag");
-    isExample(upgradePart({ id: "b", name: "Bag", code: old, origin: "bag" }), "bag");
-    isExample(upgradePart({ id: "b", name: "Bag", code: fixture("prev-bag.js"), origin: "bag" }), "bag");
+    isExample(one(upgradePart({ id: "b", name: "Bag", code: old, origin: "bag" })), "bag");
+    isExample(one(upgradePart({ id: "b", name: "Bag", code: fixture("prev-bag.js"), origin: "bag" })), "bag");
     // With the older sheets added to it, it is still the example.
     const shim = upgradeCode("ui.itemSheet(").replace("ui.itemSheet(", "");
-    isExample(upgradePart({ id: "b", name: "Bag", code: shim + fixture("prev-bag.js"), origin: "bag" }), "bag");
-    for (const id of ["equipment", "places"]) isExample(upgradePart({ id, name: id, code: fixture(`script-${id}.js`), origin: id }), id);
+    isExample(one(upgradePart({ id: "b", name: "Bag", code: shim + fixture("prev-bag.js"), origin: "bag" })), "bag");
+    isExample(one(upgradePart({ id: "e", name: "e", code: fixture("script-equipment.js"), origin: "equipment" })), "equipment");
+    const places = upgradePart({ id: "p", name: "p", code: fixture("script-places.js"), origin: "places" });
+    expect(places.map((p) => p.origin)).toEqual(["bank", "stashes", "shops"]);
+    for (const p of places) isExample(p, p.origin!);
+  });
+  it("the visual \"Bank, stashes and shops\" example becomes Bank, Stashes and Shops; changed, it stays", () => {
+    const saved = JSON.parse(fixture("visual-places.json")) as LayoutPart;
+    const parts = upgradePart(saved);
+    expect(parts.map((p) => [p.origin, p.dmSwitch?.key])).toEqual([
+      ["bank", "bank"],
+      ["stashes", "stash"],
+      ["shops", "town"],
+    ]);
+    const mine = { ...saved, css: "x" };
+    expect(upgradePart(mine)).toEqual([mine]);
   });
   it("a changed part becomes a Script element, reading the inventory action and running actions by name", () => {
     const code = 'const { h, data } = ctx;\nif (!data) return;\nctx.act({ type: "money", from: data.me.loc, to: data.bank.loc, amount: "1 gp" });\n';
-    const p = upgradePart({ id: "x", name: "Mine", code, origin: "bag" });
+    const p = one(upgradePart({ id: "x", name: "Mine", code, origin: "bag" }));
     expect(p.name).toBe("Mine");
     expect(p.elements.map((e) => e.type)).toEqual(["script"]);
     const out = scriptOf(p);
@@ -178,8 +210,8 @@ describe("parts of the versions where a part was a script", () => {
       'ui.itemSheet({ item: { name: "Rope", qty: 3 }, actions: [{ label: "Drop", withQty: true, run: (q) => ctx.dropped.push(q) }] });',
       'ui.moneySheet({ title: "Coins", available: "5 gp", currencies: ["sp", "gp"], targets: [{ label: "Give", run: (a) => ctx.dropped.push(a) }] });',
     ].join("\n");
-    const p = upgradePart({ id: "x", name: "Mine", code, origin: "bag" });
-    expect(upgradePart(p)).toBe(p);
+    const p = one(upgradePart({ id: "x", name: "Mine", code, origin: "bag" }));
+    expect(one(upgradePart(p))).toBe(p);
     const sheets: { title: string; inputs: unknown[]; actions: { run: (v: unknown) => unknown }[] }[] = [];
     const ctx = { ui: { sheet: (o: (typeof sheets)[0]) => sheets.push(o) }, dropped: [] as unknown[] };
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
@@ -191,10 +223,10 @@ describe("parts of the versions where a part was a script", () => {
     expect(ctx.dropped).toEqual([2, "4 sp"]);
   });
   it("a part from a vault file keeps its file; visual parts are left alone", () => {
-    const f = upgradePart({ id: "f", name: "F", code: "", file: "Scripts/part.js" } as OldPart);
+    const f = one(upgradePart({ id: "f", name: "F", code: "", file: "Scripts/part.js" } as OldPart));
     expect(f.elements[0]).toMatchObject({ type: "script", file: "Scripts/part.js" });
     const v = examplePart("bag")!;
-    expect(upgradePart(v)).toBe(v);
+    expect(one(upgradePart(v))).toBe(v);
   });
 });
 

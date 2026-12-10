@@ -196,12 +196,12 @@ export class DmView extends ItemView {
     }
   }
 
-  /** The session switches (Settings → Session switches): scripts read their values. */
+  /** The session switches (parts and elements of tab layouts toggleable by the DM): scripts read their values. */
   private drawSwitches(el: HTMLElement) {
     el.createEl("h4", { text: "Session" });
-    const all = this.hub.settings.switches;
+    const all = this.hub.switches();
     if (!all.length) {
-      el.createDiv({ cls: "player-hub-muted", text: "No session switches. Add them in the plugin settings (Session switches)." });
+      el.createDiv({ cls: "player-hub-muted", text: "No session switches. In a tab's layout (Settings → Phone pages → Edit), set a part or element to \"Toggleable by the DM\"." });
       return;
     }
     const values = this.hub.settings.session.values;

@@ -42,7 +42,8 @@ const styles = new Map<string, { el: HTMLStyleElement; n: number }>();
 function addStyle(css: string): () => void {
   let s = styles.get(css);
   if (!s) {
-    const el = document.head.appendChild(document.createElement("style"));
+    // Before the DM's global CSS, so it wins.
+    const el = document.head.insertBefore(document.createElement("style"), document.getElementById("ph-global-css"));
     el.textContent = css;
     styles.set(css, (s = { el, n: 0 }));
   }

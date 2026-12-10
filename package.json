@@ -1,5 +1,5 @@
 {
-  "name": "player-hub",
+  "name": "obsidian-player-hub",
   "version": "0.1.0",
   "description": "Player companion for tabletop games: phone pages, inventories, loot tables, merchants, banks and stashes, saved to the vault.",
   "main": "main.js",

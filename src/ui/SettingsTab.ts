@@ -8,8 +8,8 @@ import { matchRule } from "../pages/tabs";
 import { normHeading } from "../vault/markdown";
 import { sortChildren, type Hub } from "../hub";
 import { langsOf, type Scripts, type ScriptKind } from "../scripts/runtime";
-import type { ScriptDef, SwitchDef } from "../scripts/api";
-import { ACTION_STARTERS, BLOCK_STARTERS, DEFAULT_SWITCHES, LIB_STARTERS, type Starter } from "../kit";
+import type { ScriptDef } from "../scripts/api";
+import { ACTION_STARTERS, BLOCK_STARTERS, LIB_STARTERS, type Starter } from "../kit";
 
 /** Code of a new empty script, by kind. */
 const EMPTY_SCRIPT: Record<ScriptKind, string> = {
@@ -75,8 +75,18 @@ export class HubSettingsTab extends PluginSettingTab {
       sum.createSpan({ cls: "player-hub-fold-desc", text: desc });
       return d.createDiv({ cls: "player-hub-fold-body" });
     };
+    new Setting(el)
+      .setName("Developer mode")
+      .setDesc("Shows the scripts and CSS: the Scripts settings, the phone's global CSS, and in the layout editor the setup scripts, CSS, element scripts and Script elements. Off, they are hidden but still run.")
+      .addToggle((t) =>
+        t.setValue(s.developer).onChange(async (v) => {
+          s.developer = v;
+          await this.hub.saveSettings();
+          this.display();
+        }),
+      );
     // General: notes, vault browser and server, one titled part each.
-    const general = fold("g:general", "General", "Notes, vault browser, phone, server");
+    const general = fold("g:general", "General", s.developer ? "Notes, vault browser, phone (global CSS), server" : "Notes, vault browser, phone, server");
     const part = (title: string, desc: string): HTMLElement => {
       new Setting(general).setName(title).setDesc(desc).setHeading();
       return general.createDiv();
@@ -108,6 +118,18 @@ export class HubSettingsTab extends PluginSettingTab {
           await this.hub.saveSettings();
         }),
       );
+    if (s.developer) {
+      new Setting(box)
+        .setName("Global CSS")
+        .setDesc("Added to every phone page, after the plugin's and the parts' CSS. Phones pick it up at once. Classes of elements: write them in an element's Style.")
+        .setClass("phle-code-setting");
+      const css = box.createEl("textarea", { cls: "player-hub-code phle-code", attr: { rows: "8", spellcheck: "false", placeholder: ".ph-card { border-radius: 16px; }" } });
+      css.value = s.globalCss;
+      css.oninput = () => {
+        s.globalCss = css.value;
+        this.saveSoon();
+      };
+    }
 
     box = part("Server", "Port, start, devices");
     new Setting(box)
@@ -142,8 +164,7 @@ export class HubSettingsTab extends PluginSettingTab {
         }),
       );
 
-    this.drawScripts(fold("g:scripts", "Scripts", "Libraries, actions and block views, run in Obsidian"));
-    this.drawSwitches(fold("g:switches", "Session switches", "What the DM opens during a session (DM view → Session)"));
+    if (s.developer) this.drawScripts(fold("g:scripts", "Scripts", "Libraries, actions and block views, run in Obsidian"));
 
     this.drawTemplates(el);
   }
@@ -354,6 +375,7 @@ export class HubSettingsTab extends PluginSettingTab {
         layout,
         others: others(title),
         actions: this.hub.settings.scripts.actions.map((a) => a.name).filter(Boolean),
+        developer: this.hub.settings.developer,
         onChange: () => {
           edit(title, (r) => (r.layout = layout));
           this.saveSoon();
@@ -465,7 +487,7 @@ export class HubSettingsTab extends PluginSettingTab {
   private drawScripts(el: HTMLElement) {
     el.createDiv({
       cls: "setting-item-description",
-      text: "Everything the game does is a script here; the plugin only runs them. Libraries are shared code (require(\"name\")). Actions run when a phone part calls them (ctx.call / ctx.get) and know which player asks. Block views draw code blocks in your notes. Each script gets `hub` (notes, players, session switches, log…). The ones shipped with the plugin are examples: change them, copy them, or delete them.",
+      text: "Everything the game does is a script here; the plugin only runs them. Libraries are shared code (require(\"name\")). Actions run when a phone part calls them (ctx.call / ctx.get) and know which player asks. Block views draw code blocks in your notes. Each script gets `hub` (notes, players, the DM's session switches as hub.values, log…). Session switches are set in a tab's layout: a part or element made \"Toggleable by the DM\". The ones shipped with the plugin are examples: change them, copy them, or delete them.",
     });
     const kinds: { kind: ScriptKind; title: string; desc: string; starters: Starter[]; nameHelp: string }[] = [
       { kind: "libs", title: "Libraries", desc: "Shared code, loaded with require(\"name\").", starters: LIB_STARTERS, nameHelp: "The name require() uses." },
@@ -579,140 +601,6 @@ export class HubSettingsTab extends PluginSettingTab {
       });
     };
     draw();
-  }
-
-  /** The switches of the DM view's Session tab; scripts read their values (hub.values). */
-  private drawSwitches(el: HTMLElement) {
-    const s = this.hub.settings;
-    const changed = async (redraw = false) => {
-      await this.hub.saveSettings();
-      this.hub.trigger("session");
-      if (redraw) this.display();
-    };
-    el.createDiv({
-      cls: "setting-item-description",
-      text: "Switches the DM sets during a session (DM view → Session). Scripts read them as hub.values[key]: a toggle is true or false, a notes switch is a list of note paths, a text switch is text. A switch under a toggle is shown inside it, and reads as off while that toggle is off.",
-    });
-    s.switches.forEach((sw, i) => {
-      const body = this.card(el, "player-hub-part", `switch:${i}:${sw.key}`, sw.label || sw.key || "(unnamed)", `${sw.kind}${sw.parent ? ` · under ${sw.parent}` : ""} · hub.values.${sw.key}`);
-      new Setting(body)
-        .setName("Key")
-        .setDesc("What scripts read: hub.values[key].")
-        .addText((x) =>
-          x.setValue(sw.key).onChange((v) => {
-            sw.key = v.trim();
-            this.saveSoon();
-          }),
-        )
-        .addExtraButton((b) =>
-          b
-            .setIcon("arrow-up")
-            .setTooltip("Move up")
-            .setDisabled(i === 0)
-            .onClick(async () => {
-              [s.switches[i - 1], s.switches[i]] = [s.switches[i], s.switches[i - 1]];
-              await changed(true);
-            }),
-        )
-        .addExtraButton((b) =>
-          b
-            .setIcon("trash")
-            .setTooltip("Delete this switch")
-            .onClick(async () => {
-              s.switches.splice(i, 1);
-              await changed(true);
-            }),
-        );
-      new Setting(body).setName("Label").addText((x) =>
-        x.setValue(sw.label).onChange((v) => {
-          sw.label = v;
-          this.saveSoon();
-        }),
-      );
-      new Setting(body).setName("Description").addText((x) =>
-        x.setValue(sw.desc ?? "").onChange((v) => {
-          sw.desc = v.trim() || undefined;
-          this.saveSoon();
-        }),
-      );
-      new Setting(body).setName("Kind").addDropdown((d) =>
-        d
-          .addOptions({ toggle: "On / off", notes: "Notes to pick", text: "Text" })
-          .setValue(sw.kind)
-          .onChange(async (v) => {
-            sw.kind = v as SwitchDef["kind"];
-            await changed(true);
-          }),
-      );
-      new Setting(body)
-        .setName("Under")
-        .setDesc("Shown inside this toggle, and off while it is off.")
-        .addDropdown((d) => {
-          d.addOption("", "— top level —");
-          for (const o of s.switches) if (o !== sw && o.kind === "toggle" && o.key) d.addOption(o.key, o.label || o.key);
-          d.setValue(sw.parent ?? "").onChange(async (v) => {
-            sw.parent = v || undefined;
-            await changed();
-          });
-        });
-      if (sw.kind === "notes") {
-        new Setting(body)
-          .setName("Notes with a block")
-          .setDesc("Only notes holding a code block of this language (empty: any note).")
-          .addText((x) =>
-            x.setValue(sw.block ?? "").onChange((v) => {
-              sw.block = v.trim() || undefined;
-              this.saveSoon();
-            }),
-          );
-        new Setting(body)
-          .setName("In folder")
-          .setDesc("Only notes of this folder (empty: the whole vault).")
-          .addText((x) =>
-            x.setValue(sw.folder ?? "").onChange((v) => {
-              sw.folder = v.trim() ? normalizePath(v.trim()) : undefined;
-              this.saveSoon();
-            }),
-          );
-      }
-      new Setting(body)
-        .setName("Buttons")
-        .setDesc('Buttons next to the switch, each running an action as the DM. One per line: icon | tooltip | action | args as JSON (optional), e.g. refresh-cw | Restock | restock. On notes, the action also gets { note }.')
-        .addTextArea((x) => {
-          x.setValue((sw.buttons ?? []).map((b) => [b.icon, b.tip, b.action, b.args ? JSON.stringify(b.args) : ""].join(" | ").replace(/ \| $/, "")).join("\n")).onChange((v) => {
-            const out: NonNullable<SwitchDef["buttons"]> = [];
-            let bad = false;
-            for (const line of v.split("\n").map((l) => l.trim()).filter(Boolean)) {
-              const [icon, tip, action, ...rest] = line.split("|").map((p) => p.trim());
-              let args: Record<string, unknown> | undefined;
-              try {
-                args = rest.join("|").trim() ? (JSON.parse(rest.join("|")) as Record<string, unknown>) : undefined;
-              } catch {
-                bad = true;
-              }
-              if (action) out.push({ icon: icon ?? "", tip: tip ?? action, action, ...(args ? { args } : {}) });
-            }
-            x.inputEl.toggleClass("player-hub-invalid", bad);
-            sw.buttons = out.length ? out : undefined;
-            this.saveSoon();
-          });
-          x.inputEl.rows = 2;
-        });
-    });
-    new Setting(el)
-      .addButton((b) =>
-        b.setButtonText("Add a switch").onClick(async () => {
-          s.switches.push({ key: `switch${s.switches.length + 1}`, label: "New switch", kind: "toggle" });
-          this.openSections.add(`switch:${s.switches.length - 1}:switch${s.switches.length}`);
-          await changed(true);
-        }),
-      )
-      .addButton((b) =>
-        b.setButtonText("Add the examples' switches").onClick(async () => {
-          for (const d of DEFAULT_SWITCHES) if (!s.switches.some((x) => x.key === d.key)) s.switches.push(structuredClone(d));
-          await changed(true);
-        }),
-      );
   }
 
   private expanded = new Set<string>();

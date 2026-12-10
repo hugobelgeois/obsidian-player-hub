@@ -238,7 +238,7 @@ export class Scripts {
       active: () => hub.activeCharacters(),
       name: (path) => hub.characterName(path),
       get values() {
-        return sessionValues(hub.settings.switches, hub.settings.session.values);
+        return sessionValues(hub.switches(), hub.settings.session.values);
       },
       async setValue(key, value) {
         hub.settings.session.values[key] = value;

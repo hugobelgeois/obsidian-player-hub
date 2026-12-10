@@ -11,6 +11,8 @@ import {
   findParent,
   newElement,
   newPart,
+  type DmSwitch,
+  type TextFormat,
   type ElementType,
   type LayoutElement,
   type LayoutPart,
@@ -18,6 +20,8 @@ import {
 } from "../layout/model";
 import { fieldElement, fsFields, fsToElements, type FsLayout } from "../layout/fantasy";
 import { PART_EXAMPLES, examplePart } from "../kit/layouts";
+import { layoutSwitches } from "../layout/switches";
+import type { SwitchButton } from "../scripts/api";
 
 export interface LayoutEditorOptions {
   /** Shown in the title: the page and the tab. */
@@ -27,6 +31,8 @@ export interface LayoutEditorOptions {
   others: { label: string; layout: TabLayout }[];
   /** Names of the actions (Settings → Scripts → Actions), for action sources. */
   actions: string[];
+  /** Developer mode: shows setup scripts, CSS, element scripts and Script elements. */
+  developer?: boolean;
   /** Called after every change (the caller saves). */
   onChange: () => void;
   /** Called when the editor closes. */
@@ -34,6 +40,9 @@ export interface LayoutEditorOptions {
 }
 
 type Selection = { part: LayoutPart; el: LayoutElement | null } | null;
+
+/** What Ctrl+C copied: an element or a whole part, kept across editors (paste into another tab's layout). */
+let copied: { els: LayoutElement[]; from: string[] } | { part: LayoutPart; from: string } | null = null;
 
 /** Help shown under the script fields. */
 const ELEMENT_SCRIPT_HELP =
@@ -44,6 +53,13 @@ const EXPR_HELP = "JavaScript: a statblock field (hp, stats[0]), a name of the a
 
 export class LayoutEditor extends Modal {
   private sel: Selection = null;
+  /** Elements selected with Shift/Ctrl+click, in tree order; used while it holds the selected element. */
+  private picked: LayoutElement[] = [];
+  /** Where a Shift+click range starts. */
+  private anchor: LayoutElement | null = null;
+  /** Layouts before the last deletes and pastes, for Ctrl+Z; and those Ctrl+Z left, for Ctrl+Y. */
+  private undo: LayoutPart[][] = [];
+  private redo: LayoutPart[][] = [];
   private fsLayouts: FsLayout[] = [];
   private treeEl!: HTMLElement;
   private paletteEl!: HTMLElement;
@@ -63,6 +79,8 @@ export class LayoutEditor extends Modal {
     this.treeEl = main.createDiv({ cls: "phle-tree" });
     this.inspectorEl = main.createDiv({ cls: "phle-inspector" });
     if (this.o.layout.parts[0]) this.sel = { part: this.o.layout.parts[0], el: null };
+    // On the document: clicking a row doesn't focus anything inside the modal.
+    activeDocument.addEventListener("keydown", this.onKey, true);
     this.drawAll();
     // Then the Fantasy Statblocks layouts (their fields in the palette).
     try {
@@ -74,7 +92,30 @@ export class LayoutEditor extends Modal {
     this.drawAll();
   }
 
+  /** Ctrl/Cmd+C, Ctrl/Cmd+V: copy and paste the selected element or part (not while typing in a field). */
+  private onKey = (ev: KeyboardEvent) => {
+    const t = ev.target as HTMLElement | null;
+    if (t?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+    const mod = ev.ctrlKey || ev.metaKey;
+    let done = false;
+    if (!mod && !ev.altKey && (ev.key === "Delete" || ev.key === "Backspace")) done = this.deleteSelected();
+    else if (mod && !ev.altKey) {
+      const key = ev.key.toLowerCase();
+      // Ctrl+Shift+Z redoes too (as on a Mac).
+      if (ev.shiftKey) done = key === "z" && this.undoLast(false);
+      else if (key === "c" && !activeWindow.getSelection()?.toString()) done = this.copy();
+      else if (key === "v") done = this.paste();
+      else if (key === "z") done = this.undoLast();
+      else if (key === "y") done = this.undoLast(false);
+    }
+    if (done) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  };
+
   onClose() {
+    activeDocument.removeEventListener("keydown", this.onKey, true);
     this.contentEl.empty();
     this.o.onDone?.();
   }
@@ -111,7 +152,108 @@ export class LayoutEditor extends Modal {
 
   private select(s: Selection) {
     this.sel = s;
+    this.picked = [];
+    this.anchor = s?.el ?? null;
     this.drawAll();
+  }
+
+  /** Every element of the layout, in tree order, with its part. */
+  private ordered(): { part: LayoutPart; e: LayoutElement }[] {
+    return this.parts.flatMap((part) => [...allElements(part.elements)].map((e) => ({ part, e })));
+  }
+
+  /** The selected elements: the Shift/Ctrl+click selection, or the one selected element. */
+  private selected(): LayoutElement[] {
+    const el = this.sel?.el;
+    if (!el) return [];
+    return this.picked.includes(el) ? this.picked : [el];
+  }
+
+  /** A click on a row: alone, with Shift (a range from the last click), or with Ctrl/Cmd (add or take out). */
+  private clickRow(ev: MouseEvent, part: LayoutPart, e: LayoutElement) {
+    const order = this.ordered();
+    const sort = (list: LayoutElement[]) => order.map((x) => x.e).filter((x) => list.includes(x));
+    if (ev.shiftKey && this.anchor) {
+      const a = order.findIndex((x) => x.e === this.anchor);
+      const b = order.findIndex((x) => x.e === e);
+      if (a >= 0 && b >= 0) {
+        const range = order.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.e);
+        this.picked = sort([...(ev.ctrlKey || ev.metaKey ? this.selected() : []), ...range].filter((x, i, l) => l.indexOf(x) === i));
+        this.sel = { part, el: e };
+        this.drawAll();
+        return;
+      }
+    }
+    if (ev.ctrlKey || ev.metaKey) {
+      const cur = this.selected();
+      const next = cur.includes(e) ? cur.filter((x) => x !== e) : sort([...cur, e]);
+      this.anchor = e;
+      if (!next.length) this.sel = { part, el: null };
+      else {
+        const main = next.includes(e) ? e : next[next.length - 1];
+        this.sel = { part: order.find((x) => x.e === main)!.part, el: main };
+      }
+      this.picked = next;
+      this.drawAll();
+      return;
+    }
+    this.select({ part, el: e });
+  }
+
+  /** Deletes a part (with its elements); the one after it gets selected. */
+  private deletePart(part: LayoutPart): boolean {
+    const i = this.parts.indexOf(part);
+    if (i < 0) return false;
+    this.remember();
+    this.parts.splice(i, 1);
+    const next = this.parts[Math.min(i, this.parts.length - 1)];
+    this.sel = next ? { part: next, el: null } : null;
+    this.picked = [];
+    new Notice(`Deleted the part "${part.name || "(unnamed)"}" (Ctrl+Z to undo)`, 2000);
+    this.changed("all");
+    return true;
+  }
+
+  /** Deletes the selected elements (with what is inside them), or the selected part. */
+  private deleteSelected(): boolean {
+    if (this.sel && !this.sel.el) return this.deletePart(this.sel.part);
+    const list = this.selected();
+    if (!list.length || !this.sel) return false;
+    this.remember();
+    const part = this.sel.part;
+    for (const e of list)
+      for (const p of this.parts) {
+        const at = findParent(p.elements, e.id);
+        if (at) {
+          at.list.splice(at.index, 1);
+          break;
+        }
+      }
+    this.sel = { part, el: null };
+    this.picked = [];
+    new Notice(`Deleted ${list.length} element${list.length > 1 ? "s" : ""} (Ctrl+Z to undo)`, 2000);
+    this.changed("all");
+    return true;
+  }
+
+  /** Keeps the layout as it is, for Ctrl+Z. */
+  private remember() {
+    this.undo.push(structuredClone(this.parts));
+    if (this.undo.length > 20) this.undo.shift();
+    this.redo = [];
+  }
+
+  /** Ctrl+Z (back) or Ctrl+Y (forward again). */
+  private undoLast(back = true): boolean {
+    const [from, to] = back ? [this.undo, this.redo] : [this.redo, this.undo];
+    const prev = from.pop();
+    if (!prev) return false;
+    to.push(structuredClone(this.parts));
+    this.parts.splice(0, this.parts.length, ...prev);
+    this.sel = this.parts[0] ? { part: this.parts[0], el: null } : null;
+    this.picked = [];
+    this.changed("all");
+    return true;
   }
 
   // ---------- palette ----------
@@ -123,6 +265,7 @@ export class LayoutEditor extends Modal {
     el.createDiv({ cls: "phle-hint", text: "Click to add to the selection, or drag into the tree." });
     const grid = el.createDiv({ cls: "phle-chips" });
     for (const [type, info] of Object.entries(ELEMENT_TYPES) as [ElementType, (typeof ELEMENT_TYPES)[ElementType]][]) {
+      if (type === "script" && !this.o.developer) continue;
       const chip = this.chip(grid, info.icon, info.name, info.desc, () => newElement(type, defaults(type)));
       chip.addClass("is-type");
     }
@@ -173,6 +316,59 @@ export class LayoutEditor extends Modal {
     this.changed("all");
   }
 
+  // ---------- copy and paste ----------
+
+  /** Copies the selected element (with what is inside), or the selected part. */
+  private copy(): boolean {
+    if (!this.sel) return false;
+    const { part, el } = this.sel;
+    if (!el) {
+      copied = { part: structuredClone(part), from: part.id };
+      new Notice(`Copied the part "${part.name || "(unnamed)"}"`, 1500);
+      return true;
+    }
+    // What is inside a selected element comes with it.
+    const list = this.selected();
+    const top = list.filter((e) => !list.some((o) => o !== e && [...allElements(o.children ?? [])].includes(e)));
+    copied = { els: top.map((e) => structuredClone(e)), from: top.map((e) => e.id) };
+    new Notice(top.length > 1 ? `Copied ${top.length} elements` : `Copied: ${ELEMENT_TYPES[el.type].name}${el.label ? ` "${el.label}"` : ""}`, 1500);
+    return true;
+  }
+
+  /**
+   * Pastes a copy: an element goes where Add puts one (into a selected container, after a selected
+   * element; after the element it was copied from); a part goes after the selected part.
+   */
+  private paste(): boolean {
+    if (!copied) return false;
+    this.remember();
+    if ("part" in copied) {
+      const p = clonePart(copied.part);
+      const i = this.sel ? this.parts.indexOf(this.sel.part) : -1;
+      this.parts.splice(i >= 0 ? i + 1 : this.parts.length, 0, p);
+      this.sel = { part: p, el: null };
+      this.changed("all");
+      return true;
+    }
+    const els = copied.els.map(cloneElement);
+    if (!els.length) return false;
+    const at = this.sel?.el;
+    const p = at && this.sel && copied.from.includes(at.id) ? findParent(this.sel.part.elements, at.id) : null;
+    if (p && this.sel) {
+      // Pasted on what was copied: next to it, not inside it.
+      p.list.splice(p.index + 1, 0, ...els);
+      this.sel = { part: this.sel.part, el: els[0] };
+    } else {
+      this.add(els[0]);
+      const q = this.sel ? findParent(this.sel.part.elements, els[0].id) : null;
+      if (q) q.list.splice(q.index + 1, 0, ...els.slice(1));
+    }
+    this.picked = els.length > 1 ? els : [];
+    this.anchor = els[0];
+    this.changed("all");
+    return true;
+  }
+
   // ---------- tree ----------
 
   private drawTree() {
@@ -185,6 +381,7 @@ export class LayoutEditor extends Modal {
       setIcon(head.createSpan({ cls: "phle-row-icon" }), part.source === "statblock" ? "scroll-text" : part.source === "action" ? "zap" : "square");
       head.createSpan({ cls: "phle-part-name", text: part.name || "(unnamed part)" });
       head.createSpan({ cls: "phle-row-desc", text: sourceText(part) });
+      if (part.dmSwitch?.key) setIcon(head.createSpan({ cls: "phle-row-marks", attr: { "aria-label": `Toggled by the DM (${part.dmSwitch.key})` } }), "toggle-right");
       const btns = head.createSpan({ cls: "phle-row-btns" });
       this.iconBtn(btns, "arrow-up", "Move up", i === 0, () => {
         [this.parts[i - 1], this.parts[i]] = [this.parts[i], this.parts[i - 1]];
@@ -208,18 +405,23 @@ export class LayoutEditor extends Modal {
 
   private drawRow(parent: HTMLElement, part: LayoutPart, e: LayoutElement, depth: number) {
     const info = ELEMENT_TYPES[e.type];
-    const row = parent.createDiv({ cls: "phle-row" + (this.sel?.el === e ? " is-selected" : ""), attr: { draggable: "true" } });
+    const row = parent.createDiv({ cls: "phle-row" + (this.selected().includes(e) ? " is-selected" : ""), attr: { draggable: "true" } });
     row.style.paddingLeft = `${8 + depth * 18}px`;
     setIcon(row.createSpan({ cls: "phle-row-icon" }), info.icon);
     row.createSpan({ cls: "phle-row-type", text: info.name });
     row.createSpan({ cls: "phle-row-desc", text: summary(e) });
     const marks = row.createSpan({ cls: "phle-row-marks" });
+    if (e.dmSwitch?.key) setIcon(marks.createSpan({ attr: { "aria-label": `Toggled by the DM (${e.dmSwitch.key})` } }), "toggle-right");
     if (e.when?.trim()) setIcon(marks.createSpan({ attr: { "aria-label": `Shown when ${e.when}` } }), "eye");
     if (e.editable) setIcon(marks.createSpan({ attr: { "aria-label": "Editable" } }), "pencil");
     if (e.script?.trim() || e.file) setIcon(marks.createSpan({ attr: { "aria-label": "Has a script" } }), "code");
     row.onclick = (ev) => {
       ev.stopPropagation();
-      this.select({ part, el: e });
+      this.clickRow(ev, part, e);
+    };
+    // Shift+click would select the text of the rows.
+    row.onmousedown = (ev) => {
+      if (ev.shiftKey) ev.preventDefault();
     };
     row.ondragstart = (ev) => {
       ev.stopPropagation();
@@ -342,6 +544,13 @@ export class LayoutEditor extends Modal {
       el.createDiv({ cls: "phle-hint", text: "Select a part or an element to change it." });
       return;
     }
+    const many = this.selected();
+    if (many.length > 1) {
+      el.createDiv({ cls: "phle-head", text: `${many.length} elements selected` });
+      el.createDiv({ cls: "phle-hint", text: "Shift+click selects a range, Ctrl+click adds or takes out one. Ctrl+C copies them, Delete removes them (Ctrl+Z undoes, Ctrl+Y redoes)." });
+      new Setting(el).addButton((b) => b.setButtonText("Copy").onClick(() => this.copy())).addButton((b) => b.setWarning().setButtonText("Delete").onClick(() => this.deleteSelected()));
+      return;
+    }
     if (this.sel.el) this.drawElementSettings(el, this.sel.part, this.sel.el);
     else this.drawPartSettings(el, this.sel.part);
   }
@@ -429,11 +638,7 @@ export class LayoutEditor extends Modal {
         b
           .setIcon("trash")
           .setTooltip("Delete this part")
-          .onClick(() => {
-            this.parts.splice(i, 1);
-            this.sel = this.parts[0] ? { part: this.parts[0], el: null } : null;
-            this.changed("all");
-          }),
+          .onClick(() => this.deletePart(part)),
       );
 
     new Setting(el)
@@ -491,10 +696,15 @@ export class LayoutEditor extends Modal {
             this.changed("tree");
           });
         });
-      this.text(el, "Arguments", "JSON, e.g. {\"page\": 2}. Empty: none.", () => part.args, (v) => (part.args = v.trim() || undefined), "{}");
+      if (this.o.developer) this.text(el, "Arguments", "JSON, e.g. {\"page\": 2}. Empty: none.", () => part.args, (v) => (part.args = v.trim() || undefined), "{}");
     }
     this.toggle(el, "Only on the player's own note", "Hidden on notes of other characters.", () => !!part.ownOnly, (v) => (part.ownOnly = v || undefined));
     this.text(el, "Show when", `Shown only when this is true. ${EXPR_HELP}`, () => part.when, (v) => (part.when = v.trim() || undefined));
+    this.visibility(el, part, true);
+    if (!this.o.developer) {
+      if (part.setup?.trim() || part.css?.trim()) el.createDiv({ cls: "phle-hint", text: "This part has a setup script or CSS: turn on Developer mode (Settings) to see them." });
+      return;
+    }
     this.code(el, "Setup script", SETUP_HELP, () => part.setup, (v) => (part.setup = v.trim() ? v : undefined), 10);
     this.code(el, "CSS", "Looks of the part's own classes (write them in the elements' Style).", () => part.css, (v) => (part.css = v.trim() ? v : undefined), 6);
   }
@@ -539,6 +749,7 @@ export class LayoutEditor extends Modal {
         b.setIcon("trash").setTooltip("Delete (with what is inside)").onClick(() => {
           const p = where();
           if (!p) return;
+          this.remember();
           p.list.splice(p.index, 1);
           this.sel = { part, el: null };
           this.changed("all");
@@ -546,7 +757,7 @@ export class LayoutEditor extends Modal {
       )
       .addDropdown((d) => {
         // Change the type, keeping what applies.
-        for (const [t, i] of Object.entries(ELEMENT_TYPES)) d.addOption(t, i.name);
+        for (const [t, i] of Object.entries(ELEMENT_TYPES)) if (t !== "script" || this.o.developer || e.type === "script") d.addOption(t, i.name);
         d.setValue(e.type).onChange((v) => {
           e.type = v as ElementType;
           if (ELEMENT_TYPES[e.type].container) e.children ??= [];
@@ -626,9 +837,11 @@ export class LayoutEditor extends Modal {
       this.text(el, "Next to the tabs", "Text at the right of the tabs (tab = the open one, null for All).", () => e.tabInfo, (v) => (e.tabInfo = v.trim() || undefined));
       this.text(el, "When empty", "Empty: nothing.", () => e.empty, (v) => (e.empty = v), "Empty");
     }
-    if (t === "script") this.text(el, "Vault file", "Optional: a .js file run instead of the script below.", () => e.file, (v) => (e.file = v.trim() || undefined), "Scripts/part.js");
+    if (t === "text" || t === "field" || t === "button") this.formatBar(el, e);
+    if (t === "script" && this.o.developer) this.text(el, "Vault file", "Optional: a .js file run instead of the script below.", () => e.file, (v) => (e.file = v.trim() || undefined), "Scripts/part.js");
 
     this.text(el, "Show when", `Shown only when this is true. ${EXPR_HELP}`, () => e.when, (v) => (e.when = v.trim() || undefined), "item.equipped");
+    this.visibility(el, e, false);
     this.text(
       el,
       "Style",
@@ -637,7 +850,148 @@ export class LayoutEditor extends Modal {
       (v) => (e.style = v.trim() || undefined),
       "card",
     );
+    if (!this.o.developer) {
+      if (e.script?.trim() || e.file) el.createDiv({ cls: "phle-hint", text: "This element has a script: turn on Developer mode (Settings) to see it." });
+      return;
+    }
     this.code(el, t === "script" ? "Script" : "Script (optional)", ELEMENT_SCRIPT_HELP, () => e.script, (v) => (e.script = v.trim() ? v : undefined), t === "script" ? 14 : 6);
+  }
+
+  /** Bold, italic, underline, strikethrough, size, color and alignment of a text, field or button. */
+  private formatBar(el: HTMLElement, e: LayoutElement) {
+    const setting = new Setting(el).setName("Format").setClass("phle-format-setting");
+    const bar = setting.controlEl.createDiv({ cls: "phle-format" });
+    const f = (): TextFormat => (e.format ??= {});
+    const tidy = () => {
+      const x = e.format;
+      if (x) for (const k of Object.keys(x) as (keyof TextFormat)[]) if (!x[k]) delete x[k];
+      if (x && !Object.keys(x).length) delete e.format;
+      this.changed("tree");
+      draw();
+    };
+    const draw = () => {
+      bar.empty();
+      const flag = (k: "bold" | "italic" | "underline" | "strike", icon: string, tip: string) => {
+        const b = bar.createEl("button", { cls: "phle-format-btn" + (e.format?.[k] ? " is-active" : ""), attr: { "aria-label": tip } });
+        setIcon(b, icon);
+        b.onclick = () => {
+          f()[k] = !e.format?.[k];
+          tidy();
+        };
+      };
+      flag("bold", "bold", "Bold");
+      flag("italic", "italic", "Italic");
+      flag("underline", "underline", "Underline");
+      flag("strike", "strikethrough", "Strikethrough");
+      for (const [a, icon] of [["left", "align-left"], ["center", "align-center"], ["right", "align-right"]] as const) {
+        const b = bar.createEl("button", { cls: "phle-format-btn" + (e.format?.align === a ? " is-active" : ""), attr: { "aria-label": `Align ${a}` } });
+        setIcon(b, icon);
+        b.onclick = () => {
+          f().align = e.format?.align === a ? undefined : a;
+          tidy();
+        };
+      }
+      const size = bar.createEl("select", { cls: "dropdown phle-format-size", attr: { "aria-label": "Font size" } });
+      const sizes: [string, string][] = [["", "Size"], ["0.75em", "Tiny"], ["0.85em", "Small"], ["1.15em", "Large"], ["1.4em", "Larger"], ["1.8em", "Huge"], ["2.4em", "Giant"]];
+      const cur = e.format?.size ?? "";
+      if (cur && !sizes.some(([v]) => v === cur)) sizes.push([cur, cur]);
+      for (const [v, n] of sizes) size.createEl("option", { value: v, text: n });
+      size.value = cur;
+      size.onchange = () => {
+        f().size = size.value || undefined;
+        tidy();
+      };
+      const color = bar.createEl("input", { cls: "phle-format-color", attr: { type: "color", "aria-label": "Color" } });
+      color.value = /^#[0-9a-f]{6}$/i.test(e.format?.color ?? "") ? e.format!.color! : "#000000";
+      if (!e.format?.color) color.addClass("is-unset");
+      color.onchange = () => {
+        f().color = color.value;
+        tidy();
+      };
+      const clear = bar.createEl("button", { cls: "phle-format-btn", attr: { "aria-label": "Clear the format" } });
+      setIcon(clear, "eraser");
+      clear.onclick = () => {
+        delete e.format;
+        tidy();
+      };
+    };
+    draw();
+  }
+
+  /**
+   * Always visible, or toggleable by the DM: then a switch of the DM view (Session), and phones get
+   * it only while it is on. A part's switch can also have the DM pick notes (open merchants, stashes…).
+   */
+  private visibility(el: HTMLElement, owner: { dmSwitch?: DmSwitch }, isPart: boolean) {
+    const box = el.createDiv({ cls: "phle-visibility" });
+    const draw = () => {
+      box.empty();
+      const sw = owner.dmSwitch;
+      new Setting(box)
+        .setName("Visibility")
+        .setDesc(sw ? "A switch in the DM view (Session): phones get this only while it is on. Scripts read it as hub.values[key]." : "Shown whenever its Show when allows.")
+        .addDropdown((d) =>
+          d
+            .addOptions({ always: "Always visible", dm: "Toggleable by the DM" })
+            .setValue(sw ? "dm" : "always")
+            .onChange((v) => {
+              owner.dmSwitch = v === "dm" ? { key: newSwitchKey(this.parts, (owner as { name?: string; label?: string }).name ?? (owner as { label?: string }).label) } : undefined;
+              this.changed("tree");
+              draw();
+            }),
+        );
+      if (!sw) return;
+      this.text(box, "Switch key", "What scripts read: hub.values[key]. Parts and elements with the same key share one switch.", () => sw.key, (v) => (sw.key = v.trim()));
+      this.text(box, "Label in the DM view", "Empty: the name of this.", () => sw.label, (v) => (sw.label = v.trim() || undefined));
+      this.text(box, "Description", "", () => sw.desc, (v) => (sw.desc = v.trim() || undefined));
+      this.buttons(box, "Buttons", () => sw.buttons, (b) => (sw.buttons = b));
+      if (!isPart) return;
+      new Setting(box)
+        .setName("DM also picks notes")
+        .setDesc("Under the switch, the DM picks notes (e.g. the open merchants). Scripts read the list of paths as hub.values[notes key].")
+        .addToggle((t) =>
+          t.setValue(!!sw.notes).onChange((v) => {
+            sw.notes = v ? { key: `${sw.key}Notes`, label: "Open notes" } : undefined;
+            this.changed("tree");
+            draw();
+          }),
+        );
+      const n = sw.notes;
+      if (!n) return;
+      this.text(box, "Notes key", "hub.values[key] is the list of picked note paths.", () => n.key, (v) => (n.key = v.trim()));
+      this.text(box, "Notes label", "", () => n.label, (v) => (n.label = v.trim() || undefined));
+      this.text(box, "Notes with a block", "Only notes holding a code block of this language (empty: any note).", () => n.block, (v) => (n.block = v.trim() || undefined), "merchant");
+      this.text(box, "In folder", "Only notes of this folder (empty: the whole vault).", () => n.folder, (v) => (n.folder = v.trim() || undefined));
+      this.buttons(box, "Buttons on each note", () => n.buttons, (b) => (n.buttons = b));
+    };
+    draw();
+  }
+
+  /** Buttons next to a switch, each running an action as the DM: one per line, icon | tooltip | action | args as JSON. */
+  private buttons(el: HTMLElement, name: string, get: () => SwitchButton[] | undefined, set: (b: SwitchButton[] | undefined) => void) {
+    new Setting(el)
+      .setName(name)
+      .setDesc("Each runs an action as the DM. One per line: icon | tooltip | action | args as JSON (optional), e.g. refresh-cw | Restock | restock. On a note, the action also gets { note }.")
+      .addTextArea((x) => {
+        x.setValue((get() ?? []).map((b) => [b.icon, b.tip, b.action, b.args ? JSON.stringify(b.args) : ""].join(" | ").replace(/ \| $/, "")).join("\n")).onChange((v) => {
+          const out: SwitchButton[] = [];
+          let bad = false;
+          for (const line of v.split("\n").map((l) => l.trim()).filter(Boolean)) {
+            const [icon, tip, action, ...rest] = line.split("|").map((p) => p.trim());
+            let args: Record<string, unknown> | undefined;
+            try {
+              args = rest.join("|").trim() ? (JSON.parse(rest.join("|")) as Record<string, unknown>) : undefined;
+            } catch {
+              bad = true;
+            }
+            if (action) out.push({ icon: icon ?? "", tip: tip ?? action, action, ...(args ? { args } : {}) });
+          }
+          x.inputEl.toggleClass("player-hub-invalid", bad);
+          set(out.length ? out : undefined);
+          this.changed("none");
+        });
+        x.inputEl.rows = 2;
+      });
   }
 
   private number(el: HTMLElement, name: string, desc: string, get: () => number | undefined, set: (v: number | undefined) => void) {
@@ -718,4 +1072,19 @@ export async function fantasyLayouts(app: App): Promise<FsLayout[]> {
   }
   const seen = new Set<string>();
   return [...list(data.layouts), ...list(data.defaultLayouts)].filter((l) => l?.name && Array.isArray(l.blocks) && !seen.has(l.name) && !!seen.add(l.name));
+}
+
+/** A switch key not yet used in this layout, from a name ("Open shops" → openShops). */
+function newSwitchKey(parts: LayoutPart[], name?: string): string {
+  const base =
+    (name ?? "")
+      .replace(/\{[^}]*\}/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+(.)?/g, (_, c: string | undefined) => (c ? c.toUpperCase() : ""))
+      .replace(/^[^a-z]+/, "") || "switch";
+  const used = new Set(layoutSwitches([{ parts }]).map((x) => x.key));
+  let key = base;
+  for (let i = 2; used.has(key); i++) key = `${base}${i}`;
+  return key;
 }

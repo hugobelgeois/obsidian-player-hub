@@ -98,10 +98,8 @@ describe("moves and permissions", () => {
   it("bank only when open, with capacity and withdrawal fee", async () => {
     const toBank = { from: inv(A), to: { kind: "bank", path: A }, index: 0, key: "potion", qty: 3 };
     await expect(run("move", toBank, A)).rejects.toThrow(/bank is not open/);
-    // The bank switch is under the town: on its own it stays closed.
+    // The Bank part has its own switch (not under the town).
     values.bank = true;
-    await expect(run("move", toBank, A)).rejects.toThrow(/bank is not open/);
-    values.town = true;
     await run("move", toBank, A);
     expect(k.block(A, "bank").items).toEqual([{ name: "Potion", qty: 3 }]);
     // Withdraw 1 gp from the bank: 10% fee.

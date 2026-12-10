@@ -33,6 +33,8 @@ export interface Me {
   vault: boolean;
   /** Dice text in notes can be tapped. */
   diceInText: boolean;
+  /** The DM's CSS for every page (Settings → General → Phone). */
+  css?: string;
   theme: string;
 }
 

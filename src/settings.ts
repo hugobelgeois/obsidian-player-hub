@@ -1,5 +1,5 @@
-import type { ScriptDef, SwitchDef } from "./scripts/api";
-import { DEFAULT_SWITCHES, kitScripts } from "./kit";
+import type { ScriptDef } from "./scripts/api";
+import { kitScripts } from "./kit";
 import { defaultTabLayout } from "./kit/layouts";
 import type { TabLayout } from "./layout/model";
 
@@ -14,7 +14,7 @@ export interface Device {
 export interface SessionState {
   /** Characters playing this session. */
   activePlayers: string[];
-  /** Values of the session switches (DM view → Session), by key. */
+  /** Values of the session switches (DM view → Session; the switches come from the tab layouts), by key. */
   values: Record<string, unknown>;
 }
 
@@ -101,10 +101,12 @@ export interface HubSettings {
   sessionTabOnStart: boolean;
   /** Phone: dice text in notes ("1d8+5") can be tapped to roll it. */
   diceInText: boolean;
+  /** CSS added to every phone page (after the plugin's and the parts'). */
+  globalCss: string;
+  /** Shows the scripts and CSS fields (settings and layout editor); off, they are hidden but still run. */
+  developer: boolean;
   templates: PageTemplate[];
   scripts: ScriptSettings;
-  /** Switches of the DM view's Session tab. */
-  switches: SwitchDef[];
   /** Data scripts keep (hub.state). */
   state: Record<string, unknown>;
   /** Vault browser: path -> visible. A folder rule covers everything inside; the closest rule wins. "/" = whole vault. */
@@ -124,9 +126,10 @@ export function defaultSettings(): HubSettings {
     autoStartServer: false,
     sessionTabOnStart: false,
     diceInText: true,
+    globalCss: "",
+    developer: false,
     templates: [],
     scripts: kitScripts(),
-    switches: structuredClone(DEFAULT_SWITCHES),
     state: {},
     vaultAccess: {},
     devices: {},

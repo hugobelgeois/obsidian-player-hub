@@ -4,7 +4,7 @@
  * Uses only `h` and `ui` from `base` to make things, so tests can run it with a fake DOM.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { pathKeys, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { formatCss, pathKeys, type LayoutElement, type LayoutPart } from "../../layout/model";
 import { readStatblock, writeStatblock } from "../../layout/statblock";
 
 type H = (tag: string, props?: Record<string, unknown> | null, ...children: unknown[]) => HTMLElement;
@@ -174,12 +174,12 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         await drawList(e, node, scope, value);
         break;
       case "text":
-        node = h("div", { class: classes(e, scope, "ph-text"), text: fill(e.label, scope, onError) });
+        node = h("div", { class: classes(e, scope, "ph-text"), text: fill(e.label, scope, onError), style: formatCss(e.format) || undefined });
         break;
       case "field": {
         const set = e.editable ? setter(e) : null;
         if (empty(value) && e.fallback === undefined && !set) return;
-        node = h("div", { class: classes(e, scope, `ph-prop ph-prop-${e.display || "inline"}`) });
+        node = h("div", { class: classes(e, scope, `ph-prop ph-prop-${e.display || "inline"}`), style: formatCss(e.format) || undefined });
         const label = e.display === "value" ? "" : fill(e.label, scope, onError);
         if (label) node.append(h(e.display === "stacked" ? "div" : "span", { class: "ph-prop-label", text: label }));
         const v = h(e.display === "stacked" ? "div" : "span", { class: "ph-prop-value" + (set ? " ph-editable" : "") });
@@ -221,7 +221,7 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         node = h("span", { class: classes(e, scope, "ph-icon-el"), html: String(value) });
         break;
       case "button":
-        node = h("button", { class: classes(e, scope, "ph-btn"), text: fill(e.label, scope, onError) || "Button" });
+        node = h("button", { class: classes(e, scope, "ph-btn"), text: fill(e.label, scope, onError) || "Button", style: formatCss(e.format) || undefined });
         break;
       case "note":
         node = h("div", { class: classes(e, scope, e.hideStatblocks ? "ph-note ph-no-statblock" : "ph-note") });

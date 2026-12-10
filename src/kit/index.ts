@@ -3,7 +3,7 @@
  * a bank, stashes, merchants and loot tables). Nothing in the plugin depends on them: they are copied
  * into the settings, where the DM changes, replaces or deletes them.
  */
-import type { ScriptDef, SwitchDef } from "../scripts/api";
+import type { ScriptDef } from "../scripts/api";
 import { configScript } from "./configScript";
 
 import RULESET from "./lib/ruleset.ts?script";
@@ -89,30 +89,6 @@ export const BLOCK_STARTERS: Starter[] = [
   s("container", "inventory, bank, stash", "Inventory, bank and stash blocks: purse, capacity and items.", B_CONTAINER),
   s("merchant", "merchant", "Merchant blocks: stock and prices; opens and restocks the shop.", B_MERCHANT),
   s("loot", "loot", "Loot tables: chances, and rolling for the active players.", B_LOOT),
-];
-
-/** The session switches the kit's scripts read (DM view → Session). */
-export const DEFAULT_SWITCHES: SwitchDef[] = [
-  { key: "town", label: "Town", kind: "toggle", desc: "Players can trade with the open merchants." },
-  {
-    key: "merchants",
-    label: "Open merchants",
-    kind: "notes",
-    block: "merchant",
-    parent: "town",
-    buttons: [{ icon: "refresh-cw", tip: "Restock", action: "restock" }],
-  },
-  {
-    key: "haggle",
-    label: "Haggling",
-    kind: "toggle",
-    parent: "town",
-    desc: "Players may roll once per merchant for a better buyback rate.",
-    buttons: [{ icon: "rotate-ccw", tip: "Reset haggle results", action: "haggle", args: { reset: true } }],
-  },
-  { key: "bank", label: "Bank", kind: "toggle", parent: "town", desc: "Players can deposit and withdraw at their bank." },
-  { key: "stash", label: "Stashes", kind: "toggle", desc: "Players can use the open stashes they have access to." },
-  { key: "stashes", label: "Open stashes", kind: "notes", block: "stash", parent: "stash" },
 ];
 
 const toDef = (st: Starter): ScriptDef => ({ id: st.id, name: st.name, desc: st.desc, code: st.code, origin: st.id });

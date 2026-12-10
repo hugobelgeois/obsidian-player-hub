@@ -4,6 +4,8 @@ import { findBlocks, findSection, headings } from "../vault/markdown";
 import { dropLive, renderMarkdownToHtml, type LinkResolver, type RenderedHtml } from "../render/html";
 import type { PageTemplate } from "../settings";
 import { allElements, type LayoutPart } from "../layout/model";
+import { partsShown } from "../layout/switches";
+import { sessionValues } from "../scripts/runtime";
 import { planTabs, tabMarkdown, titlesIn, type TabPlan } from "./tabs";
 
 /** A note the phone can open as a page. */
@@ -158,7 +160,9 @@ export class Pages {
     else {
       const vault = this.hub.app.vault;
       const parts: PartView[] = [];
-      for (const p of layout.parts) {
+      // Parts and elements the DM toggles are sent only while their switch is on.
+      const values = sessionValues(this.hub.switches(), this.hub.settings.session.values);
+      for (const p of partsShown(layout.parts, values)) {
         const part = structuredClone(p);
         for (const e of allElements(part.elements ?? [])) {
           if (e.type !== "script" || !e.file) continue;
@@ -171,7 +175,7 @@ export class Pages {
       content = {
         kind: "layout",
         parts,
-        text: !parts.length ? null : md.trim() ? await render(own) : { html: "", css: "" },
+        text: !layout.parts.length ? null : md.trim() ? await render(own) : { html: "", css: "" },
         markdown: text.slice(cur.bodyStart, cur.bodyEnd),
         editable: own,
       };

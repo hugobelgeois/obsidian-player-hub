@@ -1,8 +1,8 @@
 // Draws visual parts (the examples, against the kit's actions, and statblock parts) with a tiny fake DOM.
 import { describe, expect, it } from "vitest";
 import { kitHub } from "./kit";
-import { examplePart } from "../src/kit/layouts";
-import { renderPart, type BaseCtx } from "../src/web/layout/render";
+import { examplePart, KIT_GLOBAL_CSS } from "../src/kit/layouts";
+import { renderPart, resetActionState, type BaseCtx } from "../src/web/layout/render";
 import { newElement, newPart, type LayoutPart } from "../src/layout/model";
 import { fieldElement, fsFields, fsToElements, type FsLayout } from "../src/layout/fantasy";
 import { readStatblock, writeStatblock } from "../src/layout/statblock";
@@ -138,14 +138,17 @@ items:
   // No stash or shop open: those parts show nothing.
   expect(out.stashes).toBe("");
   expect(out.shops).toBe("");
-  // Each part brings the CSS of its own classes.
+  // The equipment brings the CSS of its slots; the item lines' look is in the global CSS.
   expect(b.rec.styles.some((c) => c.includes(".ph-slot"))).toBe(true);
-  expect(b.rec.styles.some((c) => c.includes(".ph-itembtn"))).toBe(true);
+  expect(b.rec.styles.some((c) => c.includes(".ph-itembtn"))).toBe(false);
+  expect(KIT_GLOBAL_CSS).toContain(".ph-itembtn");
   // Drop targets: the bag, the slot, the bank.
   expect(b.rec.drops.length).toBe(3);
 
-  // An item's sheet asks how many, then moves them.
-  els.bag.find((e) => e.className.includes("ph-itembtn") && e.text().includes("Rope"))!.handlers.click();
+  // Tapping an item (a tap action calling the part's select) opens its sheet: it asks how many, then moves them.
+  const tap = (e: El) => (e.handlers.click as unknown as (ev: unknown) => void)({ stopPropagation() {} });
+  tap(els.bag.find((e) => e.className.includes("ph-itembtn") && e.text().includes("Rope"))!);
+  await new Promise((r) => setTimeout(r, 0));
   const item = b.rec.sheets.at(-1)!;
   expect(item.title).toBe("Rope");
   expect(item.inputs).toEqual([expect.objectContaining({ key: "qty", max: 2 })]);
@@ -153,7 +156,8 @@ items:
   expect(calls.at(-1)).toEqual(["move", expect.objectContaining({ qty: 2 })]);
 
   // The coins sheet: one field per currency, the amount built from them.
-  els.bag.find((e) => e.tag === "button" && e.textContent === "Coins…")!.handlers.click();
+  tap(els.bag.find((e) => e.tag === "button" && e.textContent === "Coins…")!);
+  await new Promise((r) => setTimeout(r, 0));
   const coins = b.rec.sheets.at(-1)!;
   expect(coins.inputs!.map((i) => i.key)).toEqual(["gp", "cp"]);
   const deposit = coins.actions!.find((a) => a.label === "Deposit in bank")!;
@@ -379,4 +383,125 @@ it("[[links]] in texts and table cells become tappable links, shown by their ali
     ["Places/Town#Market", "Market"],
   ]);
   expect(el.text().replace(/\s+/g, " ")).toContain("See Market .");
+});
+
+describe("element actions", () => {
+  const ev = { stopPropagation() {}, preventDefault() {}, clientX: 0, clientY: 0, pointerType: "mouse" };
+  const fire = (el: El, kind: string, extra: object = {}) => (el.handlers[kind] as unknown as (e: unknown) => void)({ ...ev, ...extra });
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("shows, hides and toggles another element; hidden at first; kept on redraw", async () => {
+    resetActionState();
+    const details = newElement("text", { label: "Details", startHidden: true });
+    const btn = newElement("button", { label: "More", actions: [{ id: "a", trigger: "tap", effect: "toggle", target: details.id }] });
+    const part = newPart("P", { elements: [btn, details] });
+    const b = base();
+    let el = await draw(part, b);
+    const node = () => el.find((x) => x.attrs["data-ph-el"] === details.id)!;
+    const button = () => el.find((x) => x.attrs["data-ph-el"] === btn.id)!;
+    expect(node().className).toContain("ph-hidden");
+    expect(button().className).toContain("ph-tap");
+    fire(button(), "click");
+    await tick();
+    expect(node().className).not.toContain("ph-hidden");
+    el = await draw(part, b); // drawn again: still shown
+    expect(node().className).not.toContain("ph-hidden");
+    fire(button(), "click");
+    await tick();
+    expect(node().className).toContain("ph-hidden");
+  });
+
+  it("acts on the element of the same list entry", async () => {
+    resetActionState();
+    const info = newElement("text", { label: "{item.name} info", startHidden: true });
+    const name = newElement("text", { label: "{item.name}", actions: [{ id: "a", trigger: "tap", effect: "show", target: info.id }] });
+    const part = newPart("P", { elements: [newElement("list", { path: "items", children: [name, info] })] });
+    const b = base({ markdown: "```statblock\nitems:\n  - { name: A }\n  - { name: B }\n```" });
+    part.source = "block";
+    const el = await draw(part, b);
+    const infos = el.all((x) => x.attrs["data-ph-el"] === info.id);
+    const names = el.all((x) => x.attrs["data-ph-el"] === name.id);
+    expect(infos).toHaveLength(2);
+    fire(names[1], "click");
+    await tick();
+    expect(infos[0].className).toContain("ph-hidden");
+    expect(infos[1].className).not.toContain("ph-hidden");
+  });
+
+  it("runs an action with its arguments, then the script; double tap and hold", async () => {
+    resetActionState();
+    const calls: unknown[] = [];
+    const t = newElement("text", {
+      label: "x",
+      actions: [
+        { id: "a", trigger: "double", effect: "action", action: "use", args: "{ n: 2 }", script: "ctx.toast(ctx.trigger + ' ' + ctx.value)" },
+        { id: "b", trigger: "hold", effect: "none", script: "ctx.toast('held')" },
+        { id: "c", trigger: "tap", effect: "link", link: "[[{note}]]" },
+      ],
+      path: "1 + 1",
+    });
+    const b = base({ call: async (n, a) => (calls.push([n, a]), null) });
+    const el = await draw(newPart("P", { elements: [t] }), b);
+    const node = el.find((x) => x.attrs["data-ph-el"] === t.id)!;
+    fire(node, "click");
+    fire(node, "click");
+    await tick();
+    expect(calls).toEqual([["use", { n: 2 }]]);
+    expect(b.rec.toasts).toContain("double 2");
+    // a single tap waits to see whether a second comes, then opens the link
+    fire(node, "click");
+    await new Promise((r) => setTimeout(r, 350));
+    expect(node.find((x) => x.attrs["data-ph-link"] === "Players/Arek.md")).toBeTruthy();
+    fire(node, "pointerdown");
+    await new Promise((r) => setTimeout(r, 550));
+    expect(b.rec.toasts).toContain("held");
+  });
+
+  it("does nothing in the editor's live view, where hidden elements stay shown", async () => {
+    resetActionState();
+    const t = newElement("text", { label: "x", startHidden: true, actions: [{ id: "a", trigger: "tap", effect: "hide", target: "nope" }] });
+    const b = base();
+    (b.ctx as { noActions?: boolean }).noActions = true;
+    const el = await draw(newPart("P", { elements: [t] }), b);
+    const node = el.find((x) => x.attrs["data-ph-el"] === t.id)!;
+    expect(node.className).toContain("ph-start-hidden");
+    expect(node.className).not.toContain("ph-hidden");
+    expect(node.handlers.click).toBeUndefined();
+  });
+
+  it("drags onto the elements it names, when allowed, and calls the function of the part it lands on", async () => {
+    resetActionState();
+    const got: unknown[] = [];
+    const tgt = newElement("text", { label: "Here" });
+    const other = newElement("text", { label: "Not here" });
+    const target = newPart("T", { elements: [tgt, other] });
+    (target as { setup?: string }).setup = "return { take: (...a) => { ctx.toast(JSON.stringify(a)); } };";
+    const src = newElement("text", {
+      label: "Drag me",
+      actions: [{ id: "d", trigger: "drag", dropOn: [tgt.id, target.id], when: "targetPart && targetValue !== 'no'", effect: "part", fnOf: "target", fn: "take", args: "['x', target === undefined]" }],
+    });
+    const b = base();
+    await draw(target, b); // the target is drawn first: it becomes a drop place when the drag is drawn
+    await draw(newPart("S", { elements: [src] }), b);
+    const carried = b.rec.drags[0] as { phDrag: unknown };
+    expect(carried.phDrag).toBeTruthy();
+    // Drop places: the element and the part it names, not the other element.
+    const drops = b.rec.drops as { accept: (d: unknown) => unknown; drop: (d: unknown) => void }[];
+    expect(drops).toHaveLength(2);
+    expect(drops.every((d) => d.accept(carried))).toBe(true);
+    expect(drops[0].accept({ from: "bag" })).toBe(false);
+    drops[0].drop(carried);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(b.rec.toasts).toContain(JSON.stringify(["x", true]));
+    void got;
+  });
+
+  it("copies keep their actions aimed at the copies", async () => {
+    const { clonePart } = await import("../src/layout/model");
+    const d = newElement("text", { label: "d" });
+    const p = newPart("P", { elements: [newElement("button", { actions: [{ id: "a", trigger: "tap", effect: "show", target: d.id }] }), d] });
+    const c = clonePart(p);
+    expect(c.elements[0].actions![0].target).toBe(c.elements[1].id);
+    expect(c.elements[1].id).not.toBe(d.id);
+  });
 });

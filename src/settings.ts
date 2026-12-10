@@ -1,6 +1,6 @@
 import type { ScriptDef } from "./scripts/api";
 import { kitIds, kitScripts } from "./kit";
-import { defaultTabLayout } from "./kit/layouts";
+import { defaultTabLayout, KIT_GLOBAL_CSS } from "./kit/layouts";
 import type { TabLayout } from "./layout/model";
 
 export interface Device {
@@ -109,6 +109,8 @@ export interface HubSettings {
   scripts: ScriptSettings;
   /** Ids of the kit's scripts already added once: a script the kit gains later is added to the settings once. */
   kitOffered: string[];
+  /** Version of the saved layouts: older ones are brought up to date once (migrate.ts, upgradeLayouts). */
+  layoutsVersion: number;
   /** Data scripts keep (hub.state). */
   state: Record<string, unknown>;
   /** Vault browser: path -> visible. A folder rule covers everything inside; the closest rule wins. "/" = whole vault. */
@@ -116,6 +118,12 @@ export interface HubSettings {
   devices: Record<string, Device>;
   session: SessionState;
 }
+
+/**
+ * 1: element actions and the global CSS (taps of scripts became actions, item line styles went global).
+ * 2: drag actions (the inventory examples' ctx.drag / ctx.drop scripts became drag actions).
+ */
+export const LAYOUTS_VERSION = 2;
 
 /** Settings of a new install, with the kit. */
 export function defaultSettings(): HubSettings {
@@ -128,11 +136,12 @@ export function defaultSettings(): HubSettings {
     autoStartServer: false,
     sessionTabOnStart: false,
     diceInText: true,
-    globalCss: "",
+    globalCss: KIT_GLOBAL_CSS,
     developer: false,
     templates: [],
     scripts: kitScripts(),
     kitOffered: kitIds(),
+    layoutsVersion: LAYOUTS_VERSION,
     state: {},
     vaultAccess: {},
     devices: {},

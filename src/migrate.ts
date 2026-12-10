@@ -9,9 +9,9 @@ import { kitIds, kitScripts } from "./kit";
 
 /** Settings saved before `kitOffered`: they had every script of the kit but these. */
 const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link");
-import { examplePart } from "./kit/layouts";
-import { newElement, newId, type LayoutPart, type TabLayout } from "./layout/model";
-import { defaultSettings, type HubSettings } from "./settings";
+import { examplePart, itemDrags, KIT_GLOBAL_CSS, type ItemFrom } from "./kit/layouts";
+import { allElements, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
+import { defaultSettings, LAYOUTS_VERSION, type HubSettings } from "./settings";
 
 type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
 const ALL_MODULES: ModuleId[] = ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"];
@@ -188,6 +188,119 @@ function oldConfig(old: Legacy): string {
   });
 }
 
+/** Lines of the example parts' CSS of earlier versions now in the global CSS (KIT_GLOBAL_CSS). */
+const OLD_SHARED_CSS = new Set([
+  ".ph-itembtn { padding: 11px 4px; gap: 10px; flex-wrap: nowrap; }",
+  ".ph-qty { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }",
+  ".ph-name { flex: 1; gap: 0; flex-wrap: nowrap; }",
+  ".ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }",
+  ".ph-type-icon svg { width: 16px; height: 16px; }",
+  ".ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }",
+  ".ph-price { font-variant-numeric: tabular-nums; white-space: nowrap; }",
+]);
+/** The equipment example's summary, now an override of the global one. */
+const OLD_SLOT_SUMMARY = ".ph-summary { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 12px; color: var(--text-accent); }";
+/** Styles of the global CSS: a layout using one needs it. */
+const KIT_CLASSES = /\bph-(itembtn|qty|name|type-icon|summary|price)\b/;
+
+/**
+ * An element script's `ctx.tap(() => ctx.part.fn(args));` as a tap action calling the part's
+ * function (null when the line is anything else, or uses names an action can't give).
+ */
+export function tapAction(script: string): { action: ElementAction; script: string | undefined } | null {
+  const m = /^[ \t]*ctx\.tap\(\(\)\s*=>\s*ctx\.part\.(\w+)\(([^;()]*)\)\);?[ \t]*$/m.exec(script);
+  if (!m) return null;
+  // Names a script took from ctx (const place = ctx.parent;) are the action's names too.
+  const local = new Map<string, string>();
+  for (const d of script.matchAll(/\bconst\s+(\w+)\s*=\s*ctx\.(item|parent|index|value)\s*;/g)) local.set(d[1], d[2]);
+  const args: string[] = [];
+  for (const raw of m[2].split(",").map((x) => x.trim()).filter(Boolean)) {
+    const a = raw.replace(/\bctx\.(item|parent|index|value)\b/g, "$1").replace(/^(\w+)/, (w) => local.get(w) ?? w);
+    if (/\bctx\b/.test(a) || !/^(item|parent|index|value)\b/.test(a)) return null;
+    args.push(a);
+  }
+  let rest = script.slice(0, m.index) + script.slice(m.index + m[0].length).replace(/^\r?\n/, "");
+  rest = rest.replace(/^(\s*\/\/ )Tap: [^.]*\. (Hold: )/m, "$1$2");
+  for (const [name] of local) if (!new RegExp(`\\b${name}\\b`).test(rest.replace(new RegExp(`const\\s+${name}\\s*=`), ""))) rest = rest.replace(new RegExp(`^[ \\t]*const\\s+${name}\\s*=[^;]*;\\r?\\n?`, "m"), "");
+  const action: ElementAction = { id: newId(), trigger: "tap", effect: "part", fn: m[1] };
+  if (args.length) action.args = args.length === 1 ? args[0] : `[${args.join(", ")}]`;
+  const left = rest.replace(/^\s*\/\/.*$/gm, "").trim() ? rest.trim() : undefined;
+  return { action, script: left };
+}
+
+/**
+ * Layouts of an earlier version brought up to date, once (`layoutsVersion`): taps of element
+ * scripts become actions; the example parts' shared item styles leave their CSS for the global
+ * CSS, which gets them if a layout uses them.
+ */
+/** The inventory examples' drag and drop scripts before drag actions (comments left out). */
+const OLD_DRAGS: Record<string, ItemFrom> = {
+  'ctx.drag({ from: "bag", item: ctx.item }, ctx.item.name);': "bag",
+  'ctx.drag({ from: "slot", item: ctx.item, slot: ctx.parent.id }, ctx.item.name);': "slot",
+  'const place = ctx.parent;\nctx.drag({ from: "place", item: ctx.item, toBag: () => ctx.part.toBag(place, ctx.item) }, ctx.item.name);': "place",
+};
+const OLD_DROPS: Record<string, "bag" | "slots" | "places"> = {
+  "ctx.drop({ accept: ctx.part.accepts, drop: ctx.part.dropped });": "bag",
+  "const slot = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(slot, src), drop: (src) => ctx.part.dropped(slot, src) });": "slots",
+  "const place = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(place, src), drop: (src) => ctx.part.dropped(place, src) });": "places",
+};
+/** A script without its comments and indents. */
+const bareCode = (code: string) =>
+  code
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("//"))
+    .join("\n");
+
+/**
+ * The inventory examples' drags (ctx.drag) of one tab's layout as drag actions onto that layout's
+ * drop places (the elements with the examples' ctx.drop scripts). Those drop scripts go once no
+ * ctx.drag is left in the layout.
+ */
+export function upgradeDrags(parts: LayoutPart[]) {
+  const all = parts.flatMap((p) => [...allElements(p.elements)]);
+  const to = { bag: [] as string[], slots: [] as string[], places: [] as string[] };
+  const drops: LayoutElement[] = [];
+  for (const e of all) {
+    const kind = e.script ? OLD_DROPS[bareCode(e.script)] : undefined;
+    if (!kind) continue;
+    to[kind].push(e.id);
+    drops.push(e);
+  }
+  for (const e of all) {
+    const from = e.script ? OLD_DRAGS[bareCode(e.script)] : undefined;
+    if (!from) continue;
+    e.actions = [...(e.actions ?? []), ...itemDrags(from, () => newId(), to)];
+    e.script = undefined;
+  }
+  if (!all.some((e) => e.script?.includes("ctx.drag("))) for (const e of drops) e.script = undefined;
+}
+
+export function upgradeLayouts(out: HubSettings, from: number) {
+  if (from >= LAYOUTS_VERSION) return;
+  let usesKit = false;
+  // 1: taps and the global CSS.
+  for (const t of from < 1 ? out.templates : [])
+    for (const r of t.rules)
+      for (const p of r.layout?.parts ?? []) {
+        if (p.css) {
+          const lines = p.css.split(/\r?\n/);
+          const kept = lines.filter((l) => !OLD_SHARED_CSS.has(l.trim())).map((l) => (l.trim() === OLD_SLOT_SUMMARY ? ".ph-slot .ph-summary { margin-left: 0; font-size: 12px; }" : l));
+          if (kept.length !== lines.length) p.css = kept.join("\n").trim() || undefined;
+        }
+        for (const e of allElements(p.elements) as Iterable<LayoutElement>) {
+          if (KIT_CLASSES.test(e.style ?? "")) usesKit = true;
+          for (let conv = e.script ? tapAction(e.script) : null; conv; conv = e.script ? tapAction(e.script) : null) {
+            e.actions = [...(e.actions ?? []), conv.action];
+            e.script = conv.script;
+          }
+        }
+      }
+  // 2: drags.
+  if (from < 2) for (const t of out.templates) for (const r of t.rules) if (r.layout) upgradeDrags(r.layout.parts);
+  if (usesKit && !out.globalCss.includes("ph-itembtn")) out.globalCss = out.globalCss.trim() ? `${KIT_GLOBAL_CSS}\n${out.globalCss}` : KIT_GLOBAL_CSS;
+}
+
 /** Settings as saved (any version) -> settings of this version. */
 export function loadSettings(saved: unknown): HubSettings {
   const d = defaultSettings();
@@ -203,7 +316,7 @@ export function loadSettings(saved: unknown): HubSettings {
     autoStartServer: s.autoStartServer ?? d.autoStartServer,
     sessionTabOnStart: s.sessionTabOnStart ?? d.sessionTabOnStart,
     diceInText: s.diceInText ?? d.diceInText,
-    globalCss: s.globalCss ?? d.globalCss,
+    globalCss: s.globalCss ?? "",
     developer: s.developer ?? d.developer,
     templates: s.templates ?? [],
     vaultAccess: s.vaultAccess ?? {},
@@ -219,6 +332,9 @@ export function loadSettings(saved: unknown): HubSettings {
       if (layout) r.layout = layout;
       else delete r.layout;
     }
+
+  upgradeLayouts(out, s.layoutsVersion ?? 0);
+  out.layoutsVersion = LAYOUTS_VERSION;
 
   if (s.scripts) {
     // This version.

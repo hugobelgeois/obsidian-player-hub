@@ -4,7 +4,7 @@ import { mockApp } from "./mocks/obsidian";
 import { Hub } from "../src/hub";
 import { Scripts } from "../src/scripts/runtime";
 import { Pages } from "../src/pages/registry";
-import { loadSettings, upgradeCode, upgradePart, type OldPart } from "../src/migrate";
+import { loadSettings, tapAction, upgradeCode, upgradeDrags, upgradePart, type OldPart } from "../src/migrate";
 import { newTemplate, type LayoutPart } from "../src/settings";
 import { defaultTabLayout, examplePart } from "../src/kit/layouts";
 import { layoutSwitches } from "../src/layout/switches";
@@ -271,4 +271,69 @@ describe("layouts", () => {
     expect(s.pages.isScript("Scripts/part.js")).toBe(true);
     expect(s.pages.isScript("Scripts/other.js")).toBe(false);
   });
+});
+
+describe("layouts of before actions and the global CSS", () => {
+  it("turns ctx.tap(() => ctx.part.fn(...)) into a tap action", () => {
+    const shop = tapAction("// Tap: buy it. Hold: drag it.\nconst place = ctx.parent;\nctx.tap(() => ctx.part.select(place, ctx.item));\nctx.drag({ toBag: () => ctx.part.toBag(place, ctx.item) });")!;
+    expect(shop.action).toMatchObject({ trigger: "tap", effect: "part", fn: "select", args: "[parent, item]" });
+    expect(shop.script).toBe("// Hold: drag it.\nconst place = ctx.parent;\nctx.drag({ toBag: () => ctx.part.toBag(place, ctx.item) });");
+    expect(tapAction("ctx.tap(() => ctx.part.coins());")).toMatchObject({ action: { fn: "coins" }, script: undefined });
+    expect(tapAction("ctx.tap(() => ctx.part.select(ctx.item, ctx.parent.id));")!.action.args).toBe("[item, parent.id]");
+    // Anything else stays a script.
+    expect(tapAction("ctx.tap(() => ctx.roll('1d20'));")).toBeNull();
+    expect(tapAction("ctx.tap(() => ctx.part.select(other));")).toBeNull();
+  });
+
+  it("upgrades saved example parts once: actions, and their item styles in the global CSS", () => {
+    const old = (id: string) => {
+      const p = examplePart(id)!;
+      return p;
+    };
+    const t = newTemplate("Player");
+    const bag = old("bag");
+    // The bag as an earlier version saved it: its tap in the script, the item styles in its CSS.
+    const line = [...(function* walk(l: typeof bag.elements): Generator<(typeof bag.elements)[number]> { for (const e of l) { yield e; yield* walk(e.children ?? []); } })(bag.elements)].find((e) => e.style === "ph-itembtn")!;
+    line.actions = undefined;
+    line.script = "// Tap: the item's sheet. Hold: drag it.\nctx.tap(() => ctx.part.select(ctx.item));\nctx.drag({ from: \"bag\", item: ctx.item }, ctx.item.name);";
+    bag.css = ".ph-itembtn { padding: 11px 4px; gap: 10px; flex-wrap: nowrap; }\n.mine { color: red; }";
+    t.rules = [{ heading: "Inventory", display: "tab", layout: { parts: [bag] } } as never];
+    const s = loadSettings({ templates: [t], scripts: { libs: [], actions: [], blocks: [] }, globalCss: ".x { color: blue; }" });
+    const p = s.templates[0].rules[0].layout!.parts[0];
+    expect(p.css).toBe(".mine { color: red; }");
+    expect(s.globalCss).toContain(".ph-itembtn");
+    expect(s.globalCss).toContain(".x { color: blue; }");
+    expect(s.layoutsVersion).toBe(2);
+    const again = loadSettings(JSON.parse(JSON.stringify(s)));
+    expect(again.globalCss).toBe(s.globalCss);
+    const up = [...(function* walk(l: typeof p.elements): Generator<(typeof p.elements)[number]> { for (const e of l) { yield e; yield* walk(e.children ?? []); } })(p.elements)].find((e) => e.style === "ph-itembtn")!;
+    // Its tap, then its drag (both actions now).
+    expect(up.actions).toEqual([expect.objectContaining({ effect: "part", fn: "select", args: "item" }), expect.objectContaining({ trigger: "drag", fn: "dropped" })]);
+    expect(up.script).toBeUndefined();
+  });
+
+  it("gives a new install the kit's global CSS", async () => {
+    const { defaultSettings } = await import("../src/settings");
+    expect(defaultSettings().globalCss).toContain(".ph-itembtn");
+  });
+});
+
+it("turns the inventory examples' drag and drop scripts into drag actions onto the layout's drop places", () => {
+  const drop = newElement("group", { script: "// Items dropped on the bag.\nctx.drop({ accept: ctx.part.accepts, drop: ctx.part.dropped });" });
+  const slot = newElement("group", { script: "const slot = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(slot, src), drop: (src) => ctx.part.dropped(slot, src) });" });
+  const line = newElement("row", { script: '// Hold: drag it.\nctx.drag({ from: "bag", item: ctx.item }, ctx.item.name);' });
+  const placeLine = newElement("row", { script: 'const place = ctx.parent;\nctx.drag({ from: "place", item: ctx.item, toBag: () => ctx.part.toBag(place, ctx.item) }, ctx.item.name);' });
+  const parts = [{ id: "p", name: "P", source: "none" as const, elements: [drop, slot, line, placeLine] }];
+  upgradeDrags(parts);
+  expect(line.script).toBeUndefined();
+  expect(line.actions).toEqual([expect.objectContaining({ trigger: "drag", dropOn: [slot.id], fnOf: "target", fn: "dropped" })]);
+  expect(placeLine.actions).toEqual([expect.objectContaining({ trigger: "drag", dropOn: [drop.id], fn: "toBag", args: "[parent, item]" })]);
+  expect(drop.script).toBeUndefined();
+  expect(slot.script).toBeUndefined();
+  // A drag script of its own keeps the drop scripts.
+  const d2 = newElement("group", { script: "ctx.drop({ accept: ctx.part.accepts, drop: ctx.part.dropped });" });
+  const mine = newElement("row", { script: "ctx.drag({ mine: 1 });" });
+  upgradeDrags([{ id: "q", name: "Q", source: "none", elements: [d2, mine] }]);
+  expect(d2.script).toBeDefined();
+  expect(mine.script).toBe("ctx.drag({ mine: 1 });");
 });

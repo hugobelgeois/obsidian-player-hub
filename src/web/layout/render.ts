@@ -4,7 +4,7 @@
  * Uses only `h` and `ui` from `base` to make things, so tests can run it with a fake DOM.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { formatCss, pathKeys, tableColumns, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { formatCss, pathKeys, tableColumns, type ElementAction, type LayoutElement, type LayoutPart } from "../../layout/model";
 import { readStatblock, writeStatblock } from "../../layout/statblock";
 import { tabTables } from "../../vault/pieces";
 
@@ -33,6 +33,8 @@ export interface BaseCtx {
   toast(text: string): void;
   /** Called with each element drawn and its node (the layout editor's live view uses it). */
   onElement?(e: LayoutElement, node: HTMLElement): void;
+  /** Elements' actions do nothing and "hidden at first" elements stay shown (the layout editor). */
+  noActions?: boolean;
   [k: string]: unknown;
 }
 
@@ -68,6 +70,88 @@ function linkText(inner: string): string {
   const bare = target.trim().replace(/^["']+|["']+$/g, "");
   return (bare.split("#").pop() || bare).split("/").pop() || bare;
 }
+
+/**
+ * Elements and parts drawn on the page, by id: what actions show, hide or scroll to. An element
+ * drawn once per list entry is found by its entry first (`item`), so a tap acts on its own entry.
+ */
+interface Drawn {
+  node: HTMLElement;
+  item: unknown;
+  parent?: unknown;
+  value?: unknown;
+  /** What its part's setup returned. */
+  api?: unknown;
+  /** Its part's ui (drop targets are registered with it, so they go with the part). */
+  ui?: BaseCtx["ui"];
+  /** Already a drop target of drag actions. */
+  target?: boolean;
+}
+const drawn = new Map<string, Drawn[]>();
+/** Ids that drag actions on screen can be dropped on (with how many actions want each). */
+const wantDrop = new Map<string, number>();
+type DropHandler = { accept: (d: unknown) => unknown; drop: (d: unknown) => void };
+/** A node's drop handlers: drag actions and ctx.drop share one drop target. */
+const dropLists = new WeakMap<object, DropHandler[]>();
+/** What a drag action carries: its item, and how it is dropped on a layout id. */
+interface ActionDrag {
+  item: unknown;
+  phDrag: { canDrop(id: string, t: Drawn): boolean; drop(id: string, t: Drawn): void };
+}
+const isActionDrag = (d: unknown): d is ActionDrag => !!d && typeof d === "object" && "phDrag" in d;
+
+function addDrop(rec: Drawn, hd: DropHandler): () => void {
+  let list = dropLists.get(rec.node);
+  if (!list) {
+    const l: DropHandler[] = [];
+    dropLists.set(rec.node, (list = l));
+    rec.ui?.dropTarget(rec.node, { accept: (d) => l.some((x) => !!x.accept(d)), drop: (d) => l.find((x) => !!x.accept(d))?.drop(d) });
+  }
+  list.push(hd);
+  const l = list;
+  return () => {
+    const i = l.indexOf(hd);
+    if (i >= 0) l.splice(i, 1);
+  };
+}
+
+/** Makes a drawn element or part a place where drag actions naming its id can drop. */
+function dropHere(id: string, rec: Drawn) {
+  if (rec.target || !rec.ui) return;
+  rec.target = true;
+  addDrop(rec, { accept: (d) => isActionDrag(d) && d.phDrag.canDrop(id, rec), drop: (d) => isActionDrag(d) && d.phDrag.drop(id, rec) });
+}
+/** Shown or hidden by an action, by note + id (+ list entry): kept when the page is drawn again. */
+const hiddenBy = new Map<string, boolean>();
+
+function addDrawn(id: string, d: Drawn): () => void {
+  const list = drawn.get(id) ?? [];
+  list.push(d);
+  drawn.set(id, list);
+  return () => {
+    const l = drawn.get(id);
+    if (!l) return;
+    const i = l.indexOf(d);
+    if (i >= 0) l.splice(i, 1);
+    if (!l.length) drawn.delete(id);
+  };
+}
+
+function setHidden(node: HTMLElement, on: boolean) {
+  const words = String(node.className || "").split(/\s+/).filter((w) => w && w !== "ph-hidden");
+  if (on) words.push("ph-hidden");
+  node.className = words.join(" ");
+}
+const isHidden = (node: HTMLElement | undefined) => !!node && String(node.className || "").split(/\s+/).includes("ph-hidden");
+
+/** For tests: forget what actions hid or showed. */
+export function resetActionState() {
+  hiddenBy.clear();
+}
+
+const HOLD_MS = 500;
+const DOUBLE_MS = 300;
+const SWIPE_PX = 50;
 
 const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 
@@ -116,6 +200,11 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     api = out ?? {};
   }
   top.part = api;
+  if (part.id) {
+    const rec: Drawn = { node: el, item: undefined, value: data, api, ui };
+    cleanups.push(addDrawn(part.id, rec));
+    if (wantDrop.has(part.id)) dropHere(part.id, rec);
+  }
   if (!shown(part.when, top, onError)) return done;
 
   /** Writes a statblock field (the element's path) into the note. */
@@ -268,35 +357,213 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         return;
     }
     parent.append(node);
+    if (node.setAttribute) node.setAttribute("data-ph-el", e.id);
+    const rec: Drawn = { node, item: scope.item, parent: scope.parent, value, api, ui };
+    cleanups.push(addDrawn(e.id, rec));
+    if (wantDrop.has(e.id)) dropHere(e.id, rec);
+    const wasHidden = hiddenBy.get(stateKey(e.id, scope.item)) ?? hiddenBy.get(stateKey(e.id));
+    if (base.noActions) {
+      if (e.startHidden) node.className += " ph-start-hidden";
+    } else if (wasHidden ?? !!e.startHidden) setHidden(node, true);
     base.onElement?.(e, node);
+    if (e.actions?.length && !base.noActions) attach(e, rec, scope);
     if (e.script?.trim()) {
-      const set = setter(e);
-      const ctx = Object.assign(Object.create(partCtx) as object, {
-        el: node,
-        value,
-        item: scope.item,
-        parent: scope.parent,
-        index: scope.index,
-        part: api,
-        tap(fn: (ev: Event) => void) {
-          node.className += " ph-tap";
-          node.addEventListener("click", (ev: Event) => fn(ev));
-        },
-        drag(d: unknown, label?: string) {
-          ui.draggable(node, { data: d, label });
-        },
-        drop(o: { accept: (d: unknown) => unknown; drop: (d: unknown) => void }) {
-          ui.dropTarget(node, o);
-        },
-        set: set ?? (async () => base.toast("Only statblock fields can be set.")),
-      });
       try {
-        await run(e.script, ctx);
+        await run(e.script, elementCtx(e, rec, scope));
       } catch (err) {
         errors.add(`${e.label || e.type}: ${(err as Error).message}`);
         console.error(err);
       }
     }
+  }
+
+  /** What an element's script (and its actions' scripts) get as `ctx`. */
+  function elementCtx(e: LayoutElement, rec: Drawn, scope: Scope): Record<string, unknown> {
+    const { node, value } = rec;
+    const set = setter(e);
+    return Object.assign(Object.create(partCtx) as Record<string, unknown>, {
+      el: node,
+      value,
+      item: scope.item,
+      parent: scope.parent,
+      index: scope.index,
+      part: api,
+      tap(fn: (ev: Event) => void) {
+        node.className += " ph-tap";
+        node.addEventListener("click", (ev: Event) => fn(ev));
+      },
+      drag(d: unknown, label?: string) {
+        ui.draggable(node, { data: d, label });
+      },
+      drop(o: DropHandler) {
+        cleanups.push(addDrop(rec, o));
+      },
+      set: set ?? (async () => base.toast("Only statblock fields can be set.")),
+    });
+  }
+
+  /** The key of what an action showed or hid: per list entry when the target is drawn in it. */
+  function stateKey(id: string, item?: unknown): string {
+    return `${base.note}|${id}|${item === undefined ? "" : keyOf(item)}`;
+  }
+
+  /** The nodes an action acts on: those of the same list entry when there are, else all. */
+  function targetsOf(id: string, item: unknown): { nodes: HTMLElement[]; local: boolean } {
+    const all = drawn.get(id) ?? [];
+    const own = item === undefined ? [] : all.filter((d) => d.item === item);
+    return own.length ? { nodes: own.map((d) => d.node), local: true } : { nodes: all.map((d) => d.node), local: false };
+  }
+
+  /** Does one action: its effect, then its script (`extra`: what a drag was dropped on). */
+  async function fire(a: ElementAction, ev: Event | null, e: LayoutElement, rec: Drawn, scope: Scope, extra: Scope = {}) {
+    const { node, value } = rec;
+    const at: Scope = { ...scope, value, ...extra };
+    const { nodes, local } = a.target ? targetsOf(a.target, scope.item) : { nodes: [] as HTMLElement[], local: false };
+    const hide = (on: boolean) => {
+      if (!a.target) return;
+      nodes.forEach((n) => setHidden(n, on));
+      hiddenBy.set(stateKey(a.target, local ? scope.item : undefined), on);
+    };
+    try {
+      switch (a.effect) {
+        case "show":
+          hide(false);
+          break;
+        case "hide":
+          hide(true);
+          break;
+        case "toggle":
+          hide(!isHidden(nodes[0]));
+          break;
+        case "scroll":
+          hide(false);
+          (nodes[0] as HTMLElement & { scrollIntoView?: (o: unknown) => void })?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+          break;
+        case "link": {
+          const target = fill(a.link, at, onError).trim().replace(/^!?\[\[|\]\]$/g, "");
+          if (!target) break;
+          // The page opens [[links]] from their taps (see App.svelte): a hidden one is tapped.
+          const link = h("a", { class: "ph-link ph-hidden", "data-ph-link": target, "data-ph-from": base.note });
+          node.append(link);
+          (link as HTMLElement & { click?: () => void }).click?.();
+          (link as HTMLElement & { remove?: () => void }).remove?.();
+          break;
+        }
+        case "action":
+          if (a.action?.trim()) await base.call(a.action.trim(), a.args?.trim() ? evaluate(a.args, at, onError) : {});
+          break;
+        case "part": {
+          const name = a.fn?.trim() ?? "";
+          const owner = (a.fnOf === "target" ? extra.targetPart : api) as Record<string, unknown> | undefined;
+          const f = name ? owner?.[name] : undefined;
+          if (typeof f !== "function") throw new Error(`${a.fnOf === "target" ? "the part it was dropped on" : "the part"} has no function "${name}".`);
+          const v = a.args?.trim() ? evaluate(a.args, at, onError) : undefined;
+          await (f as (...x: unknown[]) => unknown).apply(owner, Array.isArray(v) ? v : v === undefined ? [] : [v]);
+          break;
+        }
+      }
+      if (a.script?.trim()) await run(a.script, Object.assign(elementCtx(e, rec, scope), extra, { event: ev, trigger: a.trigger, targets: nodes }));
+    } catch (err) {
+      base.toast(`${e.label || e.type}: ${(err as Error).message}`);
+      console.error(err);
+    }
+  }
+
+  /** Listens for the element's triggers (tap, double tap, hold, hover, swipes). */
+  function attach(e: LayoutElement, rec: Drawn, scope: Scope) {
+    const { node, value } = rec;
+    const of = (t: string) => (e.actions ?? []).filter((a) => a.trigger === t);
+    const go = (t: string, ev: Event) => of(t).forEach((a) => void fire(a, ev, e, rec, scope));
+    const has = (t: string) => of(t).length > 0;
+    let held = false;
+    let start: { x: number; y: number } | null = null;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    let tapTimer: ReturnType<typeof setTimeout> | undefined;
+
+    if (has("tap") || has("double")) {
+      node.className += " ph-tap";
+      node.addEventListener("click", (ev: Event) => {
+        if (held) return void (held = false);
+        ev.stopPropagation();
+        if (!has("double")) return go("tap", ev);
+        if (tapTimer !== undefined) {
+          clearTimeout(tapTimer);
+          tapTimer = undefined;
+          return go("double", ev);
+        }
+        tapTimer = setTimeout(() => {
+          tapTimer = undefined;
+          go("tap", ev);
+        }, DOUBLE_MS);
+      });
+    }
+    if (has("hold") || has("swipe-left") || has("swipe-right")) {
+      if (has("swipe-left") || has("swipe-right")) node.setAttribute?.("style", `${node.getAttribute?.("style") ?? ""};touch-action:pan-y`);
+      const stop = () => {
+        if (holdTimer !== undefined) clearTimeout(holdTimer);
+        holdTimer = undefined;
+      };
+      node.addEventListener("pointerdown", (ev: Event) => {
+        const p = ev as PointerEvent;
+        start = { x: p.clientX, y: p.clientY };
+        held = false;
+        if (has("hold"))
+          holdTimer = setTimeout(() => {
+            holdTimer = undefined;
+            held = true;
+            go("hold", ev);
+          }, HOLD_MS);
+      });
+      node.addEventListener("pointermove", (ev: Event) => {
+        const p = ev as PointerEvent;
+        if (start && Math.hypot(p.clientX - start.x, p.clientY - start.y) > 10) stop();
+      });
+      node.addEventListener("pointerup", (ev: Event) => {
+        stop();
+        const p = ev as PointerEvent;
+        if (!start) return;
+        const dx = p.clientX - start.x;
+        const dy = p.clientY - start.y;
+        start = null;
+        if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 2) {
+          held = true; // no tap after a swipe
+          go(dx < 0 ? "swipe-left" : "swipe-right", ev);
+        }
+      });
+      node.addEventListener("pointercancel", () => {
+        stop();
+        start = null;
+      });
+      if (has("hold")) node.addEventListener("contextmenu", (ev: Event) => ev.preventDefault());
+    }
+    if (has("drag")) {
+      const drags = of("drag");
+      // What it is dropped on, as the action's names.
+      const on = (t: Drawn): Scope => ({ target: t.item, targetParent: t.parent, targetValue: t.value, targetPart: t.api });
+      const fits = (a: ElementAction, id: string, t: Drawn) => !!a.dropOn?.includes(id) && (!a.when?.trim() || !!evaluate(a.when, { ...scope, value, ...on(t) }, onError));
+      for (const id of new Set(drags.flatMap((a) => a.dropOn ?? []))) {
+        wantDrop.set(id, (wantDrop.get(id) ?? 0) + 1);
+        cleanups.push(() => {
+          const n = (wantDrop.get(id) ?? 1) - 1;
+          if (n > 0) wantDrop.set(id, n);
+          else wantDrop.delete(id);
+        });
+        for (const t of drawn.get(id) ?? []) dropHere(id, t);
+      }
+      const carried: ActionDrag = {
+        item: scope.item,
+        phDrag: {
+          canDrop: (id, t) => t.node !== node && drags.some((a) => fits(a, id, t)),
+          drop: (id, t) => drags.filter((a) => fits(a, id, t)).forEach((a) => void fire(a, null, e, rec, scope, on(t))),
+        },
+      };
+      const name = (scope.item as { name?: unknown } | undefined)?.name;
+      ui.draggable(node, { data: carried, label: name === undefined ? fill(e.label, scope, onError) : show(name) });
+    }
+    if (has("hover"))
+      node.addEventListener("pointerenter", (ev: Event) => {
+        if ((ev as PointerEvent).pointerType !== "touch") go("hover", ev);
+      });
   }
 
   /** A list's entries (with tabs when they have tabsBy), drawn again when another tab is chosen. */

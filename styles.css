@@ -522,3 +522,69 @@
 .phle-col-add { margin-left: auto; height: auto; padding: 3px 6px; box-shadow: none; }
 .phle-col-add svg { width: 14px; height: 14px; }
 .phle-col-panel { border-left: 2px solid var(--interactive-accent); padding-left: 10px; margin-bottom: 8px; }
+
+/* Element actions (LayoutEditor.drawActions) */
+.phle-actions .phle-action {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 0 8px;
+  margin: 4px 0 8px;
+}
+.phle-actions .phle-action .setting-item {
+  padding: 6px 0;
+}
+.phle-preview .ph-start-hidden {
+  opacity: 0.45;
+  outline: 1px dashed var(--text-faint);
+}
+.phle-drop-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.phle-drop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 8px;
+  border-radius: 10px;
+  background: var(--background-modifier-hover);
+  font-size: var(--font-ui-smaller);
+}
+.phle-drop-x {
+  display: inline-flex;
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.phle-drop-x svg {
+  width: 12px;
+  height: 12px;
+}
+.phle-action-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  cursor: pointer;
+  min-width: 0;
+}
+.phle-action-fold {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+.phle-action-fold svg {
+  width: 14px;
+  height: 14px;
+}
+.phle-action-sum {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-ui-small);
+}
+.phle-action.is-open .phle-action-head {
+  border-bottom: 1px solid var(--background-modifier-border);
+}

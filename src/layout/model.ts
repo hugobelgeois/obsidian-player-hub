@@ -151,6 +151,58 @@ export interface LayoutElement {
   html?: string;
   /** Shown only while the DM turns it on (under the switch of the part or element around it). */
   dmSwitch?: DmSwitch;
+  /** What tapping, holding… it does (see ElementAction). */
+  actions?: ElementAction[];
+  /** Hidden until an action shows it. */
+  startHidden?: boolean;
+}
+
+export type TriggerKind = "tap" | "double" | "hold" | "hover" | "swipe-left" | "swipe-right" | "drag";
+export type EffectKind = "none" | "show" | "hide" | "toggle" | "scroll" | "link" | "action" | "part";
+
+export const TRIGGERS: Record<TriggerKind, string> = {
+  tap: "Tap",
+  double: "Double tap",
+  hold: "Hold",
+  hover: "Hover (mouse)",
+  "swipe-left": "Swipe left",
+  "swipe-right": "Swipe right",
+  drag: "Drag and drop",
+};
+export const EFFECTS: Record<EffectKind, string> = {
+  none: "Only the script",
+  show: "Show an element or part",
+  hide: "Hide an element or part",
+  toggle: "Show / hide an element or part",
+  scroll: "Scroll to an element or part",
+  link: "Open a link",
+  action: "Run an action",
+  part: "Call the part's function",
+};
+
+/** One trigger of an element and what it does: an effect (on a target), then an optional script. */
+export interface ElementAction {
+  id: string;
+  trigger: TriggerKind;
+  effect?: EffectKind;
+  /** Show, hide, toggle, scroll: the id of an element or a part of the page. */
+  target?: string;
+  /** Drag: ids of the elements and parts it can be dropped on. */
+  dropOn?: string[];
+  /** Drag: dropped only where this is true (target, targetParent, targetValue, targetPart: what it is dropped on). */
+  when?: string;
+  /** Part's function: of this element's part (default), or of the part it is dropped on (drag). */
+  fnOf?: "self" | "target";
+  /** Link: [[note]], an item… with {expressions}. */
+  link?: string;
+  /** Action: its name. */
+  action?: string;
+  /** Part's function: a name of what the part's setup script returned (ctx.part). */
+  fn?: string;
+  /** Action or function: the arguments, an expression ({ key: item.key }); for a function, an array gives several. */
+  args?: string;
+  /** Runs after the effect, with the element's ctx plus ctx.event, ctx.trigger and ctx.targets. */
+  script?: string;
 }
 
 export type SourceKind = "none" | "block" | "action";
@@ -227,13 +279,29 @@ export function* allElements(list: LayoutElement[]): Generator<LayoutElement> {
   }
 }
 
-/** A copy with new ids (to paste or reuse it elsewhere). */
+/** A copy with new ids (to paste or reuse it elsewhere); its actions aim at the copies of their targets. */
 export function cloneElement(e: LayoutElement): LayoutElement {
-  return { ...structuredClone(e), id: newId(), children: e.children?.map(cloneElement) };
+  const ids = new Map<string, string>();
+  const c = copyElement(e, ids);
+  retarget([c], ids);
+  return c;
 }
 
 export function clonePart(p: LayoutPart): LayoutPart {
-  return { ...structuredClone(p), id: newId(), elements: p.elements.map(cloneElement) };
+  const ids = new Map<string, string>([[p.id, newId()]]);
+  const elements = p.elements.map((e) => copyElement(e, ids));
+  retarget(elements, ids);
+  return { ...structuredClone(p), id: ids.get(p.id)!, elements };
+}
+
+function copyElement(e: LayoutElement, ids: Map<string, string>): LayoutElement {
+  const id = newId();
+  ids.set(e.id, id);
+  return { ...structuredClone(e), id, children: e.children?.map((c) => copyElement(c, ids)) };
+}
+
+function retarget(list: LayoutElement[], ids: Map<string, string>) {
+  for (const e of allElements(list)) for (const a of e.actions ?? []) if (a.target && ids.has(a.target)) a.target = ids.get(a.target);
 }
 
 /** The list holding an element, and its position. */

@@ -164,6 +164,36 @@ Any other word is a class for the part's CSS: write `ph-slot` in the Style and `
 
 Expression problems are listed under the part on the phone (*N problem(s) in …*), so you can see what went wrong.
 
+## Actions on elements
+
+Any element can react to the player: open it in the layout editor and, under **Actions**, press **+**. Actions are folded to one line (*Tap → Part's select()*): click it to unfold it, the trash removes it. Each action has:
+
+- **When**: Tap, Double tap, Hold, Hover (mouse only), Swipe left, Swipe right, or Drag and drop. An element can have several actions, on different triggers or on the same one.
+- **Does**:
+  - *Show*, *Hide* or *Show / hide* an element or a part of the page (pick it in **Which**);
+  - *Scroll to* an element or a part;
+  - *Open a link*: a `[[note]]` or an item, as when a link is tapped; it may hold `{expressions}`, such as `{item.ref}`;
+  - *Run an action* (Settings → Scripts → Actions); in Developer mode, **Arguments** is an expression such as `{ key: item.key }`;
+  - *Call the part's function*: one of the functions the part's setup script returns (`ctx.part`), such as `select` in the inventory examples; in Developer mode, **Arguments** is an expression, and an array gives several (`[parent, item]`);
+  - *Only the script*.
+- **Script** (Developer mode): runs after it, with the element's `ctx` (see below) plus `ctx.event`, `ctx.trigger` and `ctx.targets` (the elements it showed or hid).
+
+Turn on **Hidden at first** on an element to keep it out of sight until an action shows it. What actions show or hide stays that way when the page is drawn again.
+
+**Drag and drop**: hold the element (or drag it with the mouse) and drop it on one of the places listed in **Drop on**: elements or whole parts, of any part of the page. The places that accept it light up. **Only when** (optional) is an expression that must be true where it is dropped; with **When dropped**, it can read what it is dropped on: `target` (its list entry), `targetParent`, `targetValue`, and `targetPart` (that part's functions). *Call the part's function* then offers **Function of**: this element's part, or the part it is dropped on. An element can have several drag actions, each with its own drop places.
+
+The inventory examples are made with actions only:
+- an item line's tap calls the part's `select` (its sheet); the Coins… / Withdraw… buttons call `coins`; Haggle calls `haggle`;
+- a bag item drags onto an equipment slot, the bank, a stash or a shop: Only when `targetPart.accepts(target, { from: "bag", item })`, then that part's `dropped`;
+- an equipped item drags onto another slot or those places the same way, and onto the bag (unequipped);
+- an item of the bank, a stash or a shop drags onto the bag (its part's `toBag`: take or buy).
+
+Layouts saved before actions are brought up to date once when the plugin loads: a script line `ctx.tap(() => ctx.part.fn(…))` becomes such an action; the examples' `ctx.drag` / `ctx.drop` scripts become drag actions onto the same places; the item line styles move from the parts' CSS to the global CSS.
+
+In a list, an action acts on the element of **its own entry**: a tap on an item line shows that item's details, not every item's.
+
+With a Double tap action, a single tap waits a moment to see whether a second one comes. Actions don't run in the editor's Live view: there, clicks select, and elements hidden at first are shown faded.
+
 ## Scripts on elements
 
 Turn on **Developer mode** (top of the settings) to see and write scripts.
@@ -297,7 +327,7 @@ In Text and Field elements and table cells, a link is shown by its alias (`[[Not
 - **General**
   - **Notes**: ignored note names, and the log note that scripts write to.
   - **Vault browser**: which folders and notes players can read from the ☰ button. Links to notes allowed here open there (see [Links on the phone](#links-on-the-phone)).
-  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once.
+  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once. It starts with the look of the inventory examples' item lines (`.ph-itembtn`, `.ph-qty`, `.ph-name`, `.ph-type-icon`, `.ph-summary`, `.ph-price`), shared by the Bag, Bank, Stashes, Shops and Equipment parts: keep those rules if you use them. A part changes them with a more precise selector (the Equipment's `.ph-slot .ph-summary`).
   - **Server**: its port, starting it with Obsidian, forgetting all devices.
 - **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).
   - *Libraries*: shared code, loaded with `require("name")`. The kit's `config` holds the rules' values (currencies, capacity, slots…).

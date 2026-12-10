@@ -13,6 +13,11 @@ import {
   newPart,
   type DmSwitch,
   type TextFormat,
+  EFFECTS,
+  TRIGGERS,
+  type EffectKind,
+  type ElementAction,
+  type TriggerKind,
   tableColumns,
   type ElementType,
   type LayoutElement,
@@ -690,6 +695,7 @@ export class LayoutEditor extends Modal {
         save: async () => {},
         toast: (t: string) => new Notice(String(t)),
         roll: () => null,
+        noActions: true,
         onElement: (e: LayoutElement, node: HTMLElement) => this.hookLive(part, e, node),
       };
       try {
@@ -828,6 +834,8 @@ export class LayoutEditor extends Modal {
     const marks = row.createSpan({ cls: "phle-row-marks" });
     if (e.dmSwitch?.key) setIcon(marks.createSpan({ attr: { "aria-label": `Toggled by the DM (${e.dmSwitch.key})` } }), "toggle-right");
     if (e.when?.trim()) setIcon(marks.createSpan({ attr: { "aria-label": `Shown when ${e.when}` } }), "eye");
+    if (e.startHidden) setIcon(marks.createSpan({ attr: { "aria-label": "Hidden until an action shows it" } }), "eye-off");
+    if (e.actions?.length) setIcon(marks.createSpan({ attr: { "aria-label": `Actions: ${e.actions.map((a) => TRIGGERS[a.trigger]).join(", ")}` } }), "zap");
     if (e.editable) setIcon(marks.createSpan({ attr: { "aria-label": "Editable" } }), "pencil");
     if (e.script?.trim() || e.file) setIcon(marks.createSpan({ attr: { "aria-label": "Has a script" } }), "code");
     row.onclick = (ev) => {
@@ -1273,6 +1281,8 @@ export class LayoutEditor extends Modal {
 
     this.text(el, "Show when", `Shown only when this is true. ${EXPR_HELP}`, () => e.when, (v) => (e.when = v.trim() || undefined), "item.equipped");
     this.visibility(el, e, false);
+    this.toggle(el, "Hidden at first", "Not shown until an action (of this or another element) shows it.", () => !!e.startHidden, (v) => (e.startHidden = v || undefined));
+    this.drawActions(el, e);
     this.text(
       el,
       "Style",
@@ -1286,6 +1296,179 @@ export class LayoutEditor extends Modal {
       return;
     }
     this.code(el, t === "script" ? "Script" : "Script (optional)", ELEMENT_SCRIPT_HELP, () => e.script, (v) => (e.script = v.trim() ? v : undefined), t === "script" ? 14 : 6);
+  }
+
+  /**
+   * An element's actions: one card per trigger (tap, double tap, hold…), each with what it does
+   * (show, hide or scroll to an element or a part, open a link, run an action) and, in Developer
+   * mode, a script run after it.
+   */
+  private drawActions(el: HTMLElement, e: LayoutElement) {
+    const box = el.createDiv({ cls: "phle-actions" });
+    const targets: Record<string, string> = { "": "Choose…" };
+    for (const p of this.parts) {
+      targets[p.id] = `Part: ${p.name}`;
+      const walk = (list: LayoutElement[], depth: number) => {
+        for (const c of list) {
+          if (c !== e) targets[c.id] = `${"\u00a0\u00a0".repeat(depth)}${ELEMENT_TYPES[c.type]?.name ?? c.type}${summary(c) ? `: ${summary(c)}` : ""}`;
+          walk(c.children ?? [], depth + 1);
+        }
+      };
+      walk(p.elements, 1);
+    }
+    const draw = () => {
+      box.empty();
+      new Setting(box)
+        .setName("Actions")
+        .setDesc("What tapping, holding… this element does on the phone (not in the live view here).")
+        .addButton((b) =>
+          b.setIcon("plus").setTooltip("Add an action").onClick(() => {
+            const used = new Set((e.actions ?? []).map((a) => a.trigger));
+            const trigger = (Object.keys(TRIGGERS) as TriggerKind[]).find((t) => !used.has(t)) ?? "tap";
+            const id = Math.random().toString(36).slice(2, 10);
+            (e.actions ??= []).push({ id, trigger, effect: "toggle" });
+            this.openActions.add(id);
+            this.changed("tree");
+            draw();
+          }),
+        );
+      for (const a of e.actions ?? []) this.drawAction(box, e, a, targets, draw);
+    };
+    draw();
+  }
+
+  /** Action cards that are unfolded (by action id); the others show one line. */
+  private openActions = new Set<string>();
+
+  private drawAction(box: HTMLElement, e: LayoutElement, a: ElementAction, targets: Record<string, string>, redraw: () => void) {
+    const open = this.openActions.has(a.id);
+    const card = box.createDiv({ cls: "phle-action" + (open ? " is-open" : "") });
+    const effect = a.effect ?? "none";
+    // The folded line: trigger → what it does; a click unfolds it.
+    const head = card.createDiv({ cls: "phle-action-head" });
+    setIcon(head.createSpan({ cls: "phle-action-fold" }), open ? "chevron-down" : "chevron-right");
+    head.createSpan({ cls: "phle-action-sum", text: actionSummary(a, targets) });
+    const del = head.createSpan({ cls: "phle-action-del clickable-icon", attr: { "aria-label": "Remove this action" } });
+    setIcon(del, "trash");
+    del.onclick = (ev) => {
+      ev.stopPropagation();
+      e.actions = (e.actions ?? []).filter((x) => x !== a);
+      if (!e.actions.length) e.actions = undefined;
+      this.openActions.delete(a.id);
+      this.changed("tree");
+      redraw();
+    };
+    head.onclick = () => {
+      if (open) this.openActions.delete(a.id);
+      else this.openActions.add(a.id);
+      redraw();
+    };
+    if (!open) return;
+    new Setting(card).setName("When").addDropdown((d) =>
+      d
+        .addOptions(TRIGGERS)
+        .setValue(a.trigger)
+        .onChange((v) => {
+          a.trigger = v as TriggerKind;
+          this.changed("none");
+          redraw();
+        }),
+    );
+    if (a.trigger === "drag") this.drawDropOn(card, a, targets);
+    new Setting(card).setName(a.trigger === "drag" ? "When dropped" : "Does").addDropdown((d) =>
+      d
+        .addOptions(EFFECTS)
+        .setValue(effect)
+        .onChange((v) => {
+          a.effect = v as EffectKind;
+          this.changed("none");
+          redraw();
+        }),
+    );
+    if (effect === "show" || effect === "hide" || effect === "toggle" || effect === "scroll") {
+      const opts = { ...targets };
+      if (a.target && !opts[a.target]) opts[a.target] = "(removed)";
+      new Setting(card)
+        .setName("Which")
+        .setDesc("In a list, an element of the same entry is the one used.")
+        .addDropdown((d) =>
+          d
+            .addOptions(opts)
+            .setValue(a.target ?? "")
+            .onChange((v) => {
+              a.target = v || undefined;
+              this.changed("none");
+            }),
+        );
+    }
+    if (effect === "link") this.text(card, "Link", "A note, an item… as [[link]]; may hold {expressions} (e.g. {item.ref}).", () => a.link, (v) => (a.link = v.trim() || undefined), "[[Note]]");
+    if (effect === "action") {
+      const names = Object.fromEntries([["", "Choose…"], ...this.o.actions.map((n) => [n, n])]);
+      if (a.action && !names[a.action]) names[a.action] = a.action;
+      new Setting(card).setName("Action").addDropdown((d) =>
+        d
+          .addOptions(names)
+          .setValue(a.action ?? "")
+          .onChange((v) => {
+            a.action = v || undefined;
+            this.changed("none");
+          }),
+      );
+      if (this.o.developer) this.text(card, "Arguments", "An expression giving the action's arguments (item is the list entry).", () => a.args, (v) => (a.args = v.trim() || undefined), "{ key: item.key }");
+    }
+    if (effect === "part") {
+      if (a.trigger === "drag")
+        new Setting(card).setName("Function of").addDropdown((d) =>
+          d
+            .addOptions({ self: "This element's part", target: "The part it is dropped on" })
+            .setValue(a.fnOf ?? "self")
+            .onChange((v) => {
+              a.fnOf = v === "target" ? "target" : undefined;
+              this.changed("none");
+            }),
+        );
+      this.text(card, "Function", "A name of what the part's setup script returns (ctx.part), e.g. select.", () => a.fn, (v) => (a.fn = v.trim() || undefined), "select");
+      if (this.o.developer) this.text(card, "Arguments", "An expression; an array gives several arguments (item is the list entry, parent the outer one).", () => a.args, (v) => (a.args = v.trim() || undefined), "[parent, item]");
+    }
+    if (this.o.developer)
+      this.code(card, "Script (optional)", "Runs after it, with the element's ctx plus ctx.event, ctx.trigger and ctx.targets (the shown or hidden nodes).", () => a.script, (v) => (a.script = v.trim() ? v : undefined), 4);
+    else if (a.script?.trim()) card.createDiv({ cls: "phle-hint", text: "This action has a script: turn on Developer mode (Settings) to see it." });
+  }
+
+  /** A drag action's drop places (chips, × removes one) and its condition. */
+  private drawDropOn(card: HTMLElement, a: ElementAction, targets: Record<string, string>) {
+    const set = new Setting(card).setName("Drop on").setDesc("The elements and parts it can be dropped on.");
+    const chips = set.controlEl.createDiv({ cls: "phle-drop-chips" });
+    for (const id of a.dropOn ?? []) {
+      const chip = chips.createSpan({ cls: "phle-drop-chip", text: (targets[id] ?? "(removed)").replace(/^\u00a0+/, "") });
+      const x = chip.createSpan({ cls: "phle-drop-x", attr: { "aria-label": "Remove" } });
+      setIcon(x, "x");
+      x.onclick = () => {
+        a.dropOn = (a.dropOn ?? []).filter((t) => t !== id);
+        if (!a.dropOn.length) a.dropOn = undefined;
+        this.changed("none");
+        chip.remove();
+      };
+    }
+    set.addDropdown((d) => {
+      d.addOption("", "Add…");
+      for (const [id, name] of Object.entries(targets)) if (id && !a.dropOn?.includes(id)) d.addOption(id, name);
+      d.onChange((v) => {
+        if (!v) return;
+        a.dropOn = [...(a.dropOn ?? []), v];
+        this.changed("none");
+        card.empty();
+        card.remove();
+        this.drawInspector();
+      });
+    });
+    this.text(
+      card,
+      "Only when",
+      "Optional: dropped only where this is true. target is the entry it is dropped on, targetPart that part's functions (e.g. targetPart.accepts(target, { from: \"bag\", item })).",
+      () => a.when,
+      (v) => (a.when = v.trim() || undefined),
+    );
   }
 
   /** Which column tab is open, per table. */
@@ -1581,6 +1764,19 @@ function sourceText(p: LayoutPart): string {
 }
 
 /** What a tree row says of an element. */
+/** One line for a folded action: "Tap → Show / hide: Text: Details". */
+function actionSummary(a: ElementAction, targets: Record<string, string>): string {
+  const name = (id?: string) => (id ? (targets[id] ?? "(removed)").replace(/^\u00a0+/, "") : "…");
+  const effect = a.effect ?? "none";
+  let what: string = EFFECTS[effect];
+  if (effect === "show" || effect === "hide" || effect === "toggle" || effect === "scroll") what += `: ${name(a.target)}`;
+  else if (effect === "link") what = `Link ${a.link ?? "…"}`;
+  else if (effect === "action") what = `Action ${a.action ?? "…"}`;
+  else if (effect === "part") what = `${a.fnOf === "target" ? "Its" : "Part's"} ${a.fn ?? "…"}()`;
+  const drop = a.trigger === "drag" ? ` onto ${(a.dropOn ?? []).map(name).join(", ") || "…"}` : "";
+  return `${TRIGGERS[a.trigger] ?? a.trigger}${drop} → ${what}${a.script?.trim() ? " + script" : ""}`;
+}
+
 function summary(e: LayoutElement): string {
   const bits: string[] = [];
   if (e.label) bits.push(e.type === "text" ? `"${e.label}"` : e.label);

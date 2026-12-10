@@ -1,6 +1,9 @@
+/* Item lines of the inventory parts (bag, bank, stashes, shops, equipment). The global CSS comes
+   last on the phone: a part changes these with a more precise selector (.ph-slot .ph-summary). */
 .ph-itembtn { padding: 11px 4px; gap: 10px; flex-wrap: nowrap; }
 .ph-qty { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .ph-name { flex: 1; gap: 0; flex-wrap: nowrap; }
 .ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }
 .ph-type-icon svg { width: 16px; height: 16px; }
 .ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }
+.ph-price { font-variant-numeric: tabular-nums; white-space: nowrap; }

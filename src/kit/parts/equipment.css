@@ -4,7 +4,5 @@
 .ph-slot-name { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); }
 .ph-slot-item { font-weight: 600; font-size: 15px; color: var(--text-normal); overflow-wrap: anywhere; gap: 2px; }
 .ph-slot-label { gap: 0; flex-wrap: nowrap; }
-.ph-type-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--text-muted); }
-.ph-type-icon svg { width: 16px; height: 16px; }
-.ph-summary { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 12px; color: var(--text-accent); }
+.ph-slot .ph-summary { margin-left: 0; font-size: 12px; }
 .ph-slot .ph-empty { padding: 0; text-align: left; font-style: italic; font-size: 14px; color: var(--text-faint); }

@@ -228,14 +228,15 @@ export class HubSettingsTab extends PluginSettingTab {
     return out;
   }
 
-  /** Edits a global part: in the layout editor of the first tab holding it (its live view), else alone. */
+  /** Edits a global part on its own (its live view drawn with the notes of the first tab holding it). */
   private editGlobal(g: LayoutPart, redraw: () => void) {
     const use = this.globalUses(g)[0];
     const s = this.hub.settings;
     const title = use ? use.r.match : "";
     new LayoutEditor(this.app, {
-      title: use ? `${use.label} (global part "${g.name}")` : `Global part "${g.name}"`,
-      layout: use ? use.layout : { parts: [g] },
+      title: `Global part "${g.name}"${use ? ` (drawn on ${use.label})` : ""}`,
+      layout: { parts: [g] },
+      globalOnly: true,
       others: [],
       actions: s.scripts.actions.map((a) => a.name).filter(Boolean),
       developer: s.developer,

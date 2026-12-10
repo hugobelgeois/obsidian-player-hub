@@ -23,9 +23,13 @@ describe("DM switches of the layouts", () => {
   it("parts and elements whose switch is off are left out", () => {
     const layout = defaultTabLayout("inventory");
     const names = (values: Record<string, unknown>) => partsShown(layout.parts, values).map((p) => p.name);
-    expect(names({})).toEqual(["Equipment", "Bag", "Text"]);
-    expect(names({ bank: true, town: "yes" })).toEqual(["Equipment", "Bag", "Bank", "Text"]);
-    const shops = (values: Record<string, unknown>) => JSON.stringify(partsShown(layout.parts, values).find((p) => p.name === "Shops"));
+    expect(names({})).toEqual(["Equipment", "Bag", "Bank, stashes and shops", "Text"]);
+    // The places part's tabs: each sent only while its switch is on.
+    const tabs = (values: Record<string, unknown>) => partsShown(layout.parts, values).find((p) => p.origin === "places")!.elements[0].children!.map((c) => c.label);
+    expect(tabs({})).toEqual([]);
+    expect(tabs({ bank: true, town: "yes" })).toEqual(["Bank"]);
+    expect(tabs({ bank: true, stash: true, town: true })).toEqual(["Bank", "Stashes", "Shops"]);
+    const shops = (values: Record<string, unknown>) => JSON.stringify(partsShown(layout.parts, values).find((p) => p.origin === "places"));
     expect(shops({ town: true })).not.toContain("Haggle (DC");
     expect(shops({ town: true, haggle: true })).toContain("Haggle (DC");
     // The layout itself is left as it was.

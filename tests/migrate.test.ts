@@ -4,7 +4,7 @@ import { mockApp } from "./mocks/obsidian";
 import { Hub } from "../src/hub";
 import { Scripts } from "../src/scripts/runtime";
 import { Pages } from "../src/pages/registry";
-import { loadSettings, tapAction, upgradeCode, upgradeDrags, upgradePart, type OldPart } from "../src/migrate";
+import { loadSettings, tapAction, upgradeCode, upgradeDrags, upgradePlaces, upgradePart, type OldPart } from "../src/migrate";
 import { newTemplate, type LayoutPart } from "../src/settings";
 import { defaultTabLayout, examplePart } from "../src/kit/layouts";
 import { layoutSwitches } from "../src/layout/switches";
@@ -168,8 +168,8 @@ describe("parts of the versions where a part was a script", () => {
     const s = loadSettings(OLD([]));
     const [top, inv] = s.templates[0].rules;
     expect(top.layout?.parts.map((p) => p.origin)).toEqual(["text"]);
-    // "Bank, stashes and shops" is now three parts.
-    expect(inv.layout?.parts.map((p) => p.origin)).toEqual(["equipment", "bag", "bank", "stashes", "shops"]);
+    // "Bank, stashes and shops": one part, a tab each.
+    expect(inv.layout?.parts.map((p) => p.origin)).toEqual(["equipment", "bag", "places"]);
     for (const p of inv.layout!.parts) isExample(p, p.origin!);
     expect("label" in inv).toBe(false);
     expect("layouts" in s).toBe(false);
@@ -186,17 +186,15 @@ describe("parts of the versions where a part was a script", () => {
     isExample(one(upgradePart({ id: "b", name: "Bag", code: shim + fixture("prev-bag.js"), origin: "bag" })), "bag");
     isExample(one(upgradePart({ id: "e", name: "e", code: fixture("script-equipment.js"), origin: "equipment" })), "equipment");
     const places = upgradePart({ id: "p", name: "p", code: fixture("script-places.js"), origin: "places" });
-    expect(places.map((p) => p.origin)).toEqual(["bank", "stashes", "shops"]);
+    expect(places.map((p) => p.origin)).toEqual(["places"]);
     for (const p of places) isExample(p, p.origin!);
   });
-  it("the visual \"Bank, stashes and shops\" example becomes Bank, Stashes and Shops; changed, it stays", () => {
+  it("the visual \"Bank, stashes and shops\" example becomes this version's; changed, it stays", () => {
     const saved = JSON.parse(fixture("visual-places.json")) as LayoutPart;
     const parts = upgradePart(saved);
-    expect(parts.map((p) => [p.origin, p.dmSwitch?.key])).toEqual([
-      ["bank", "bank"],
-      ["stashes", "stash"],
-      ["shops", "town"],
-    ]);
+    expect(parts.map((p) => p.origin)).toEqual(["places"]);
+    // A tab each, with its switch.
+    expect(parts[0].elements[0].children!.map((c) => c.dmSwitch?.key)).toEqual(["bank", "stash", "town"]);
     const mine = { ...saved, css: "x" };
     expect(upgradePart(mine)).toEqual([mine]);
   });
@@ -303,7 +301,7 @@ describe("layouts of before actions and the global CSS", () => {
     expect(p.css).toBe(".mine { color: red; }");
     expect(s.globalCss).toContain(".ph-itembtn");
     expect(s.globalCss).toContain(".x { color: blue; }");
-    expect(s.layoutsVersion).toBe(2);
+    expect(s.layoutsVersion).toBe(3);
     const again = loadSettings(JSON.parse(JSON.stringify(s)));
     expect(again.globalCss).toBe(s.globalCss);
     const up = [...(function* walk(l: typeof p.elements): Generator<(typeof p.elements)[number]> { for (const e of l) { yield e; yield* walk(e.children ?? []); } })(p.elements)].find((e) => e.style === "ph-itembtn")!;
@@ -336,4 +334,25 @@ it("turns the inventory examples' drag and drop scripts into drag actions onto t
   upgradeDrags([{ id: "q", name: "Q", source: "none", elements: [d2, mine] }]);
   expect(d2.script).toBeDefined();
   expect(mine.script).toBe("ctx.drag({ mine: 1 });");
+});
+
+it("puts the Bank, Stashes and Shops parts into one global part with a tab each, drags following", () => {
+  const place = (origin: string, gid: string, bag: string) => ({
+    id: origin,
+    name: origin,
+    origin,
+    source: "action" as const,
+    elements: [newElement("list", { path: `part.of('${origin}')`, children: [{ ...newElement("group"), id: gid, children: [newElement("row", { actions: [{ id: "t", trigger: "drag", dropOn: [bag], effect: "part", fn: "toBag" }] })] }] })],
+  });
+  const bagLine = newElement("row", { actions: [{ id: "d", trigger: "drag", dropOn: ["slot-1", "b1", "s1", "sh1"], effect: "part", fn: "dropped" }] });
+  const layout: { parts: LayoutPart[] } = { parts: [{ id: "bag", name: "Bag", source: "none" as const, elements: [bagLine] }, place("bank", "b1", "my-bag"), place("stashes", "s1", "my-bag"), place("shops", "sh1", "my-bag")] };
+  const globals: LayoutPart[] = [];
+  upgradePlaces(layout, globals);
+  expect(layout.parts.map((p) => p.origin ?? p.name)).toEqual(["Bag", "places"]);
+  expect(globals).toEqual([layout.parts[1]]);
+  expect(layout.parts[1].global).toBeTruthy();
+  expect(bagLine.actions![0].dropOn).toEqual(["slot-1", "bank-place", "stashes-place", "shops-place"]);
+  // Its items drag onto the bag the old ones did.
+  const toBag = JSON.stringify(layout.parts[1]).match(/"dropOn":\["my-bag"\]/g);
+  expect(toBag).toHaveLength(3);
 });

@@ -9,10 +9,10 @@ import { kitIds, kitScripts } from "./kit";
 
 /** Settings saved before `kitOffered`: they had every script of the kit but these. */
 const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link");
-import { examplePart, itemDrags, KIT_GLOBAL_CSS, type ItemFrom } from "./kit/layouts";
+import { DROP, examplePart, itemDrags, KIT_GLOBAL_CSS, type ItemFrom } from "./kit/layouts";
 import { allElements, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
 import { defaultSettings, LAYOUTS_VERSION, type HubSettings } from "./settings";
-import { linkGlobalParts } from "./layout/globals";
+import { linkGlobalParts, makeGlobal } from "./layout/globals";
 
 type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
 const ALL_MODULES: ModuleId[] = ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"];
@@ -76,7 +76,10 @@ const OLD_STARTERS: Record<string, string[]> = {
 
 /** The visual "Bank, stashes and shops" example part (elements, setup, CSS), by hash: now split in three. */
 const VISUAL_PLACES = ["f2d13585"];
-const PLACES_SPLIT = ["bank", "stashes", "shops"];
+/** What the places examples of earlier versions are now: one part, a tab each. */
+const PLACES_SPLIT = ["places"];
+/** The places examples of version 2, one part each. */
+const OLD_PLACE_PARTS = ["bank", "stashes", "shops"];
 
 /** `ui.itemSheet` and `ui.moneySheet` of an earlier version, made with `ui.sheet`, for parts that still use them. */
 const OLD_SHEETS = `// Sheets of an earlier version (items, coins), now made with ui.sheet.
@@ -277,6 +280,34 @@ export function upgradeDrags(parts: LayoutPart[]) {
   if (!all.some((e) => e.script?.includes("ctx.drag("))) for (const e of drops) e.script = undefined;
 }
 
+/**
+ * The Bank, Stashes and Shops parts of a tab as one "Bank, stashes and shops" part (a tab each,
+ * the same DM switches), where the first of them was; made global. Drags aiming at their drop
+ * places aim at the new ones; the new part's items drag onto the bag the old ones dragged onto.
+ */
+export function upgradePlaces(layout: TabLayout, globals: LayoutPart[]) {
+  const old = layout.parts.filter((p) => OLD_PLACE_PARTS.includes(p.origin ?? "") && !p.global);
+  if (!old.length) return;
+  const placeIds = new Map<string, string>();
+  const bag = new Set<string>();
+  for (const p of old) {
+    for (const e of allElements(p.elements)) {
+      // The lists of places (part.of(…)): each place's group is where items are dropped.
+      if (e.type === "list" && /\bpart\.of\(/.test(e.path ?? "")) for (const g of e.children ?? []) placeIds.set(g.id, `${p.origin}-place`);
+      for (const a of e.actions ?? []) if (a.trigger === "drag" && a.fn === "toBag") a.dropOn?.forEach((id) => bag.add(id));
+    }
+  }
+  const part = examplePart("places")!;
+  if (bag.size) for (const e of allElements(part.elements)) for (const a of e.actions ?? []) if (a.dropOn?.includes(DROP.bag)) a.dropOn = [...bag];
+  const at = layout.parts.indexOf(old[0]);
+  const rest = layout.parts.filter((p) => !old.includes(p));
+  rest.splice(Math.min(at, rest.length), 0, part);
+  layout.parts.splice(0, layout.parts.length, ...rest);
+  for (const p of layout.parts) for (const e of allElements(p.elements)) for (const a of e.actions ?? []) if (a.dropOn) a.dropOn = [...new Set(a.dropOn.map((id) => placeIds.get(id) ?? id))];
+  part.name = "Bank, stashes and shops";
+  makeGlobal(part, globals);
+}
+
 export function upgradeLayouts(out: HubSettings, from: number) {
   if (from >= LAYOUTS_VERSION) return;
   // Every tab's layout, and the global parts (the same objects when tabs hold them).
@@ -300,6 +331,8 @@ export function upgradeLayouts(out: HubSettings, from: number) {
       }
   // 2: drags.
   if (from < 2) for (const l of layouts) upgradeDrags(l.parts);
+  // 3: places in one part (tabs' layouts only: not the global parts list).
+  if (from < 3) for (const l of layouts.slice(0, -1)) upgradePlaces(l, out.globalParts);
   if (usesKit && !out.globalCss.includes("ph-itembtn")) out.globalCss = out.globalCss.trim() ? `${KIT_GLOBAL_CSS}\n${out.globalCss}` : KIT_GLOBAL_CSS;
 }
 

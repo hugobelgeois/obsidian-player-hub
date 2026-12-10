@@ -122,22 +122,22 @@ items:
   });
   const els: Record<string, El> = {};
   const out: Record<string, string> = {};
-  for (const id of ["equipment", "bag", "bank", "stashes", "shops"]) {
+  for (const id of ["equipment", "bag", "places"]) {
     els[id] = await draw(examplePart(id)!, b);
     out[id] = els[id].text().replace(/\s+/g, " ").trim();
   }
-  for (const id of ["equipment", "bag", "bank", "stashes", "shops"]) expect(out[id], id).not.toContain("problem");
+  for (const id of ["equipment", "bag", "places"]) expect(out[id], id).not.toContain("problem");
   expect(out.bag).toContain("Rope");
   expect(out.bag).toContain("3 gp");
   // Equipped without a slot: in the bag, marked; its slot is empty.
   expect(out.bag).toContain("1× Torch Equipped");
   expect(out.equipment).toContain("Equipment Hand Empty");
-  expect(out.bank).toContain("Gem");
-  expect(out.bank).toContain("7 gp");
-  expect(out.bank).toContain("Withdraw…");
-  // No stash or shop open: those parts show nothing.
-  expect(out.stashes).toBe("");
-  expect(out.shops).toBe("");
+  expect(out.places).toContain("Gem");
+  expect(out.places).toContain("7 gp");
+  expect(out.places).toContain("Withdraw…");
+  // No stash or shop open: only the Bank tab, so no tab bar.
+  expect(els.places.find((e) => e.className === "ph-tabs")).toBeUndefined();
+  expect(out.places).not.toContain("Merchant's purse");
   // The equipment brings the CSS of its slots; the item lines' look is in the global CSS.
   expect(b.rec.styles.some((c) => c.includes(".ph-slot"))).toBe(true);
   expect(b.rec.styles.some((c) => c.includes(".ph-itembtn"))).toBe(false);
@@ -167,7 +167,7 @@ items:
 });
 
 it("shows nothing of the inventory on another player's note", async () => {
-  for (const id of ["equipment", "bag", "bank", "stashes", "shops"]) {
+  for (const id of ["equipment", "bag", "places"]) {
     let asked = false;
     const b = base({ editable: false, get: async () => ((asked = true), null) });
     const el = await draw(examplePart(id)!, b);

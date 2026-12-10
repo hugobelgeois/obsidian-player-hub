@@ -71,6 +71,8 @@ export interface LayoutEditorOptions {
     /** Settings → General → Phone → Global CSS. */
     globalCss: string;
   };
+  /** Editing one global part on its own (Settings → Parts): no other parts can be added, none removed or unlinked. */
+  globalOnly?: boolean;
   /** The part selected when it opens (default: the first). */
   select?: LayoutPart;
   /** Called after every change (the caller saves). */
@@ -263,7 +265,7 @@ export class LayoutEditor extends Modal {
   /** Deletes a part (with its elements); the one after it gets selected. */
   private deletePart(part: LayoutPart): boolean {
     const i = this.parts.indexOf(part);
-    if (i < 0) return false;
+    if (i < 0 || this.o.globalOnly) return false;
     this.remember();
     this.parts.splice(i, 1);
     const next = this.parts[Math.min(i, this.parts.length - 1)];
@@ -359,7 +361,7 @@ export class LayoutEditor extends Modal {
       const list = el.createDiv({ cls: "phle-chips" });
       for (const f of fields ?? []) this.chip(list, kindIcon(f.kind), f.label, `${f.key} (${f.kind})`, () => fieldElement(f));
     }
-    this.drawGlobalParts(el);
+    if (!this.o.globalOnly) this.drawGlobalParts(el);
     this.drawTabBlocks(el);
   }
 
@@ -551,6 +553,7 @@ export class LayoutEditor extends Modal {
    */
   private paste(): boolean {
     if (!copied) return false;
+    if ("part" in copied && this.o.globalOnly) return false;
     this.remember();
     if ("part" in copied) {
       const p = clonePart(copied.part);
@@ -627,19 +630,35 @@ export class LayoutEditor extends Modal {
     };
   }
 
+  /** Parts unfolded in the Elements list (by id); the others show only their title. */
+  private openParts = new Set<string>();
+
   private drawList() {
     const el = this.treeEl;
     el.empty();
     if (!this.parts.length) el.createDiv({ cls: "phle-hint", text: "No parts: the tab shows its text as in the vault. Add a part below." });
     this.parts.forEach((part, i) => {
-      const box = el.createDiv({ cls: "phle-part" + (this.sel?.part === part && !this.sel.el ? " is-selected" : "") });
+      // Folded unless opened, or holding the selected element.
+      const open = this.openParts.has(part.id) || (this.sel?.part === part && !!this.sel.el);
+      const box = el.createDiv({ cls: "phle-part" + (this.sel?.part === part && !this.sel.el ? " is-selected" : "") + (open ? "" : " is-folded") });
       const head = box.createDiv({ cls: "phle-part-head" });
+      const fold = head.createSpan({ cls: "phle-part-fold", attr: { "aria-label": open ? "Fold" : "Unfold" } });
+      setIcon(fold, open ? "chevron-down" : "chevron-right");
+      fold.onclick = (ev) => {
+        ev.stopPropagation();
+        if (open) {
+          this.openParts.delete(part.id);
+          if (this.sel?.part === part && this.sel.el) this.sel = { part, el: null };
+        } else this.openParts.add(part.id);
+        this.drawTree();
+        this.drawInspector();
+      };
       setIcon(head.createSpan({ cls: "phle-row-icon" }), part.source === "block" ? "scroll-text" : part.source === "action" ? "zap" : "square");
       head.createSpan({ cls: "phle-part-name", text: part.name || "(unnamed part)" });
       head.createSpan({ cls: "phle-row-desc", text: sourceText(part) });
       if (part.dmSwitch?.key) setIcon(head.createSpan({ cls: "phle-row-marks", attr: { "aria-label": `Toggled by the DM (${part.dmSwitch.key})` } }), "toggle-right");
       const btns = head.createSpan({ cls: "phle-row-btns" });
-      if (part.global) {
+      if (part.global && !this.o.globalOnly) {
         this.iconBtn(btns, "link", "Global part: editing it changes it in every tab. Click to unlink (this tab gets its own copy).", false, () => this.unlink(part));
         btns.lastElementChild?.addClass("phle-linked");
       }
@@ -654,13 +673,17 @@ export class LayoutEditor extends Modal {
       head.onclick = () => this.select({ part, el: null });
       // Dropped on a part's title: first in the part.
       this.dropZone(head, (moved) => part.elements.unshift(moved), part);
+      if (!open) {
+        head.createSpan({ cls: "phle-part-count", text: `${part.elements.length} element${part.elements.length === 1 ? "" : "s"}` });
+        return;
+      }
       const list = box.createDiv({ cls: "phle-elements" });
       for (const e of part.elements) this.drawRow(list, part, e, 0);
       // Dropped below the last element: last in the part.
       const end = box.createDiv({ cls: "phle-end", text: part.elements.length ? "" : "Empty: add elements from the left." });
       this.dropZone(end, (moved) => part.elements.push(moved), part);
     });
-    this.drawAddPart(el);
+    if (!this.o.globalOnly) this.drawAddPart(el);
   }
 
   // ---------- live view ----------
@@ -1099,7 +1122,9 @@ export class LayoutEditor extends Modal {
         b
           .setIcon("copy")
           .setTooltip("Duplicate")
+          .setDisabled(!!this.o.globalOnly)
           .onClick(() => {
+            if (this.o.globalOnly) return;
             const c = clonePart(part);
             c.name = `${part.name} (copy)`;
             this.parts.splice(i + 1, 0, c);
@@ -1128,10 +1153,11 @@ export class LayoutEditor extends Modal {
       .addExtraButton((b) =>
         b
           .setIcon("trash")
-          .setTooltip("Delete this part")
+          .setTooltip(this.o.globalOnly ? "Delete it in Settings → Parts" : "Delete this part")
+          .setDisabled(!!this.o.globalOnly)
           .onClick(() => this.deletePart(part)),
       );
-    if (this.o.globals) {
+    if (this.o.globals && !this.o.globalOnly) {
       const g = new Setting(el).setName(part.global ? "Global part" : "Make it global");
       if (part.global) {
         g.setDesc("Linked: editing it here changes it in every tab holding it (Settings → Parts). Unlink to give this tab its own copy.").addButton((b) =>
@@ -1752,7 +1778,6 @@ export class LayoutEditor extends Modal {
       this.text(box, "Label in the DM view", "Empty: the name of this.", () => sw.label, (v) => (sw.label = v.trim() || undefined));
       this.text(box, "Description", "", () => sw.desc, (v) => (sw.desc = v.trim() || undefined));
       this.buttons(box, "Buttons", () => sw.buttons, (b) => (sw.buttons = b));
-      if (!isPart) return;
       new Setting(box)
         .setName("DM also picks notes")
         .setDesc("Under the switch, the DM picks notes (e.g. the open merchants). Scripts read the list of paths as hub.values[notes key].")

@@ -596,3 +596,18 @@
   opacity: 0.5;
   cursor: default;
 }
+/* Folded parts in the Elements list */
+.phle-part-fold {
+  display: inline-flex;
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.phle-part-fold svg {
+  width: 14px;
+  height: 14px;
+}
+.phle-part-count {
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}

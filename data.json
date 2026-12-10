@@ -110,9 +110,9 @@
                                     "trigger": "drag",
                                     "dropOn": [
                                       "equipment-8",
-                                      "bank-19",
-                                      "stashes-19",
-                                      "shops-23"
+                                      "bank-place",
+                                      "stashes-place",
+                                      "shops-place"
                                     ],
                                     "when": "targetPart.accepts(target, { from: \"slot\", item, slot: parent.id })",
                                     "effect": "part",
@@ -290,9 +290,9 @@
                                 "trigger": "drag",
                                 "dropOn": [
                                   "equipment-8",
-                                  "bank-19",
-                                  "stashes-19",
-                                  "shops-23"
+                                  "bank-place",
+                                  "stashes-place",
+                                  "shops-place"
                                 ],
                                 "when": "targetPart.accepts(target, { from: \"bag\", item })",
                                 "effect": "part",
@@ -311,797 +311,623 @@
                 "statblock": "Aerethios - Entity"
               },
               {
-                "id": "zsn0zl3i",
-                "name": "Bank",
-                "origin": "bank",
+                "id": "f79pg2ou",
+                "name": "Bank, stashes and shops",
+                "origin": "places",
                 "source": "action",
                 "action": "inventory",
                 "ownOnly": true,
-                "dmSwitch": {
-                  "key": "bank",
-                  "label": "Bank",
-                  "desc": "Players can deposit and withdraw at their bank."
-                },
-                "when": "part.of('bank').length",
+                "when": "part.of('bank').length || part.of('stash').length || part.of('shop').length",
                 "setup": "// Bank, stashes and shops (one setup for the three parts): what their elements read and their scripts use (ctx.part.…).\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst pct = (r) => Math.round(r * 100) + \"%\";\n\n// What the DM opened, one list: { id, label, kind, stored (bank or stash) or shop }.\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", kind: \"bank\", stored: data.bank, shop: null });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, kind: \"stash\", stored: c, shop: null });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, kind: \"shop\", stored: null, shop });\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\n/** One unit goes at once; for a stack, the sheet asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const actions =\n    it.price && max > 0 ? [{ label: \"Buy (\" + it.price + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty }) }] : [];\n  itemSheet({\n    item: it,\n    maxQty: Math.max(1, max),\n    subtitle: !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\",\n    actions,\n  });\n}\n\nreturn {\n  places,\n\n  /** The places of one kind (bank, stash, shop): what a part lists. */\n  of: (kind) => places.filter((p) => p.kind === kind),\n\n  /** The items of a place: stored ones, or a shop's stock. */\n  items: (place) => (place.stored ? place.stored.items : place.shop.stock),\n\n  /** Tapped item of a place. */\n  select(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    itemSheet({ item: it, maxQty: it.qty, actions: [{ label: \"Take\", cta: true, withQty: true, run: move(place.stored.loc, me.loc, it) }] });\n  },\n\n  /** Dropped on the bag. */\n  toBag(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  /** Take coins from a bank (withdraw, with its fee) or a stash. */\n  coins(place) {\n    const c = place.stored;\n    const bank = c.loc.kind === \"bank\";\n    const note = bank && data.bankFee > 0 ? \"Withdrawal fee: \" + pct(data.bankFee) + \".\" : undefined;\n    coinSheet(bank ? \"Withdraw\" : \"Take from \" + c.title, c.purse, [{ label: bank ? \"Withdraw\" : \"Take\", note, run: pay(c.loc, me.loc) }]);\n  },\n\n  haggle: (place) => ctx.call(\"haggle\", { merchant: place.shop.path }).catch(() => {}),\n\n  /** From the bag or a slot: put in a bank or stash, or sell to a shop. */\n  accepts(place, src) {\n    if (!src.item || (src.from !== \"bag\" && src.from !== \"slot\")) return false;\n    return place.shop ? !!place.shop.sell[src.item.index] : true;\n  },\n  dropped(place, src) {\n    const it = src.item;\n    if (!place.shop) return withQty(it, \"Put in \" + place.label, move(me.loc, place.stored.loc, it));\n    const shop = place.shop;\n    const p = shop.sell[it.index];\n    withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n  },\n};\n",
                 "elements": [
                   {
-                    "id": "bank-20",
-                    "type": "list",
-                    "path": "part.of('bank')",
-                    "layout": "stack",
-                    "empty": "",
-                    "children": [
-                      {
-                        "id": "bank-19",
-                        "type": "group",
-                        "children": [
-                          {
-                            "id": "bank-8",
-                            "type": "group",
-                            "label": "{item.label}",
-                            "style": "card",
-                            "children": [
-                              {
-                                "id": "bank-5",
-                                "type": "row",
-                                "when": "money",
-                                "children": [
-                                  {
-                                    "id": "bank-3",
-                                    "type": "group",
-                                    "children": [
-                                      {
-                                        "id": "bank-1",
-                                        "type": "text",
-                                        "label": "Purse",
-                                        "style": "muted"
-                                      },
-                                      {
-                                        "id": "bank-2",
-                                        "type": "text",
-                                        "label": "{item.stored.purse}",
-                                        "style": "big bold"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "bank-4",
-                                    "type": "button",
-                                    "label": "Withdraw…",
-                                    "style": "end",
-                                    "actions": [
-                                      {
-                                        "id": "3nsgd265",
-                                        "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "coins",
-                                        "args": "item"
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "bank-6",
-                                "type": "text",
-                                "label": "{item.stored.used} / {item.stored.max} {unit}",
-                                "style": "muted",
-                                "when": "item.stored.max !== null"
-                              },
-                              {
-                                "id": "bank-7",
-                                "type": "bar",
-                                "path": "item.stored.used",
-                                "max": "item.stored.max",
-                                "when": "item.stored.max !== null"
-                              }
-                            ]
-                          },
-                          {
-                            "id": "bank-17",
-                            "type": "list",
-                            "style": "card",
-                            "path": "part.items(item)",
-                            "tabsBy": "item.tab",
-                            "tabOrder": "categoryTabs",
-                            "tabAll": true,
-                            "empty": "Empty",
-                            "layout": "lines",
-                            "children": [
-                              {
-                                "id": "bank-16",
-                                "type": "row",
-                                "style": "ph-itembtn",
-                                "children": [
-                                  {
-                                    "id": "bank-9",
-                                    "type": "text",
-                                    "label": "{item.qty}×",
-                                    "style": "ph-qty"
-                                  },
-                                  {
-                                    "id": "bank-12",
-                                    "type": "row",
-                                    "style": "ph-name",
-                                    "children": [
-                                      {
-                                        "id": "bank-10",
-                                        "type": "icon",
-                                        "path": "item.icon",
-                                        "style": "ph-type-icon"
-                                      },
-                                      {
-                                        "id": "bank-11",
-                                        "type": "text",
-                                        "label": "{item.name}"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "bank-13",
-                                    "type": "text",
-                                    "label": "Equipped",
-                                    "style": "tag eq",
-                                    "when": "item.equipped && !item.inSlots.length"
-                                  },
-                                  {
-                                    "id": "bank-14",
-                                    "type": "text",
-                                    "label": "{item.rarity}",
-                                    "style": "tag",
-                                    "when": "item.rarity"
-                                  },
-                                  {
-                                    "id": "bank-15",
-                                    "type": "text",
-                                    "label": "{item.summary}",
-                                    "style": "ph-summary",
-                                    "when": "item.summary"
-                                  }
-                                ],
-                                "actions": [
-                                  {
-                                    "id": "aeyxyqxj",
-                                    "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "select",
-                                    "args": "[parent, item]"
-                                  },
-                                  {
-                                    "id": "jl505pkn",
-                                    "trigger": "drag",
-                                    "dropOn": [
-                                      "bag-18"
-                                    ],
-                                    "effect": "part",
-                                    "fn": "toBag",
-                                    "args": "[parent, item]"
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "bank-18",
-                            "type": "text",
-                            "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
-                            "style": "muted small center"
-                          }
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "id": "4rshyxn9",
-                    "type": "list",
-                    "path": "part.of('bank')",
-                    "layout": "stack",
-                    "empty": "",
-                    "children": [
-                      {
-                        "id": "c1shwj68",
-                        "type": "group",
-                        "children": [
-                          {
-                            "id": "zvoolotz",
-                            "type": "group",
-                            "label": "{item.label}",
-                            "style": "card",
-                            "children": [
-                              {
-                                "id": "tcywhx8x",
-                                "type": "row",
-                                "when": "money",
-                                "children": [
-                                  {
-                                    "id": "40w98li7",
-                                    "type": "group",
-                                    "children": [
-                                      {
-                                        "id": "cizwjvon",
-                                        "type": "text",
-                                        "label": "Purse",
-                                        "style": "muted"
-                                      },
-                                      {
-                                        "id": "clsbc1pe",
-                                        "type": "text",
-                                        "label": "{item.stored.purse}",
-                                        "style": "big bold"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "sysg1b4p",
-                                    "type": "button",
-                                    "label": "Withdraw…",
-                                    "style": "end",
-                                    "actions": [
-                                      {
-                                        "id": "3nsgd265",
-                                        "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "coins",
-                                        "args": "item"
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "3wbime75",
-                                "type": "text",
-                                "label": "{item.stored.used} / {item.stored.max} {unit}",
-                                "style": "muted",
-                                "when": "item.stored.max !== null"
-                              },
-                              {
-                                "id": "ggaiaowc",
-                                "type": "bar",
-                                "path": "item.stored.used",
-                                "max": "item.stored.max",
-                                "when": "item.stored.max !== null"
-                              }
-                            ]
-                          },
-                          {
-                            "id": "jx7eqjmb",
-                            "type": "list",
-                            "style": "card",
-                            "path": "part.items(item)",
-                            "tabsBy": "item.tab",
-                            "tabOrder": "categoryTabs",
-                            "tabAll": true,
-                            "empty": "Empty",
-                            "layout": "lines",
-                            "children": [
-                              {
-                                "id": "sethiuv3",
-                                "type": "row",
-                                "style": "ph-itembtn",
-                                "children": [
-                                  {
-                                    "id": "d16ofy29",
-                                    "type": "text",
-                                    "label": "{item.qty}×",
-                                    "style": "ph-qty"
-                                  },
-                                  {
-                                    "id": "00pmyiao",
-                                    "type": "row",
-                                    "style": "ph-name",
-                                    "children": [
-                                      {
-                                        "id": "43z8r8as",
-                                        "type": "icon",
-                                        "path": "item.icon",
-                                        "style": "ph-type-icon"
-                                      },
-                                      {
-                                        "id": "hpyh751e",
-                                        "type": "text",
-                                        "label": "{item.name}"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "s2chzchl",
-                                    "type": "text",
-                                    "label": "Equipped",
-                                    "style": "tag eq",
-                                    "when": "item.equipped && !item.inSlots.length"
-                                  },
-                                  {
-                                    "id": "5a9atszp",
-                                    "type": "text",
-                                    "label": "{item.rarity}",
-                                    "style": "tag",
-                                    "when": "item.rarity"
-                                  },
-                                  {
-                                    "id": "70wuuset",
-                                    "type": "text",
-                                    "label": "{item.summary}",
-                                    "style": "ph-summary",
-                                    "when": "item.summary"
-                                  }
-                                ],
-                                "actions": [
-                                  {
-                                    "id": "aeyxyqxj",
-                                    "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "select",
-                                    "args": "[parent, item]"
-                                  },
-                                  {
-                                    "id": "jl505pkn",
-                                    "trigger": "drag",
-                                    "dropOn": [
-                                      "bag-18"
-                                    ],
-                                    "effect": "part",
-                                    "fn": "toBag",
-                                    "args": "[parent, item]"
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "de3e5e1s",
-                            "type": "text",
-                            "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
-                            "style": "muted small center"
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "mqnqnv15",
-                "name": "Stashes",
-                "origin": "stashes",
-                "source": "action",
-                "action": "inventory",
-                "ownOnly": true,
-                "dmSwitch": {
-                  "key": "stash",
-                  "label": "Stashes",
-                  "desc": "Players can use the open stashes they have access to.",
-                  "notes": {
-                    "key": "stashes",
-                    "label": "Open stashes",
-                    "block": "stash"
-                  }
-                },
-                "when": "part.of('stash').length",
-                "setup": "// Bank, stashes and shops (one setup for the three parts): what their elements read and their scripts use (ctx.part.…).\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst pct = (r) => Math.round(r * 100) + \"%\";\n\n// What the DM opened, one list: { id, label, kind, stored (bank or stash) or shop }.\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", kind: \"bank\", stored: data.bank, shop: null });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, kind: \"stash\", stored: c, shop: null });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, kind: \"shop\", stored: null, shop });\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\n/** One unit goes at once; for a stack, the sheet asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const actions =\n    it.price && max > 0 ? [{ label: \"Buy (\" + it.price + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty }) }] : [];\n  itemSheet({\n    item: it,\n    maxQty: Math.max(1, max),\n    subtitle: !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\",\n    actions,\n  });\n}\n\nreturn {\n  places,\n\n  /** The places of one kind (bank, stash, shop): what a part lists. */\n  of: (kind) => places.filter((p) => p.kind === kind),\n\n  /** The items of a place: stored ones, or a shop's stock. */\n  items: (place) => (place.stored ? place.stored.items : place.shop.stock),\n\n  /** Tapped item of a place. */\n  select(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    itemSheet({ item: it, maxQty: it.qty, actions: [{ label: \"Take\", cta: true, withQty: true, run: move(place.stored.loc, me.loc, it) }] });\n  },\n\n  /** Dropped on the bag. */\n  toBag(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  /** Take coins from a bank (withdraw, with its fee) or a stash. */\n  coins(place) {\n    const c = place.stored;\n    const bank = c.loc.kind === \"bank\";\n    const note = bank && data.bankFee > 0 ? \"Withdrawal fee: \" + pct(data.bankFee) + \".\" : undefined;\n    coinSheet(bank ? \"Withdraw\" : \"Take from \" + c.title, c.purse, [{ label: bank ? \"Withdraw\" : \"Take\", note, run: pay(c.loc, me.loc) }]);\n  },\n\n  haggle: (place) => ctx.call(\"haggle\", { merchant: place.shop.path }).catch(() => {}),\n\n  /** From the bag or a slot: put in a bank or stash, or sell to a shop. */\n  accepts(place, src) {\n    if (!src.item || (src.from !== \"bag\" && src.from !== \"slot\")) return false;\n    return place.shop ? !!place.shop.sell[src.item.index] : true;\n  },\n  dropped(place, src) {\n    const it = src.item;\n    if (!place.shop) return withQty(it, \"Put in \" + place.label, move(me.loc, place.stored.loc, it));\n    const shop = place.shop;\n    const p = shop.sell[it.index];\n    withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n  },\n};\n",
-                "elements": [
-                  {
-                    "id": "stashes-20",
-                    "type": "list",
-                    "path": "part.of('stash')",
-                    "tabsBy": "item.label",
-                    "tabAll": false,
-                    "layout": "stack",
-                    "empty": "",
-                    "children": [
-                      {
-                        "id": "stashes-19",
-                        "type": "group",
-                        "children": [
-                          {
-                            "id": "stashes-8",
-                            "type": "group",
-                            "label": "{item.label}",
-                            "style": "card",
-                            "children": [
-                              {
-                                "id": "stashes-5",
-                                "type": "row",
-                                "when": "money",
-                                "children": [
-                                  {
-                                    "id": "stashes-3",
-                                    "type": "group",
-                                    "children": [
-                                      {
-                                        "id": "stashes-1",
-                                        "type": "text",
-                                        "label": "Purse",
-                                        "style": "muted"
-                                      },
-                                      {
-                                        "id": "stashes-2",
-                                        "type": "text",
-                                        "label": "{item.stored.purse}",
-                                        "style": "big bold"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "stashes-4",
-                                    "type": "button",
-                                    "label": "Take coins…",
-                                    "style": "end",
-                                    "actions": [
-                                      {
-                                        "id": "lew0l58v",
-                                        "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "coins",
-                                        "args": "item"
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "stashes-6",
-                                "type": "text",
-                                "label": "{item.stored.used} / {item.stored.max} {unit}",
-                                "style": "muted",
-                                "when": "item.stored.max !== null"
-                              },
-                              {
-                                "id": "stashes-7",
-                                "type": "bar",
-                                "path": "item.stored.used",
-                                "max": "item.stored.max",
-                                "when": "item.stored.max !== null"
-                              }
-                            ]
-                          },
-                          {
-                            "id": "stashes-17",
-                            "type": "list",
-                            "style": "card",
-                            "path": "part.items(item)",
-                            "tabsBy": "item.tab",
-                            "tabOrder": "categoryTabs",
-                            "tabAll": true,
-                            "empty": "Empty",
-                            "layout": "lines",
-                            "children": [
-                              {
-                                "id": "stashes-16",
-                                "type": "row",
-                                "style": "ph-itembtn",
-                                "children": [
-                                  {
-                                    "id": "stashes-9",
-                                    "type": "text",
-                                    "label": "{item.qty}×",
-                                    "style": "ph-qty"
-                                  },
-                                  {
-                                    "id": "stashes-12",
-                                    "type": "row",
-                                    "style": "ph-name",
-                                    "children": [
-                                      {
-                                        "id": "stashes-10",
-                                        "type": "icon",
-                                        "path": "item.icon",
-                                        "style": "ph-type-icon"
-                                      },
-                                      {
-                                        "id": "stashes-11",
-                                        "type": "text",
-                                        "label": "{item.name}"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "stashes-13",
-                                    "type": "text",
-                                    "label": "Equipped",
-                                    "style": "tag eq",
-                                    "when": "item.equipped && !item.inSlots.length"
-                                  },
-                                  {
-                                    "id": "stashes-14",
-                                    "type": "text",
-                                    "label": "{item.rarity}",
-                                    "style": "tag",
-                                    "when": "item.rarity"
-                                  },
-                                  {
-                                    "id": "stashes-15",
-                                    "type": "text",
-                                    "label": "{item.summary}",
-                                    "style": "ph-summary",
-                                    "when": "item.summary"
-                                  }
-                                ],
-                                "actions": [
-                                  {
-                                    "id": "a6hhf868",
-                                    "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "select",
-                                    "args": "[parent, item]"
-                                  },
-                                  {
-                                    "id": "van6j5qj",
-                                    "trigger": "drag",
-                                    "dropOn": [
-                                      "bag-18"
-                                    ],
-                                    "effect": "part",
-                                    "fn": "toBag",
-                                    "args": "[parent, item]"
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "stashes-18",
-                            "type": "text",
-                            "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
-                            "style": "muted small center"
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "r3gckgia",
-                "name": "Shops",
-                "origin": "shops",
-                "source": "action",
-                "action": "inventory",
-                "ownOnly": true,
-                "dmSwitch": {
-                  "key": "town",
-                  "label": "Town",
-                  "desc": "Players can trade with the open merchants.",
-                  "notes": {
-                    "key": "merchants",
-                    "label": "Open merchants",
-                    "block": "merchant",
-                    "buttons": [
-                      {
-                        "icon": "refresh-cw",
-                        "tip": "Restock",
-                        "action": "restock"
-                      }
-                    ]
-                  }
-                },
-                "when": "part.of('shop').length",
-                "setup": "// Bank, stashes and shops (one setup for the three parts): what their elements read and their scripts use (ctx.part.…).\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst pct = (r) => Math.round(r * 100) + \"%\";\n\n// What the DM opened, one list: { id, label, kind, stored (bank or stash) or shop }.\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", kind: \"bank\", stored: data.bank, shop: null });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, kind: \"stash\", stored: c, shop: null });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, kind: \"shop\", stored: null, shop });\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\n/** One unit goes at once; for a stack, the sheet asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const actions =\n    it.price && max > 0 ? [{ label: \"Buy (\" + it.price + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty }) }] : [];\n  itemSheet({\n    item: it,\n    maxQty: Math.max(1, max),\n    subtitle: !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\",\n    actions,\n  });\n}\n\nreturn {\n  places,\n\n  /** The places of one kind (bank, stash, shop): what a part lists. */\n  of: (kind) => places.filter((p) => p.kind === kind),\n\n  /** The items of a place: stored ones, or a shop's stock. */\n  items: (place) => (place.stored ? place.stored.items : place.shop.stock),\n\n  /** Tapped item of a place. */\n  select(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    itemSheet({ item: it, maxQty: it.qty, actions: [{ label: \"Take\", cta: true, withQty: true, run: move(place.stored.loc, me.loc, it) }] });\n  },\n\n  /** Dropped on the bag. */\n  toBag(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  /** Take coins from a bank (withdraw, with its fee) or a stash. */\n  coins(place) {\n    const c = place.stored;\n    const bank = c.loc.kind === \"bank\";\n    const note = bank && data.bankFee > 0 ? \"Withdrawal fee: \" + pct(data.bankFee) + \".\" : undefined;\n    coinSheet(bank ? \"Withdraw\" : \"Take from \" + c.title, c.purse, [{ label: bank ? \"Withdraw\" : \"Take\", note, run: pay(c.loc, me.loc) }]);\n  },\n\n  haggle: (place) => ctx.call(\"haggle\", { merchant: place.shop.path }).catch(() => {}),\n\n  /** From the bag or a slot: put in a bank or stash, or sell to a shop. */\n  accepts(place, src) {\n    if (!src.item || (src.from !== \"bag\" && src.from !== \"slot\")) return false;\n    return place.shop ? !!place.shop.sell[src.item.index] : true;\n  },\n  dropped(place, src) {\n    const it = src.item;\n    if (!place.shop) return withQty(it, \"Put in \" + place.label, move(me.loc, place.stored.loc, it));\n    const shop = place.shop;\n    const p = shop.sell[it.index];\n    withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n  },\n};\n",
-                "elements": [
-                  {
-                    "id": "hgd8mo20",
+                    "id": "places-68",
                     "type": "tabs",
-                    "children": []
-                  },
-                  {
-                    "id": "shops-24",
-                    "type": "list",
-                    "path": "part.of('shop')",
-                    "tabsBy": "item.label",
-                    "tabAll": false,
-                    "layout": "stack",
-                    "empty": "",
                     "children": [
                       {
-                        "id": "shops-23",
+                        "id": "places-21",
                         "type": "group",
+                        "label": "Bank",
+                        "dmSwitch": {
+                          "key": "bank",
+                          "label": "Bank",
+                          "desc": "Players can deposit and withdraw at their bank."
+                        },
+                        "when": "part.of('bank').length",
                         "children": [
                           {
-                            "id": "shops-11",
-                            "type": "group",
-                            "label": "{item.shop.name}",
-                            "style": "card",
-                            "children": [
-                              {
-                                "id": "shops-7",
-                                "type": "row",
-                                "when": "money",
-                                "children": [
-                                  {
-                                    "id": "shops-3",
-                                    "type": "group",
-                                    "children": [
-                                      {
-                                        "id": "shops-1",
-                                        "type": "text",
-                                        "label": "Your purse",
-                                        "style": "muted"
-                                      },
-                                      {
-                                        "id": "shops-2",
-                                        "type": "text",
-                                        "label": "{me.purse}",
-                                        "style": "bold"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "shops-6",
-                                    "type": "group",
-                                    "style": "end right",
-                                    "when": "item.shop.purse !== null",
-                                    "children": [
-                                      {
-                                        "id": "shops-4",
-                                        "type": "text",
-                                        "label": "Merchant's purse",
-                                        "style": "muted"
-                                      },
-                                      {
-                                        "id": "shops-5",
-                                        "type": "text",
-                                        "label": "{item.shop.purse}"
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "shops-10",
-                                "type": "row",
-                                "label": "Haggle",
-                                "when": "item.shop.haggle.allowed",
-                                "dmSwitch": {
-                                  "key": "haggle",
-                                  "label": "Haggling",
-                                  "desc": "Players may roll once per merchant for a better buyback rate.",
-                                  "buttons": [
-                                    {
-                                      "icon": "rotate-ccw",
-                                      "tip": "Reset haggle results",
-                                      "action": "haggle",
-                                      "args": {
-                                        "reset": true
-                                      }
-                                    }
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "shops-8",
-                                    "type": "button",
-                                    "label": "Haggle (DC {item.shop.haggle.dc})",
-                                    "when": "item.shop.haggle.result === null",
-                                    "actions": [
-                                      {
-                                        "id": "eaouvnvg",
-                                        "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "haggle",
-                                        "args": "item"
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "shops-9",
-                                    "type": "text",
-                                    "label": "Haggle: {item.shop.haggle.result ? 'success, better sell prices' : 'failed'}",
-                                    "style": "muted",
-                                    "when": "item.shop.haggle.result !== null"
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "shops-21",
+                            "id": "places-20",
                             "type": "list",
-                            "style": "card",
-                            "path": "part.items(item)",
-                            "tabsBy": "item.tab",
-                            "tabOrder": "categoryTabs",
-                            "tabAll": true,
-                            "empty": "Empty",
-                            "layout": "lines",
+                            "path": "part.of('bank')",
+                            "layout": "stack",
+                            "empty": "",
                             "children": [
                               {
-                                "id": "shops-20",
-                                "type": "row",
-                                "style": "ph-itembtn",
+                                "id": "bank-place",
+                                "type": "group",
                                 "children": [
                                   {
-                                    "id": "shops-13",
-                                    "type": "text",
-                                    "label": "{item.qty}×",
-                                    "style": "ph-qty"
-                                  },
-                                  {
-                                    "id": "shops-16",
-                                    "type": "row",
-                                    "style": "ph-name",
+                                    "id": "places-8",
+                                    "type": "group",
+                                    "label": "{item.label}",
                                     "children": [
                                       {
-                                        "id": "shops-14",
-                                        "type": "icon",
-                                        "path": "item.icon",
-                                        "style": "ph-type-icon"
+                                        "id": "places-5",
+                                        "type": "row",
+                                        "when": "money",
+                                        "children": [
+                                          {
+                                            "id": "places-3",
+                                            "type": "group",
+                                            "children": [
+                                              {
+                                                "id": "places-1",
+                                                "type": "text",
+                                                "label": "Purse",
+                                                "style": "muted"
+                                              },
+                                              {
+                                                "id": "places-2",
+                                                "type": "text",
+                                                "label": "{item.stored.purse}",
+                                                "style": "big bold"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "places-4",
+                                            "type": "button",
+                                            "label": "Withdraw…",
+                                            "style": "end",
+                                            "actions": [
+                                              {
+                                                "id": "bank-coins",
+                                                "trigger": "tap",
+                                                "effect": "part",
+                                                "fn": "coins",
+                                                "args": "item"
+                                              }
+                                            ]
+                                          }
+                                        ]
                                       },
                                       {
-                                        "id": "shops-15",
+                                        "id": "places-6",
                                         "type": "text",
-                                        "label": "{item.name}"
+                                        "label": "{item.stored.used} / {item.stored.max} {unit}",
+                                        "style": "muted",
+                                        "when": "item.stored.max !== null"
+                                      },
+                                      {
+                                        "id": "places-7",
+                                        "type": "bar",
+                                        "path": "item.stored.used",
+                                        "max": "item.stored.max",
+                                        "when": "item.stored.max !== null"
                                       }
                                     ]
                                   },
                                   {
-                                    "id": "shops-17",
-                                    "type": "text",
-                                    "label": "Equipped",
-                                    "style": "tag eq",
-                                    "when": "item.equipped && !item.inSlots.length"
+                                    "id": "places-17",
+                                    "type": "list",
+                                    "path": "part.items(item)",
+                                    "tabsBy": "item.tab",
+                                    "tabOrder": "categoryTabs",
+                                    "tabAll": true,
+                                    "empty": "Empty",
+                                    "layout": "lines",
+                                    "children": [
+                                      {
+                                        "id": "places-16",
+                                        "type": "row",
+                                        "style": "ph-itembtn",
+                                        "actions": [
+                                          {
+                                            "id": "bank-select",
+                                            "trigger": "tap",
+                                            "effect": "part",
+                                            "fn": "select",
+                                            "args": "[parent, item]"
+                                          },
+                                          {
+                                            "id": "bank-to-bag",
+                                            "trigger": "drag",
+                                            "dropOn": [
+                                              "bag-18"
+                                            ],
+                                            "effect": "part",
+                                            "fn": "toBag",
+                                            "args": "[parent, item]"
+                                          }
+                                        ],
+                                        "children": [
+                                          {
+                                            "id": "places-9",
+                                            "type": "text",
+                                            "label": "{item.qty}×",
+                                            "style": "ph-qty"
+                                          },
+                                          {
+                                            "id": "places-12",
+                                            "type": "row",
+                                            "style": "ph-name",
+                                            "children": [
+                                              {
+                                                "id": "places-10",
+                                                "type": "icon",
+                                                "path": "item.icon",
+                                                "style": "ph-type-icon"
+                                              },
+                                              {
+                                                "id": "places-11",
+                                                "type": "text",
+                                                "label": "{item.name}"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "places-13",
+                                            "type": "text",
+                                            "label": "Equipped",
+                                            "style": "tag eq",
+                                            "when": "item.equipped && !item.inSlots.length"
+                                          },
+                                          {
+                                            "id": "places-14",
+                                            "type": "text",
+                                            "label": "{item.rarity}",
+                                            "style": "tag",
+                                            "when": "item.rarity"
+                                          },
+                                          {
+                                            "id": "places-15",
+                                            "type": "text",
+                                            "label": "{item.summary}",
+                                            "style": "ph-summary",
+                                            "when": "item.summary"
+                                          }
+                                        ]
+                                      }
+                                    ]
                                   },
                                   {
-                                    "id": "shops-18",
+                                    "id": "places-18",
                                     "type": "text",
-                                    "label": "{item.rarity}",
-                                    "style": "tag",
-                                    "when": "item.rarity"
-                                  },
-                                  {
-                                    "id": "shops-19",
-                                    "type": "text",
-                                    "label": "{item.summary}",
-                                    "style": "ph-summary",
-                                    "when": "item.summary"
-                                  },
-                                  {
-                                    "id": "shops-12",
-                                    "type": "text",
-                                    "label": "{item.price}",
-                                    "style": "ph-price",
-                                    "when": "item.price"
+                                    "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
+                                    "style": "muted small center"
                                   }
                                 ],
-                                "actions": [
-                                  {
-                                    "id": "8ia9x3uf",
-                                    "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "select",
-                                    "args": "[parent, item]"
-                                  },
-                                  {
-                                    "id": "snsy52l4",
-                                    "trigger": "drag",
-                                    "dropOn": [
-                                      "bag-18"
-                                    ],
-                                    "effect": "part",
-                                    "fn": "toBag",
-                                    "args": "[parent, item]"
-                                  }
-                                ]
+                                "style": "card"
                               }
                             ]
-                          },
+                          }
+                        ]
+                      },
+                      {
+                        "id": "places-42",
+                        "type": "group",
+                        "label": "Stashes",
+                        "dmSwitch": {
+                          "key": "stash",
+                          "label": "Stashes",
+                          "desc": "Players can use the open stashes they have access to.",
+                          "notes": {
+                            "key": "stashes",
+                            "label": "Open stashes",
+                            "block": "stash"
+                          }
+                        },
+                        "when": "part.of('stash').length",
+                        "children": [
                           {
-                            "id": "shops-22",
-                            "type": "text",
-                            "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
-                            "style": "muted small center"
+                            "id": "places-41",
+                            "type": "list",
+                            "path": "part.of('stash')",
+                            "tabsBy": "item.label",
+                            "tabAll": false,
+                            "layout": "stack",
+                            "empty": "",
+                            "children": [
+                              {
+                                "id": "stashes-place",
+                                "type": "group",
+                                "children": [
+                                  {
+                                    "id": "places-29",
+                                    "type": "group",
+                                    "label": "{item.label}",
+                                    "children": [
+                                      {
+                                        "id": "places-26",
+                                        "type": "row",
+                                        "when": "money",
+                                        "children": [
+                                          {
+                                            "id": "places-24",
+                                            "type": "group",
+                                            "children": [
+                                              {
+                                                "id": "places-22",
+                                                "type": "text",
+                                                "label": "Purse",
+                                                "style": "muted"
+                                              },
+                                              {
+                                                "id": "places-23",
+                                                "type": "text",
+                                                "label": "{item.stored.purse}",
+                                                "style": "big bold"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "places-25",
+                                            "type": "button",
+                                            "label": "Take coins…",
+                                            "style": "end",
+                                            "actions": [
+                                              {
+                                                "id": "stashes-coins",
+                                                "trigger": "tap",
+                                                "effect": "part",
+                                                "fn": "coins",
+                                                "args": "item"
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "places-27",
+                                        "type": "text",
+                                        "label": "{item.stored.used} / {item.stored.max} {unit}",
+                                        "style": "muted",
+                                        "when": "item.stored.max !== null"
+                                      },
+                                      {
+                                        "id": "places-28",
+                                        "type": "bar",
+                                        "path": "item.stored.used",
+                                        "max": "item.stored.max",
+                                        "when": "item.stored.max !== null"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "places-38",
+                                    "type": "list",
+                                    "path": "part.items(item)",
+                                    "tabsBy": "item.tab",
+                                    "tabOrder": "categoryTabs",
+                                    "tabAll": true,
+                                    "empty": "Empty",
+                                    "layout": "lines",
+                                    "children": [
+                                      {
+                                        "id": "places-37",
+                                        "type": "row",
+                                        "style": "ph-itembtn",
+                                        "actions": [
+                                          {
+                                            "id": "stashes-select",
+                                            "trigger": "tap",
+                                            "effect": "part",
+                                            "fn": "select",
+                                            "args": "[parent, item]"
+                                          },
+                                          {
+                                            "id": "stashes-to-bag",
+                                            "trigger": "drag",
+                                            "dropOn": [
+                                              "bag-18"
+                                            ],
+                                            "effect": "part",
+                                            "fn": "toBag",
+                                            "args": "[parent, item]"
+                                          }
+                                        ],
+                                        "children": [
+                                          {
+                                            "id": "places-30",
+                                            "type": "text",
+                                            "label": "{item.qty}×",
+                                            "style": "ph-qty"
+                                          },
+                                          {
+                                            "id": "places-33",
+                                            "type": "row",
+                                            "style": "ph-name",
+                                            "children": [
+                                              {
+                                                "id": "places-31",
+                                                "type": "icon",
+                                                "path": "item.icon",
+                                                "style": "ph-type-icon"
+                                              },
+                                              {
+                                                "id": "places-32",
+                                                "type": "text",
+                                                "label": "{item.name}"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "places-34",
+                                            "type": "text",
+                                            "label": "Equipped",
+                                            "style": "tag eq",
+                                            "when": "item.equipped && !item.inSlots.length"
+                                          },
+                                          {
+                                            "id": "places-35",
+                                            "type": "text",
+                                            "label": "{item.rarity}",
+                                            "style": "tag",
+                                            "when": "item.rarity"
+                                          },
+                                          {
+                                            "id": "places-36",
+                                            "type": "text",
+                                            "label": "{item.summary}",
+                                            "style": "ph-summary",
+                                            "when": "item.summary"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "places-39",
+                                    "type": "text",
+                                    "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
+                                    "style": "muted small center"
+                                  }
+                                ],
+                                "style": "card"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "places-67",
+                        "type": "group",
+                        "label": "Shops",
+                        "dmSwitch": {
+                          "key": "town",
+                          "label": "Town",
+                          "desc": "Players can trade with the open merchants.",
+                          "notes": {
+                            "key": "merchants",
+                            "label": "Open merchants",
+                            "block": "merchant",
+                            "buttons": [
+                              {
+                                "icon": "refresh-cw",
+                                "tip": "Restock",
+                                "action": "restock"
+                              }
+                            ]
+                          }
+                        },
+                        "when": "part.of('shop').length",
+                        "children": [
+                          {
+                            "id": "places-66",
+                            "type": "list",
+                            "path": "part.of('shop')",
+                            "tabsBy": "item.label",
+                            "tabAll": false,
+                            "layout": "stack",
+                            "empty": "",
+                            "children": [
+                              {
+                                "id": "shops-place",
+                                "type": "group",
+                                "children": [
+                                  {
+                                    "id": "places-53",
+                                    "type": "group",
+                                    "label": "{item.shop.name}",
+                                    "children": [
+                                      {
+                                        "id": "places-49",
+                                        "type": "row",
+                                        "when": "money",
+                                        "children": [
+                                          {
+                                            "id": "places-45",
+                                            "type": "group",
+                                            "children": [
+                                              {
+                                                "id": "places-43",
+                                                "type": "text",
+                                                "label": "Your purse",
+                                                "style": "muted"
+                                              },
+                                              {
+                                                "id": "places-44",
+                                                "type": "text",
+                                                "label": "{me.purse}",
+                                                "style": "bold"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "places-48",
+                                            "type": "group",
+                                            "style": "end right",
+                                            "when": "item.shop.purse !== null",
+                                            "children": [
+                                              {
+                                                "id": "places-46",
+                                                "type": "text",
+                                                "label": "Merchant's purse",
+                                                "style": "muted"
+                                              },
+                                              {
+                                                "id": "places-47",
+                                                "type": "text",
+                                                "label": "{item.shop.purse}"
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "places-52",
+                                        "type": "row",
+                                        "label": "Haggle",
+                                        "when": "item.shop.haggle.allowed",
+                                        "dmSwitch": {
+                                          "key": "haggle",
+                                          "label": "Haggling",
+                                          "desc": "Players may roll once per merchant for a better buyback rate.",
+                                          "buttons": [
+                                            {
+                                              "icon": "rotate-ccw",
+                                              "tip": "Reset haggle results",
+                                              "action": "haggle",
+                                              "args": {
+                                                "reset": true
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "places-50",
+                                            "type": "button",
+                                            "label": "Haggle (DC {item.shop.haggle.dc})",
+                                            "when": "item.shop.haggle.result === null",
+                                            "actions": [
+                                              {
+                                                "id": "shops-haggle",
+                                                "trigger": "tap",
+                                                "effect": "part",
+                                                "fn": "haggle",
+                                                "args": "item"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "places-51",
+                                            "type": "text",
+                                            "label": "Haggle: {item.shop.haggle.result ? 'success, better sell prices' : 'failed'}",
+                                            "style": "muted",
+                                            "when": "item.shop.haggle.result !== null"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "places-63",
+                                    "type": "list",
+                                    "path": "part.items(item)",
+                                    "tabsBy": "item.tab",
+                                    "tabOrder": "categoryTabs",
+                                    "tabAll": true,
+                                    "empty": "Empty",
+                                    "layout": "lines",
+                                    "children": [
+                                      {
+                                        "id": "places-62",
+                                        "type": "row",
+                                        "style": "ph-itembtn",
+                                        "actions": [
+                                          {
+                                            "id": "shops-select",
+                                            "trigger": "tap",
+                                            "effect": "part",
+                                            "fn": "select",
+                                            "args": "[parent, item]"
+                                          },
+                                          {
+                                            "id": "shops-to-bag",
+                                            "trigger": "drag",
+                                            "dropOn": [
+                                              "bag-18"
+                                            ],
+                                            "effect": "part",
+                                            "fn": "toBag",
+                                            "args": "[parent, item]"
+                                          }
+                                        ],
+                                        "children": [
+                                          {
+                                            "id": "places-55",
+                                            "type": "text",
+                                            "label": "{item.qty}×",
+                                            "style": "ph-qty"
+                                          },
+                                          {
+                                            "id": "places-58",
+                                            "type": "row",
+                                            "style": "ph-name",
+                                            "children": [
+                                              {
+                                                "id": "places-56",
+                                                "type": "icon",
+                                                "path": "item.icon",
+                                                "style": "ph-type-icon"
+                                              },
+                                              {
+                                                "id": "places-57",
+                                                "type": "text",
+                                                "label": "{item.name}"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "places-59",
+                                            "type": "text",
+                                            "label": "Equipped",
+                                            "style": "tag eq",
+                                            "when": "item.equipped && !item.inSlots.length"
+                                          },
+                                          {
+                                            "id": "places-60",
+                                            "type": "text",
+                                            "label": "{item.rarity}",
+                                            "style": "tag",
+                                            "when": "item.rarity"
+                                          },
+                                          {
+                                            "id": "places-61",
+                                            "type": "text",
+                                            "label": "{item.summary}",
+                                            "style": "ph-summary",
+                                            "when": "item.summary"
+                                          },
+                                          {
+                                            "id": "places-54",
+                                            "type": "text",
+                                            "label": "{item.price}",
+                                            "style": "ph-price",
+                                            "when": "item.price"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "places-64",
+                                    "type": "text",
+                                    "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
+                                    "style": "muted small center"
+                                  }
+                                ],
+                                "style": "card"
+                              }
+                            ]
                           }
                         ]
                       }
                     ]
                   }
-                ]
-              },
-              {
-                "id": "0udgccym",
-                "name": "External",
-                "source": "none",
-                "elements": []
+                ],
+                "global": "f79pg2ou"
               }
             ]
           }
@@ -1400,8 +1226,628 @@
     "merchant",
     "loot"
   ],
-  "layoutsVersion": 2,
-  "globalParts": [],
+  "layoutsVersion": 3,
+  "globalParts": [
+    {
+      "id": "f79pg2ou",
+      "name": "Bank, stashes and shops",
+      "origin": "places",
+      "source": "action",
+      "action": "inventory",
+      "ownOnly": true,
+      "when": "part.of('bank').length || part.of('stash').length || part.of('shop').length",
+      "setup": "// Bank, stashes and shops (one setup for the three parts): what their elements read and their scripts use (ctx.part.…).\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst pct = (r) => Math.round(r * 100) + \"%\";\n\n// What the DM opened, one list: { id, label, kind, stored (bank or stash) or shop }.\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", kind: \"bank\", stored: data.bank, shop: null });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, kind: \"stash\", stored: c, shop: null });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, kind: \"shop\", stored: null, shop });\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\n/** One unit goes at once; for a stack, the sheet asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const actions =\n    it.price && max > 0 ? [{ label: \"Buy (\" + it.price + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty }) }] : [];\n  itemSheet({\n    item: it,\n    maxQty: Math.max(1, max),\n    subtitle: !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\",\n    actions,\n  });\n}\n\nreturn {\n  places,\n\n  /** The places of one kind (bank, stash, shop): what a part lists. */\n  of: (kind) => places.filter((p) => p.kind === kind),\n\n  /** The items of a place: stored ones, or a shop's stock. */\n  items: (place) => (place.stored ? place.stored.items : place.shop.stock),\n\n  /** Tapped item of a place. */\n  select(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    itemSheet({ item: it, maxQty: it.qty, actions: [{ label: \"Take\", cta: true, withQty: true, run: move(place.stored.loc, me.loc, it) }] });\n  },\n\n  /** Dropped on the bag. */\n  toBag(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  /** Take coins from a bank (withdraw, with its fee) or a stash. */\n  coins(place) {\n    const c = place.stored;\n    const bank = c.loc.kind === \"bank\";\n    const note = bank && data.bankFee > 0 ? \"Withdrawal fee: \" + pct(data.bankFee) + \".\" : undefined;\n    coinSheet(bank ? \"Withdraw\" : \"Take from \" + c.title, c.purse, [{ label: bank ? \"Withdraw\" : \"Take\", note, run: pay(c.loc, me.loc) }]);\n  },\n\n  haggle: (place) => ctx.call(\"haggle\", { merchant: place.shop.path }).catch(() => {}),\n\n  /** From the bag or a slot: put in a bank or stash, or sell to a shop. */\n  accepts(place, src) {\n    if (!src.item || (src.from !== \"bag\" && src.from !== \"slot\")) return false;\n    return place.shop ? !!place.shop.sell[src.item.index] : true;\n  },\n  dropped(place, src) {\n    const it = src.item;\n    if (!place.shop) return withQty(it, \"Put in \" + place.label, move(me.loc, place.stored.loc, it));\n    const shop = place.shop;\n    const p = shop.sell[it.index];\n    withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n  },\n};\n",
+      "elements": [
+        {
+          "id": "places-68",
+          "type": "tabs",
+          "children": [
+            {
+              "id": "places-21",
+              "type": "group",
+              "label": "Bank",
+              "dmSwitch": {
+                "key": "bank",
+                "label": "Bank",
+                "desc": "Players can deposit and withdraw at their bank."
+              },
+              "when": "part.of('bank').length",
+              "children": [
+                {
+                  "id": "places-20",
+                  "type": "list",
+                  "path": "part.of('bank')",
+                  "layout": "stack",
+                  "empty": "",
+                  "children": [
+                    {
+                      "id": "bank-place",
+                      "type": "group",
+                      "children": [
+                        {
+                          "id": "places-8",
+                          "type": "group",
+                          "label": "{item.label}",
+                          "children": [
+                            {
+                              "id": "places-5",
+                              "type": "row",
+                              "when": "money",
+                              "children": [
+                                {
+                                  "id": "places-3",
+                                  "type": "group",
+                                  "children": [
+                                    {
+                                      "id": "places-1",
+                                      "type": "text",
+                                      "label": "Purse",
+                                      "style": "muted"
+                                    },
+                                    {
+                                      "id": "places-2",
+                                      "type": "text",
+                                      "label": "{item.stored.purse}",
+                                      "style": "big bold"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "places-4",
+                                  "type": "button",
+                                  "label": "Withdraw…",
+                                  "style": "end",
+                                  "actions": [
+                                    {
+                                      "id": "bank-coins",
+                                      "trigger": "tap",
+                                      "effect": "part",
+                                      "fn": "coins",
+                                      "args": "item"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "id": "places-6",
+                              "type": "text",
+                              "label": "{item.stored.used} / {item.stored.max} {unit}",
+                              "style": "muted",
+                              "when": "item.stored.max !== null"
+                            },
+                            {
+                              "id": "places-7",
+                              "type": "bar",
+                              "path": "item.stored.used",
+                              "max": "item.stored.max",
+                              "when": "item.stored.max !== null"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "places-17",
+                          "type": "list",
+                          "path": "part.items(item)",
+                          "tabsBy": "item.tab",
+                          "tabOrder": "categoryTabs",
+                          "tabAll": true,
+                          "empty": "Empty",
+                          "layout": "lines",
+                          "children": [
+                            {
+                              "id": "places-16",
+                              "type": "row",
+                              "style": "ph-itembtn",
+                              "actions": [
+                                {
+                                  "id": "bank-select",
+                                  "trigger": "tap",
+                                  "effect": "part",
+                                  "fn": "select",
+                                  "args": "[parent, item]"
+                                },
+                                {
+                                  "id": "bank-to-bag",
+                                  "trigger": "drag",
+                                  "dropOn": [
+                                    "bag-18"
+                                  ],
+                                  "effect": "part",
+                                  "fn": "toBag",
+                                  "args": "[parent, item]"
+                                }
+                              ],
+                              "children": [
+                                {
+                                  "id": "places-9",
+                                  "type": "text",
+                                  "label": "{item.qty}×",
+                                  "style": "ph-qty"
+                                },
+                                {
+                                  "id": "places-12",
+                                  "type": "row",
+                                  "style": "ph-name",
+                                  "children": [
+                                    {
+                                      "id": "places-10",
+                                      "type": "icon",
+                                      "path": "item.icon",
+                                      "style": "ph-type-icon"
+                                    },
+                                    {
+                                      "id": "places-11",
+                                      "type": "text",
+                                      "label": "{item.name}"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "places-13",
+                                  "type": "text",
+                                  "label": "Equipped",
+                                  "style": "tag eq",
+                                  "when": "item.equipped && !item.inSlots.length"
+                                },
+                                {
+                                  "id": "places-14",
+                                  "type": "text",
+                                  "label": "{item.rarity}",
+                                  "style": "tag",
+                                  "when": "item.rarity"
+                                },
+                                {
+                                  "id": "places-15",
+                                  "type": "text",
+                                  "label": "{item.summary}",
+                                  "style": "ph-summary",
+                                  "when": "item.summary"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "id": "places-18",
+                          "type": "text",
+                          "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
+                          "style": "muted small center"
+                        }
+                      ],
+                      "style": "card"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "places-42",
+              "type": "group",
+              "label": "Stashes",
+              "dmSwitch": {
+                "key": "stash",
+                "label": "Stashes",
+                "desc": "Players can use the open stashes they have access to.",
+                "notes": {
+                  "key": "stashes",
+                  "label": "Open stashes",
+                  "block": "stash"
+                }
+              },
+              "when": "part.of('stash').length",
+              "children": [
+                {
+                  "id": "places-41",
+                  "type": "list",
+                  "path": "part.of('stash')",
+                  "tabsBy": "item.label",
+                  "tabAll": false,
+                  "layout": "stack",
+                  "empty": "",
+                  "children": [
+                    {
+                      "id": "stashes-place",
+                      "type": "group",
+                      "children": [
+                        {
+                          "id": "places-29",
+                          "type": "group",
+                          "label": "{item.label}",
+                          "children": [
+                            {
+                              "id": "places-26",
+                              "type": "row",
+                              "when": "money",
+                              "children": [
+                                {
+                                  "id": "places-24",
+                                  "type": "group",
+                                  "children": [
+                                    {
+                                      "id": "places-22",
+                                      "type": "text",
+                                      "label": "Purse",
+                                      "style": "muted"
+                                    },
+                                    {
+                                      "id": "places-23",
+                                      "type": "text",
+                                      "label": "{item.stored.purse}",
+                                      "style": "big bold"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "places-25",
+                                  "type": "button",
+                                  "label": "Take coins…",
+                                  "style": "end",
+                                  "actions": [
+                                    {
+                                      "id": "stashes-coins",
+                                      "trigger": "tap",
+                                      "effect": "part",
+                                      "fn": "coins",
+                                      "args": "item"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "id": "places-27",
+                              "type": "text",
+                              "label": "{item.stored.used} / {item.stored.max} {unit}",
+                              "style": "muted",
+                              "when": "item.stored.max !== null"
+                            },
+                            {
+                              "id": "places-28",
+                              "type": "bar",
+                              "path": "item.stored.used",
+                              "max": "item.stored.max",
+                              "when": "item.stored.max !== null"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "places-38",
+                          "type": "list",
+                          "path": "part.items(item)",
+                          "tabsBy": "item.tab",
+                          "tabOrder": "categoryTabs",
+                          "tabAll": true,
+                          "empty": "Empty",
+                          "layout": "lines",
+                          "children": [
+                            {
+                              "id": "places-37",
+                              "type": "row",
+                              "style": "ph-itembtn",
+                              "actions": [
+                                {
+                                  "id": "stashes-select",
+                                  "trigger": "tap",
+                                  "effect": "part",
+                                  "fn": "select",
+                                  "args": "[parent, item]"
+                                },
+                                {
+                                  "id": "stashes-to-bag",
+                                  "trigger": "drag",
+                                  "dropOn": [
+                                    "bag-18"
+                                  ],
+                                  "effect": "part",
+                                  "fn": "toBag",
+                                  "args": "[parent, item]"
+                                }
+                              ],
+                              "children": [
+                                {
+                                  "id": "places-30",
+                                  "type": "text",
+                                  "label": "{item.qty}×",
+                                  "style": "ph-qty"
+                                },
+                                {
+                                  "id": "places-33",
+                                  "type": "row",
+                                  "style": "ph-name",
+                                  "children": [
+                                    {
+                                      "id": "places-31",
+                                      "type": "icon",
+                                      "path": "item.icon",
+                                      "style": "ph-type-icon"
+                                    },
+                                    {
+                                      "id": "places-32",
+                                      "type": "text",
+                                      "label": "{item.name}"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "places-34",
+                                  "type": "text",
+                                  "label": "Equipped",
+                                  "style": "tag eq",
+                                  "when": "item.equipped && !item.inSlots.length"
+                                },
+                                {
+                                  "id": "places-35",
+                                  "type": "text",
+                                  "label": "{item.rarity}",
+                                  "style": "tag",
+                                  "when": "item.rarity"
+                                },
+                                {
+                                  "id": "places-36",
+                                  "type": "text",
+                                  "label": "{item.summary}",
+                                  "style": "ph-summary",
+                                  "when": "item.summary"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "id": "places-39",
+                          "type": "text",
+                          "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
+                          "style": "muted small center"
+                        }
+                      ],
+                      "style": "card"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "places-67",
+              "type": "group",
+              "label": "Shops",
+              "dmSwitch": {
+                "key": "town",
+                "label": "Town",
+                "desc": "Players can trade with the open merchants.",
+                "notes": {
+                  "key": "merchants",
+                  "label": "Open merchants",
+                  "block": "merchant",
+                  "buttons": [
+                    {
+                      "icon": "refresh-cw",
+                      "tip": "Restock",
+                      "action": "restock"
+                    }
+                  ]
+                }
+              },
+              "when": "part.of('shop').length",
+              "children": [
+                {
+                  "id": "places-66",
+                  "type": "list",
+                  "path": "part.of('shop')",
+                  "tabsBy": "item.label",
+                  "tabAll": false,
+                  "layout": "stack",
+                  "empty": "",
+                  "children": [
+                    {
+                      "id": "shops-place",
+                      "type": "group",
+                      "children": [
+                        {
+                          "id": "places-53",
+                          "type": "group",
+                          "label": "{item.shop.name}",
+                          "children": [
+                            {
+                              "id": "places-49",
+                              "type": "row",
+                              "when": "money",
+                              "children": [
+                                {
+                                  "id": "places-45",
+                                  "type": "group",
+                                  "children": [
+                                    {
+                                      "id": "places-43",
+                                      "type": "text",
+                                      "label": "Your purse",
+                                      "style": "muted"
+                                    },
+                                    {
+                                      "id": "places-44",
+                                      "type": "text",
+                                      "label": "{me.purse}",
+                                      "style": "bold"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "places-48",
+                                  "type": "group",
+                                  "style": "end right",
+                                  "when": "item.shop.purse !== null",
+                                  "children": [
+                                    {
+                                      "id": "places-46",
+                                      "type": "text",
+                                      "label": "Merchant's purse",
+                                      "style": "muted"
+                                    },
+                                    {
+                                      "id": "places-47",
+                                      "type": "text",
+                                      "label": "{item.shop.purse}"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "id": "places-52",
+                              "type": "row",
+                              "label": "Haggle",
+                              "when": "item.shop.haggle.allowed",
+                              "dmSwitch": {
+                                "key": "haggle",
+                                "label": "Haggling",
+                                "desc": "Players may roll once per merchant for a better buyback rate.",
+                                "buttons": [
+                                  {
+                                    "icon": "rotate-ccw",
+                                    "tip": "Reset haggle results",
+                                    "action": "haggle",
+                                    "args": {
+                                      "reset": true
+                                    }
+                                  }
+                                ]
+                              },
+                              "children": [
+                                {
+                                  "id": "places-50",
+                                  "type": "button",
+                                  "label": "Haggle (DC {item.shop.haggle.dc})",
+                                  "when": "item.shop.haggle.result === null",
+                                  "actions": [
+                                    {
+                                      "id": "shops-haggle",
+                                      "trigger": "tap",
+                                      "effect": "part",
+                                      "fn": "haggle",
+                                      "args": "item"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "places-51",
+                                  "type": "text",
+                                  "label": "Haggle: {item.shop.haggle.result ? 'success, better sell prices' : 'failed'}",
+                                  "style": "muted",
+                                  "when": "item.shop.haggle.result !== null"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "id": "places-63",
+                          "type": "list",
+                          "path": "part.items(item)",
+                          "tabsBy": "item.tab",
+                          "tabOrder": "categoryTabs",
+                          "tabAll": true,
+                          "empty": "Empty",
+                          "layout": "lines",
+                          "children": [
+                            {
+                              "id": "places-62",
+                              "type": "row",
+                              "style": "ph-itembtn",
+                              "actions": [
+                                {
+                                  "id": "shops-select",
+                                  "trigger": "tap",
+                                  "effect": "part",
+                                  "fn": "select",
+                                  "args": "[parent, item]"
+                                },
+                                {
+                                  "id": "shops-to-bag",
+                                  "trigger": "drag",
+                                  "dropOn": [
+                                    "bag-18"
+                                  ],
+                                  "effect": "part",
+                                  "fn": "toBag",
+                                  "args": "[parent, item]"
+                                }
+                              ],
+                              "children": [
+                                {
+                                  "id": "places-55",
+                                  "type": "text",
+                                  "label": "{item.qty}×",
+                                  "style": "ph-qty"
+                                },
+                                {
+                                  "id": "places-58",
+                                  "type": "row",
+                                  "style": "ph-name",
+                                  "children": [
+                                    {
+                                      "id": "places-56",
+                                      "type": "icon",
+                                      "path": "item.icon",
+                                      "style": "ph-type-icon"
+                                    },
+                                    {
+                                      "id": "places-57",
+                                      "type": "text",
+                                      "label": "{item.name}"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "places-59",
+                                  "type": "text",
+                                  "label": "Equipped",
+                                  "style": "tag eq",
+                                  "when": "item.equipped && !item.inSlots.length"
+                                },
+                                {
+                                  "id": "places-60",
+                                  "type": "text",
+                                  "label": "{item.rarity}",
+                                  "style": "tag",
+                                  "when": "item.rarity"
+                                },
+                                {
+                                  "id": "places-61",
+                                  "type": "text",
+                                  "label": "{item.summary}",
+                                  "style": "ph-summary",
+                                  "when": "item.summary"
+                                },
+                                {
+                                  "id": "places-54",
+                                  "type": "text",
+                                  "label": "{item.price}",
+                                  "style": "ph-price",
+                                  "when": "item.price"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "id": "places-64",
+                          "type": "text",
+                          "label": "Hold an item to drag it between your bag, your equipment and {item.label}.",
+                          "style": "muted small center"
+                        }
+                      ],
+                      "style": "card"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "global": "f79pg2ou"
+    }
+  ],
   "state": {
     "shops": {
       "Player Hub/Examples/Example merchant.md": {
@@ -1444,7 +1890,7 @@
       "token": "1CjxsLpWzgMDDf7En-YcZRtg",
       "name": "Ryuggo",
       "characterPath": "Jeu/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1796830957949
+      "lastSeen": 1796925215278
     },
     "YrcKzjLsjFZTSL-De75QLBZu": {
       "token": "YrcKzjLsjFZTSL-De75QLBZu",

@@ -124,8 +124,9 @@ export interface HubSettings {
 /**
  * 1: element actions and the global CSS (taps of scripts became actions, item line styles went global).
  * 2: drag actions (the inventory examples' ctx.drag / ctx.drop scripts became drag actions).
+ * 3: the Bank, Stashes and Shops parts became one global part with a tab each.
  */
-export const LAYOUTS_VERSION = 2;
+export const LAYOUTS_VERSION = 3;
 
 /** Settings of a new install, with the kit. */
 export function defaultSettings(): HubSettings {

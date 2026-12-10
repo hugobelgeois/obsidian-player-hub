@@ -79,7 +79,7 @@ Setup scripts, CSS, an action's **Arguments**, element scripts and the **Script*
 **Add a part** offers:
 - an empty part;
 - a code block part;
-- the examples: *Text*, *Equipment*, *Bag*, *Bank*, *Stashes*, *Shops*;
+- the examples: *Text*, *Equipment*, *Bag*, *Bank, stashes and shops*;
 - a copy of any part of another tab;
 - a global part (linked).
 
@@ -92,7 +92,7 @@ A part used by several tabs can be **global**: select it and press **Make it glo
 - **Global parts** (left column of the layout editor) lists them: click one to add it to the tab, linked.
 - Click the 🔗 icon (or **Unlink** in its settings) to give this tab its own copy; the global part and the other tabs are unchanged.
 - Duplicating, copying (Ctrl+C) or "Copy of…" a linked part makes a copy of its own, not linked.
-- **Settings → Parts** lists them with the tabs holding each: rename, edit (in the layout editor of the first tab holding it), or delete (the tabs holding it keep their own copy).
+- **Settings → Parts** lists them with the tabs holding each: rename, edit (the layout editor shows only that part; its live view uses the notes of the first tab holding it), or delete (the tabs holding it keep their own copy).
 
 ### Elements or Live
 
@@ -101,6 +101,8 @@ At the top of the middle column, **Live** (the editor opens on it) shows the tab
 - drag an element onto another: on its middle, it goes inside (groups, rows, grids, collapses, tabs, lists), near its edges, before or after it (left or right in a row);
 - drag elements and block fields from the left into it, or onto a part's name (first in the part) or the space under a part (last);
 - every change is drawn again at once.
+
+In **Elements**, parts are folded to their title (with their number of elements): the arrow unfolds one; selecting one of its elements (in the live view, Shift+click…) unfolds it too. Dropping onto a folded part's title puts the element first in it.
 
 Actions are read for the note's character (or the first character, for notes that aren't one), but nothing is changed: buttons and sheets don't run there. A part that shows nothing with this note says why.
 
@@ -198,7 +200,7 @@ The inventory examples are made with actions only:
 - an equipped item drags onto another slot or those places the same way, and onto the bag (unequipped);
 - an item of the bank, a stash or a shop drags onto the bag (its part's `toBag`: take or buy).
 
-Layouts saved before actions are brought up to date once when the plugin loads: a script line `ctx.tap(() => ctx.part.fn(…))` becomes such an action; the examples' `ctx.drag` / `ctx.drop` scripts become drag actions onto the same places; the item line styles move from the parts' CSS to the global CSS.
+Layouts saved before actions are brought up to date once when the plugin loads: a script line `ctx.tap(() => ctx.part.fn(…))` becomes such an action; the examples' `ctx.drag` / `ctx.drop` scripts become drag actions onto the same places; the item line styles move from the parts' CSS to the global CSS; the Bank, Stashes and Shops parts become one global *Bank, stashes and shops* part (a tab each, the same switches and notes), so other tabs can hold it too (changes you made to those three parts are not kept).
 
 In a list, an action acts on the element of **its own entry**: a tap on an item line shows that item's details, not every item's.
 
@@ -255,17 +257,17 @@ A part or an element can be **Toggleable by the DM** (its **Visibility** setting
 - **Switch key**: the switch's name for scripts, which read it as `hub.values[key]` (`true` or `false`). Parts and elements with the same key share one switch.
 - **Label in the DM view** and **Description**: what the DM sees. An empty label uses the part's name or the element's label.
 - **Buttons**: next to the switch, each running an action as the DM. One per line: `icon | tooltip | action | args as JSON`, e.g. `refresh-cw | Restock | restock`.
-- **DM also picks notes** (parts only): under the switch, the DM picks notes, e.g. the open merchants or stashes. Set the key (scripts read the list of note paths as `hub.values[key]`), a label, the code block the notes must hold (`merchant`), a folder, and buttons shown on each picked note (they also get `{ note }`).
+- **DM also picks notes**: under the switch (of a part or an element), the DM picks notes, e.g. the open merchants or stashes. Set the key (scripts read the list of note paths as `hub.values[key]`), a label, the code block the notes must hold (`merchant`), a folder, and buttons shown on each picked note (they also get `{ note }`).
 
 An element's switch sits under the switch of its part (or of an element around it): in the DM view it is drawn inside it, and it is off while that one is off. In the tree, a toggle mark shows what the DM switches.
 
-The example parts use it:
+The example *Bank, stashes and shops* uses it on each of its tabs (a Tabs element: each child is a tab, sent only while its switch is on; the tab bar shows when more than one is open):
 
-| Part | Switch | Notes the DM picks |
+| Tab | Switch | Notes the DM picks |
 | --- | --- | --- |
 | *Bank* | `bank` | |
-| *Stashes* | `stash` | `stashes` (notes with a `stash` block) |
-| *Shops* | `town` | `merchants` (notes with a `merchant` block, a Restock button) |
+| *Stashes* | `stash` | `stashes` (notes with a `stash` block; a sub-tab per stash) |
+| *Shops* | `town` | `merchants` (notes with a `merchant` block, a Restock button; a sub-tab per shop) |
 | *Shops* → the Haggle row | `haggle`, under `town` (a button resets the results) | |
 
 The kit's actions read the same values (`hub.values.bank`…) to refuse what the DM has not opened, so a crafted request can't use a closed bank.
@@ -302,7 +304,7 @@ Put a **Note text** element with **Hide statblocks** in the same tab to show the
 
 Actions are scripts run inside Obsidian (Settings → Scripts → Actions). A part whose data is *an action's result* calls it when it is drawn. It is drawn again whenever a note the action read changes, in Obsidian or from another phone.
 
-The kit's `inventory` action returns the player's inventory, their equipment slots, and what the DM opened (bank, stashes, shops). The example parts *Equipment*, *Bag*, *Bank*, *Stashes* and *Shops* are built on it (the last three share one setup script; each lists its kind with `part.of('bank')`…). Copy them into a tab, or open them in the editor to see how they work: lists of `me.items`, small element scripts, and a setup script that builds the item and coin sheets.
+The kit's `inventory` action returns the player's inventory, their equipment slots, and what the DM opened (bank, stashes, shops). The example parts *Equipment*, *Bag* and *Bank, stashes and shops* are built on it (the last one's tabs list their kind with `part.of('bank')`…). Copy them into a tab, or open them in the editor to see how they work: lists of `me.items`, small element scripts, and a setup script that builds the item and coin sheets.
 
 To show data of your own, write an action that returns it, then make a part that reads it.
 
@@ -337,7 +339,7 @@ In Text and Field elements and table cells, a link is shown by its alias (`[[Not
 - **General**
   - **Notes**: ignored note names, and the log note that scripts write to.
   - **Vault browser**: which folders and notes players can read from the ☰ button. Links to notes allowed here open there (see [Links on the phone](#links-on-the-phone)).
-  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once. It starts with the look of the inventory examples' item lines (`.ph-itembtn`, `.ph-qty`, `.ph-name`, `.ph-type-icon`, `.ph-summary`, `.ph-price`), shared by the Bag, Bank, Stashes, Shops and Equipment parts: keep those rules if you use them. A part changes them with a more precise selector (the Equipment's `.ph-slot .ph-summary`).
+  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once. It starts with the look of the inventory examples' item lines (`.ph-itembtn`, `.ph-qty`, `.ph-name`, `.ph-type-icon`, `.ph-summary`, `.ph-price`), shared by the Bag, Bank-stashes-shops and Equipment parts: keep those rules if you use them. A part changes them with a more precise selector (the Equipment's `.ph-slot .ph-summary`).
   - **Server**: its port, starting it with Obsidian, forgetting all devices.
 - **Parts**: the global parts (see [Global parts](#global-parts)).
 - **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).

@@ -155,87 +155,96 @@ function equipmentPart(): LayoutPart {
 
 type PlaceKind = "bank" | "stash" | "shop";
 
+/** The DM switches of the places' tabs: the bank; the stashes and the shops, each with its notes. */
+export const PLACE_SWITCHES: Record<PlaceKind, NonNullable<LayoutElement["dmSwitch"]>> = {
+  bank: { key: "bank", label: "Bank", desc: "Players can deposit and withdraw at their bank." },
+  stash: { key: "stash", label: "Stashes", desc: "Players can use the open stashes they have access to.", notes: { key: "stashes", label: "Open stashes", block: "stash" } },
+  shop: {
+    key: "town",
+    label: "Town",
+    desc: "Players can trade with the open merchants.",
+    notes: { key: "merchants", label: "Open merchants", block: "merchant", buttons: [{ icon: "refresh-cw", tip: "Restock", action: "restock" }] },
+  },
+};
+
 /**
- * A bank, the open stashes or the open shops: one part each, shown while the DM has it on (its
- * switch, in the DM view). The three share their setup script (places.setup.js), each listing its kind.
+ * One tab of the places part: the bank, the open stashes or the open shops. The DM turns it on
+ * (its switch, in the DM view, picking the stashes or merchants); it shows while it has a place.
  */
-function placePart(kind: PlaceKind): LayoutPart {
+function placeTab(el: ReturnType<typeof maker>, kind: PlaceKind): LayoutElement {
   const id = kind === "bank" ? "bank" : kind === "stash" ? "stashes" : "shops";
-  const el = maker(`${id}-`);
-  const switches: Record<PlaceKind, LayoutPart["dmSwitch"]> = {
-    bank: { key: "bank", label: "Bank", desc: "Players can deposit and withdraw at their bank." },
-    stash: { key: "stash", label: "Stashes", desc: "Players can use the open stashes they have access to.", notes: { key: "stashes", label: "Open stashes", block: "stash" } },
-    shop: {
-      key: "town",
-      label: "Town",
-      desc: "Players can trade with the open merchants.",
-      notes: { key: "merchants", label: "Open merchants", block: "merchant", buttons: [{ icon: "refresh-cw", tip: "Restock", action: "restock" }] },
-    },
-  };
   const names: Record<PlaceKind, string> = { bank: "Bank", stash: "Stashes", shop: "Shops" };
   const of = `part.of('${kind}')`;
+  return el("group", { label: names[kind], dmSwitch: structuredClone(PLACE_SWITCHES[kind]), when: `${of}.length` }, [
+    el("list", { path: of, ...(kind === "bank" ? {} : { tabsBy: "item.label", tabAll: false }), layout: "stack", empty: "" }, [
+      // From the bag or a slot: put here, or sold to this shop (their drag actions).
+      el("group", { id: `${id}-place` }, [
+        kind === "shop"
+          ? // A shop: both purses, haggling (its own switch, under Town).
+            el("group", { label: "{item.shop.name}", style: "card" }, [
+              el("row", { when: "money" }, [
+                el("group", {}, [el("text", { label: "Your purse", style: "muted" }), el("text", { label: "{me.purse}", style: "bold" })]),
+                el("group", { style: "end right", when: "item.shop.purse !== null" }, [el("text", { label: "Merchant's purse", style: "muted" }), el("text", { label: "{item.shop.purse}" })]),
+              ]),
+              el(
+                "row",
+                {
+                  label: "Haggle",
+                  when: "item.shop.haggle.allowed",
+                  dmSwitch: {
+                    key: "haggle",
+                    label: "Haggling",
+                    desc: "Players may roll once per merchant for a better buyback rate.",
+                    buttons: [{ icon: "rotate-ccw", tip: "Reset haggle results", action: "haggle", args: { reset: true } }],
+                  },
+                },
+                [
+                  el("button", { label: "Haggle (DC {item.shop.haggle.dc})", when: "item.shop.haggle.result === null", actions: tapCalls(`${id}-haggle`, "haggle", "item") }),
+                  el("text", { label: "Haggle: {item.shop.haggle.result ? 'success, better sell prices' : 'failed'}", style: "muted", when: "item.shop.haggle.result !== null" }),
+                ],
+              ),
+            ])
+          : // A bank or a stash: its purse and capacity.
+            el("group", { label: "{item.label}", style: "card" }, [
+              el("row", { when: "money" }, [
+                el("group", {}, [el("text", { label: "Purse", style: "muted" }), el("text", { label: "{item.stored.purse}", style: "big bold" })]),
+                el("button", { label: kind === "bank" ? "Withdraw…" : "Take coins…", style: "end", actions: tapCalls(`${id}-coins`, "coins", "item") }),
+              ]),
+              el("text", { label: "{item.stored.used} / {item.stored.max} {unit}", style: "muted", when: "item.stored.max !== null" }),
+              el("bar", { path: "item.stored.used", max: "item.stored.max", when: "item.stored.max !== null" }),
+            ]),
+        el("list", { style: "card", path: "part.items(item)", tabsBy: "item.tab", tabOrder: "categoryTabs", tabAll: true, empty: "Empty", layout: "lines" }, [
+          itemLine(
+            el,
+            // Tap: buy it (a shop) or take it. Drag it to the bag: the same, with the quantity asked.
+            { actions: [...tapCalls(`${id}-select`, "select", "[parent, item]"), ...itemDrags("place", (n) => `${id}-${n}`)] },
+            kind === "shop" ? [el("text", { label: "{item.price}", style: "ph-price", when: "item.price" })] : [],
+          ),
+        ]),
+        el("text", { label: "Hold an item to drag it between your bag, your equipment and {item.label}.", style: "muted small center" }),
+      ]),
+    ]),
+  ]);
+}
+
+/**
+ * The bank, the stashes and the shops: one part, one tab each (bar shown when more than one is
+ * open). Each tab is turned on by the DM; the stashes and shops tabs with the notes the DM picks.
+ * Their setup script is places.setup.js.
+ */
+function placesPart(): LayoutPart {
+  const el = maker("places-");
+  const kinds: PlaceKind[] = ["bank", "stash", "shop"];
   return {
-    id,
-    name: names[kind],
-    origin: id,
+    id: "places",
+    name: "Bank, stashes and shops",
+    origin: "places",
     source: "action",
     action: "inventory",
     ownOnly: true,
-    dmSwitch: switches[kind],
-    when: `${of}.length`,
+    when: kinds.map((k) => `part.of('${k}').length`).join(" || "),
     setup: PLACES_SETUP,
-    elements: [
-      el("list", { path: of, ...(kind === "bank" ? {} : { tabsBy: "item.label", tabAll: false }), layout: "stack", empty: "" }, [
-        // From the bag or a slot: put here, or sold to this shop (their drag actions).
-        el("group", { id: `${id}-place` }, [
-          kind === "shop"
-            ? // A shop: both purses, haggling (its own switch, under Town).
-              el("group", { label: "{item.shop.name}", style: "card" }, [
-                el("row", { when: "money" }, [
-                  el("group", {}, [el("text", { label: "Your purse", style: "muted" }), el("text", { label: "{me.purse}", style: "bold" })]),
-                  el("group", { style: "end right", when: "item.shop.purse !== null" }, [el("text", { label: "Merchant's purse", style: "muted" }), el("text", { label: "{item.shop.purse}" })]),
-                ]),
-                el(
-                  "row",
-                  {
-                    label: "Haggle",
-                    when: "item.shop.haggle.allowed",
-                    dmSwitch: {
-                      key: "haggle",
-                      label: "Haggling",
-                      desc: "Players may roll once per merchant for a better buyback rate.",
-                      buttons: [{ icon: "rotate-ccw", tip: "Reset haggle results", action: "haggle", args: { reset: true } }],
-                    },
-                  },
-                  [
-                    el("button", { label: "Haggle (DC {item.shop.haggle.dc})", when: "item.shop.haggle.result === null", actions: tapCalls(`${id}-haggle`, "haggle", "item") }),
-                    el("text", { label: "Haggle: {item.shop.haggle.result ? 'success, better sell prices' : 'failed'}", style: "muted", when: "item.shop.haggle.result !== null" }),
-                  ],
-                ),
-              ])
-            : // A bank or a stash: its purse and capacity.
-              el("group", { label: "{item.label}", style: "card" }, [
-                el("row", { when: "money" }, [
-                  el("group", {}, [el("text", { label: "Purse", style: "muted" }), el("text", { label: "{item.stored.purse}", style: "big bold" })]),
-                  el("button", { label: kind === "bank" ? "Withdraw…" : "Take coins…", style: "end", actions: tapCalls(`${id}-coins`, "coins", "item") }),
-                ]),
-                el("text", { label: "{item.stored.used} / {item.stored.max} {unit}", style: "muted", when: "item.stored.max !== null" }),
-                el("bar", { path: "item.stored.used", max: "item.stored.max", when: "item.stored.max !== null" }),
-              ]),
-          el("list", { style: "card", path: "part.items(item)", tabsBy: "item.tab", tabOrder: "categoryTabs", tabAll: true, empty: "Empty", layout: "lines" }, [
-            itemLine(
-              el,
-              {
-                // Tap: buy it (a shop) or take it. Drag it to the bag: the same, with the quantity asked.
-                actions: [...tapCalls(`${id}-select`, "select", "[parent, item]"), ...itemDrags("place", (n) => `${id}-${n}`)],
-              },
-              kind === "shop" ? [el("text", { label: "{item.price}", style: "ph-price", when: "item.price" })] : [],
-            ),
-          ]),
-          el("text", { label: "Hold an item to drag it between your bag, your equipment and {item.label}.", style: "muted small center" }),
-        ]),
-      ]),
-    ],
+    elements: [el("tabs", {}, kinds.map((k) => placeTab(el, k)))],
   };
 }
 
@@ -244,9 +253,11 @@ export const PART_EXAMPLES: Record<string, { name: string; desc: string; make: (
   text: { name: "Text", desc: "The tab's text, as in the vault.", make: textPart },
   equipment: { name: "Equipment", desc: "Equipped items, by slot (EQUIPMENT.slots of the config).", make: equipmentPart },
   bag: { name: "Bag", desc: "The player's inventory: purse, capacity and items.", make: bagPart },
-  bank: { name: "Bank", desc: "The player's bank, while the DM has it open.", make: () => placePart("bank") },
-  stashes: { name: "Stashes", desc: "The stashes the DM opened, one tab each.", make: () => placePart("stash") },
-  shops: { name: "Shops", desc: "The merchants the DM opened, one tab each; haggling has its own switch.", make: () => placePart("shop") },
+  places: {
+    name: "Bank, stashes and shops",
+    desc: "One tab each, turned on by the DM (the stashes and merchants it opens); haggling has its own switch.",
+    make: placesPart,
+  },
 };
 
 /** A new copy of an example part (new ids, so a tab can hold copies of several). */
@@ -260,6 +271,6 @@ export function examplePart(id: string): LayoutPart | null {
 
 /** The default layouts of the player page: the Player tab (its text) and the Inventory tab. */
 export function defaultTabLayout(kind: "player" | "inventory"): TabLayout {
-  const ids = kind === "player" ? ["text"] : ["equipment", "bag", "bank", "stashes", "shops", "text"];
+  const ids = kind === "player" ? ["text"] : ["equipment", "bag", "places", "text"];
   return { parts: ids.map((id) => examplePart(id)!) };
 }

@@ -3,7 +3,7 @@ import { frontmatterEnd, headings, normHeading } from "../vault/markdown";
 import type { PageTemplate, TabLayout, TabRule } from "../settings";
 
 /** A rule's layout, when it has parts (an empty layout: the tab shows its text as in the vault). */
-export const layoutOf = (rule: TabRule | undefined): TabLayout | undefined => (rule?.layout?.parts?.length ? rule.layout : undefined);
+const layoutOf = (rule: TabRule | undefined): TabLayout | undefined => (rule?.layout?.parts?.length ? rule.layout : undefined);
 
 export interface TabPlan {
   /** "intro" for the top of the note, else `h:<title>` (with `#2`... for repeated titles). */
@@ -15,15 +15,13 @@ export interface TabPlan {
   /** The tab's layout; without one, the tab shows its text as in the vault. */
   layout?: TabLayout;
   rule?: TabRule;
-  /** Offsets of the tab's own body (after its heading line). Saved by script tabs. */
+  /** Offsets of the tab's body (after its heading line, up to the next title of its level): what it shows, and what parts save. */
   bodyStart: number;
   bodyEnd: number;
-  /** Text ranges shown in the tab: its body, then the titles shown inside it (with their heading). */
-  ranges: [number, number][];
 }
 
 /** Plain text of a heading: links and formatting removed. */
-export function headingText(h: string): string {
+function headingText(h: string): string {
   return h
     .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
     .replace(/!?\[\[([^\]]+)\]\]/g, (_, t: string) => t.split("/").pop()!.split("#")[0])
@@ -83,15 +81,14 @@ export function planTabs(text: string, t: Pick<PageTemplate, "rules" | "tabLevel
       rule,
       bodyStart: seg.bodyStart,
       bodyEnd: seg.end,
-      ranges: [[seg.bodyStart, seg.end]],
     });
   }
   return tabs;
 }
 
-/** The markdown a tab shows. */
+/** The markdown a tab shows (its body). */
 export function tabMarkdown(text: string, tab: TabPlan): string {
-  return tab.ranges.map(([a, b]) => text.slice(a, b)).join("");
+  return text.slice(tab.bodyStart, tab.bodyEnd);
 }
 
 /** Every title at the tab level in these notes, with how many notes have it (for the settings). */

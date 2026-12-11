@@ -5,10 +5,6 @@
 
 import type { SwitchButton } from "../scripts/api";
 
-/**
- * A part or element shown only while the DM turns it on (DM view → Session). Scripts read the
- * switch as `hub.values[key]`: actions use it to check what players may do.
- */
 /** Looks of a text set with the editor's format bar (inline styles on the phone). */
 export interface TextFormat {
   bold?: boolean;
@@ -50,6 +46,10 @@ export function formatCss(f: TextFormat | undefined): string {
   return out.join(";");
 }
 
+/**
+ * A part or element shown only while the DM turns it on (DM view → Session). Scripts read the
+ * switch as `hub.values[key]`: actions use it to check what players may do.
+ */
 export interface DmSwitch {
   key: string;
   /** In the DM view (default: the part's or element's name). */
@@ -88,11 +88,6 @@ export type ElementType =
   | "script";
 
 /**
- * One element. Expressions (`path`, `when`, `filter`, `{…}` in texts) are JavaScript read with the
- * part's data: a statblock field by its name ("hp", "stats[0]"), `data` (the whole source), and in a
- * list `item` (the entry), `parent` (the entry of the list around it) and `index`.
- */
-/**
  * Code blocks an element reads (its value; containers pass it down, lists list it):
  * - tab (default): the first ```lang block of the drawn tab;
  * - note: the first one in the whole note;
@@ -113,6 +108,11 @@ export interface DataSource {
   view?: string;
 }
 
+/**
+ * One element. Expressions (`path`, `when`, `filter`, `{…}` in texts) are JavaScript read with the
+ * part's data: a statblock field by its name ("hp", "stats[0]"), `data` (the whole source), and in a
+ * list `item` (the entry), `parent` (the entry of the list around it) and `index`.
+ */
 export interface LayoutElement {
   id: string;
   type: ElementType;
@@ -267,6 +267,13 @@ export interface LayoutPart {
   origin?: string;
 }
 
+/** Built-in calls (answered by the plugin, not by an action script; see Scripts.call): code blocks of notes (data sources), */
+export const BLOCKS_ACTION = "@blocks";
+/** …the fields of the code blocks [[links]] point to, */
+export const LINKS_ACTION = "@links";
+/** …and the vault's code block languages. */
+export const LANGS_ACTION = "@langs";
+
 /** Languages written comma-separated ("inventory, bank, stash"). */
 export function langList(text: string | undefined): string[] {
   return (text ?? "")
@@ -284,6 +291,9 @@ export function elementLangs(e: LayoutElement): string[] {
 export interface TabLayout {
   parts: LayoutPart[];
 }
+
+/** Containers whose value (their path, or their data source) their elements read (see render.ts `inside`). */
+export const PASSES = new Set<ElementType>(["group", "row", "grid", "collapse", "tabs"]);
 
 export const newId = () => Math.random().toString(36).slice(2, 10);
 
@@ -338,14 +348,18 @@ export function clonePart(p: LayoutPart): LayoutPart {
   const ids = new Map<string, string>([[p.id, newId()]]);
   const elements = p.elements.map((e) => copyElement(e, ids));
   retarget(elements, ids);
-  return { ...structuredClone(p), id: ids.get(p.id)!, elements };
+  const { elements: _, ...own } = p;
+  return { ...structuredClone(own), id: ids.get(p.id)!, elements };
 }
 
 /** Copies are local: not linked to a global element (the same ids can't be twice in a tab). */
 function copyElement(e: LayoutElement, ids: Map<string, string>): LayoutElement {
   const id = newId();
   ids.set(e.id, id);
-  const c: LayoutElement = { ...structuredClone(e), id, children: e.children?.map((x) => copyElement(x, ids)) };
+  // (cloned without its children: they are copied one by one below)
+  const { children, ...own } = e;
+  const c: LayoutElement = { ...structuredClone(own), id, children: children?.map((x) => copyElement(x, ids)) };
+  if (!children) delete c.children;
   delete c.global;
   delete c.globalName;
   delete c.vaultBlocks;

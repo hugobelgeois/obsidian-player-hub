@@ -1,12 +1,13 @@
-import { Notice, PluginSettingTab, Setting, TFile, TFolder, normalizePath, setIcon, type App, type Plugin } from "obsidian";
+import { Notice, PluginSettingTab, Setting, TFile, TFolder, debounce, normalizePath, setIcon, type App, type Plugin } from "obsidian";
 import { IconSuggestModal } from "./IconSuggestModal";
 import type { Pages } from "../pages/registry";
-import { newTemplate, type PageTemplate, type TabLayout, type TabRule } from "../settings";
-import { elementLangs, newElement, newId, newPart, type LayoutElement, type LayoutPart } from "../layout/model";
+import { newTemplate, tabLayouts, type PageTemplate, type TabLayout, type TabRule } from "../settings";
+import { elementLangs, newElement, newId, type LayoutElement, type LayoutPart } from "../layout/model";
 import { elementLists, globalElementName, holdsElement, unlinkElement } from "../layout/globals";
 import { LayoutEditor } from "./LayoutEditor";
+import { codeArea } from "./codeArea";
 import { matchRule } from "../pages/tabs";
-import { normHeading } from "../vault/markdown";
+import { fenced, normHeading } from "../vault/markdown";
 import { sortChildren, type Hub } from "../hub";
 import { langsOf, type Scripts, type ScriptKind } from "../scripts/runtime";
 import type { ScriptDef } from "../scripts/api";
@@ -50,6 +51,7 @@ export class HubSettingsTab extends PluginSettingTab {
     const oldHeight = el.scrollHeight;
     el.empty();
     this.pending = [];
+    this.folders = null;
     this.drawAll(el);
     // Until the notes are read, a spacer makes up for what is not drawn yet.
     const spacer = el.createDiv();
@@ -67,15 +69,7 @@ export class HubSettingsTab extends PluginSettingTab {
   private drawAll(el: HTMLElement) {
     const s = this.hub.settings;
     // General settings: folded until opened (and kept open across redraws).
-    const fold = (id: string, title: string, desc: string): HTMLElement => {
-      const d = el.createEl("details", { cls: "player-hub-fold" });
-      d.open = this.openSections.has(id);
-      d.ontoggle = () => (d.open ? this.openSections.add(id) : this.openSections.delete(id));
-      const sum = d.createEl("summary");
-      sum.createSpan({ cls: "player-hub-fold-title", text: title });
-      sum.createSpan({ cls: "player-hub-fold-desc", text: desc });
-      return d.createDiv({ cls: "player-hub-fold-body" });
-    };
+    const fold = (id: string, title: string, desc: string) => this.card(el, "player-hub-fold", id, title, desc);
     new Setting(el)
       .setName("Developer mode")
       .setDesc("Shows the scripts and CSS: the Scripts settings, the phone's global CSS, and in the layout editor the setup scripts, CSS, element scripts and Script elements. Off, they are hidden but still run.")
@@ -237,8 +231,7 @@ export class HubSettingsTab extends PluginSettingTab {
 
   /** Every element list of the tabs' layouts. */
   private allLists() {
-    const s = this.hub.settings;
-    return elementLists(s.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : []))));
+    return elementLists(tabLayouts(this.hub.settings));
   }
 
   /** The tabs holding a global element, with the part around it there. */
@@ -264,24 +257,18 @@ export class HubSettingsTab extends PluginSettingTab {
     const { elements: _, ...around } = use?.part ?? { id: "frame", name: "", source: "none" as const, elements: [] };
     const frame: LayoutPart = { ...structuredClone(around), elements: [g] };
     const blocks = !use && elementLangs(g).length ? await this.blocksOf(elementLangs(g)) : [];
-    const get = async (name: string, args: unknown, player: string | null) => (await this.scripts.call(name, args, player)).result;
     const preview = use
-      ? {
-          notes: this.pages.templateNotes(use.t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
-          load: (path: string) => this.pages.previewOf(use.t, title, path),
-          get,
-          globalCss: s.globalCss,
-        }
+      ? this.previewOf(use.t, title)
       : blocks.length
         ? {
             notes: blocks.map((b, i) => ({ path: String(i), title: `${b.note.replace(/\.md$/, "")} (${b.lang})` })),
             load: async (i: string) => {
               const b = blocks[Number(i)];
               if (!b) return null;
-              const md = "```" + b.lang + "\n" + b.source + "\n```";
+              const md = fenced(b.lang, b.source);
               return { path: b.note, markdown: md, text: "", tabText: md, player: null, editable: true, block: b };
             },
-            get: (name: string, args: unknown) => get(name, args, null),
+            get: (name: string, args: unknown) => this.callResult(name, args, null),
             globalCss: s.globalCss,
           }
         : undefined;
@@ -291,7 +278,7 @@ export class HubSettingsTab extends PluginSettingTab {
       globalOnly: true,
       globalElement: g,
       others: [],
-      actions: s.scripts.actions.map((a) => a.name).filter(Boolean),
+      actions: this.actionNames(),
       developer: s.developer,
       globalElements: s.globalElements,
       preview,
@@ -305,21 +292,32 @@ export class HubSettingsTab extends PluginSettingTab {
     }).open();
   }
 
+  /** The names of the actions (Settings → Scripts → Actions), for the layout editor. */
+  private actionNames(): string[] {
+    return this.hub.settings.scripts.actions.map((a) => a.name).filter(Boolean);
+  }
+
+  private async callResult(name: string, args: unknown, player: string | null): Promise<unknown> {
+    return (await this.scripts.call(name, args, player)).result;
+  }
+
+  /** The layout editor's live view of a tab: drawn with one of the template's notes. */
+  private previewOf(t: PageTemplate, title: string) {
+    return {
+      notes: this.pages.templateNotes(t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
+      load: (path: string) => this.pages.previewOf(t, title, path),
+      get: (name: string, args: unknown, player: string | null) => this.callResult(name, args, player),
+      globalCss: this.hub.settings.globalCss,
+    };
+  }
+
   /** Code blocks of these languages in the vault's notes (the first 50), to draw a block part with. */
   private async blocksOf(langs: string[]): Promise<{ lang: string; note: string; source: string }[]> {
     const out: { lang: string; note: string; source: string }[] = [];
-    const want = new Set(langs);
-    for (const f of this.app.vault.getMarkdownFiles()) {
-      const sections = this.app.metadataCache.getFileCache(f)?.sections?.filter((x) => x.type === "code") ?? [];
-      if (!sections.length) continue;
-      const text = await this.app.vault.cachedRead(f);
-      for (const sec of sections) {
-        const lines = text.split("\n").slice(sec.position.start.line, sec.position.end.line + 1);
-        const lang = lines[0]?.replace(/^\s*[`~]{3,}/, "").trim().split(/\s/)[0] ?? "";
-        if (!want.has(lang)) continue;
-        out.push({ lang, note: f.path, source: lines.slice(1, -1).join("\n") });
-        if (out.length >= 50) return out;
-      }
+    // Only the notes the code block index says hold one of these languages.
+    for await (const { file, block } of this.hub.blocksIn(this.hub.notesWithAny(langs), langs)) {
+      out.push({ lang: block.lang, note: file.path, source: block.body });
+      if (out.length >= 50) break;
     }
     return out;
   }
@@ -358,15 +356,10 @@ export class HubSettingsTab extends PluginSettingTab {
   private drawTemplate(box: HTMLElement, t: PageTemplate, i: number, changed: (redraw?: boolean) => Promise<void>) {
     const s = this.hub.settings;
     // Each page folds; its open state survives redraws.
-    const fold = box.createEl("details", { cls: "player-hub-template" + (t.player ? " is-player" : "") });
-    const key = `page:${t.id}`;
-    fold.open = this.openSections.has(key);
-    fold.ontoggle = () => (fold.open ? this.openSections.add(key) : this.openSections.delete(key));
-    const sum = fold.createEl("summary", { cls: "player-hub-template-summary" });
-    if (t.icon) setIcon(sum.createSpan({ cls: "player-hub-template-icon" }), t.icon);
-    sum.createSpan({ cls: "player-hub-fold-title", text: t.name || "Pages" });
-    sum.createSpan({ cls: "player-hub-fold-desc", text: t.player ? "Player page: each player's own character note" : t.folder || "No folder" });
-    const card = fold.createDiv({ cls: "player-hub-fold-body" });
+    const card = this.card(box, "player-hub-template" + (t.player ? " is-player" : ""), `page:${t.id}`, t.name || "Pages", t.player ? "Player page: each player's own character note" : t.folder || "No folder", (sum) => {
+      sum.addClass("player-hub-template-summary");
+      if (t.icon) setIcon(sum.createSpan({ cls: "player-hub-template-icon" }), t.icon);
+    });
 
     // Name, icon, bar, order, delete.
     const head = new Setting(card).setClass("player-hub-template-head").addText((x) =>
@@ -430,11 +423,7 @@ export class HubSettingsTab extends PluginSettingTab {
           }),
       );
 
-    const folders = this.app.vault
-      .getAllLoadedFiles()
-      .filter((f): f is TFolder => f instanceof TFolder && !f.isRoot())
-      .map((f) => f.path)
-      .sort((a, b) => a.localeCompare(b));
+    const folders = this.folderList();
     new Setting(card)
       .setName("Folder")
       .setDesc(`${this.pages.templateNotes(t).length} notes`)
@@ -445,7 +434,6 @@ export class HubSettingsTab extends PluginSettingTab {
         d.setValue(t.folder).onChange(async (v) => {
           if (!t.player && (!t.name || t.name === "Pages" || t.name === t.folder.split("/").pop())) t.name = v.split("/").pop() || "Pages";
           t.folder = v;
-          this.hub.syncPlayersFolder();
           await changed(true);
         });
       })
@@ -455,8 +443,7 @@ export class HubSettingsTab extends PluginSettingTab {
           .setValue(t.subfolders)
           .onChange(async (v) => {
             t.subfolders = v;
-            this.hub.syncPlayersFolder();
-            await changed(true);
+              await changed(true);
           }),
       );
     if (!t.player)
@@ -496,6 +483,16 @@ export class HubSettingsTab extends PluginSettingTab {
 
   private openSections = new Set<string>();
 
+  /** The vault's folders, sorted: listed once per drawing of the settings (every template's folder menu). */
+  private folders: string[] | null = null;
+  private folderList(): string[] {
+    return (this.folders ??= this.app.vault
+      .getAllLoadedFiles()
+      .filter((f): f is TFolder => f instanceof TFolder && !f.isRoot())
+      .map((f) => f.path)
+      .sort((a, b) => a.localeCompare(b)));
+  }
+
   /**
    * One row per title found in the template's notes (and the top of the note): visible or hidden,
    * and its layout (Edit opens the layout editor). Rules for titles no note has any more can be deleted.
@@ -529,15 +526,10 @@ export class HubSettingsTab extends PluginSettingTab {
         title: `${t.name} → ${title || "Top of the note"}`,
         layout,
         others: others(title),
-        actions: this.hub.settings.scripts.actions.map((a) => a.name).filter(Boolean),
+        actions: this.actionNames(),
         developer: this.hub.settings.developer,
         globalElements: this.hub.settings.globalElements,
-        preview: {
-          notes: this.pages.templateNotes(t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
-          load: (path) => this.pages.previewOf(t, title, path),
-          get: async (name, args, player) => (await this.scripts.call(name, args, player)).result,
-          globalCss: this.hub.settings.globalCss,
-        },
+        preview: this.previewOf(t, title),
         onChange: () => {
           edit(title, (r) => (r.layout = layout));
           this.saveSoon();
@@ -598,55 +590,36 @@ export class HubSettingsTab extends PluginSettingTab {
   }
 
   /** Saves, and refreshes the phones, a moment after the last keystroke. */
-  private saveSoon = (() => {
-    let timer: number | undefined;
-    return () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(async () => {
-        await this.hub.saveSettings();
-        this.hub.trigger("session");
-      }, 600);
-    };
-  })();
+  private saveSoon = debounce(
+    async () => {
+      await this.hub.saveSettings();
+      this.hub.trigger("session");
+    },
+    600,
+    true,
+  );
 
-  /** A foldable card whose open state survives redraws. */
-  private card(el: HTMLElement, cls: string, key: string, title: string, desc: string): HTMLElement {
+  /** A foldable card whose open state survives redraws (`head`: more in its summary, before the title). */
+  private card(el: HTMLElement, cls: string, key: string, title: string, desc: string, head?: (summary: HTMLElement) => void): HTMLElement {
     const fold = el.createEl("details", { cls });
     fold.open = this.openSections.has(key);
     fold.ontoggle = () => (fold.open ? this.openSections.add(key) : this.openSections.delete(key));
     const sum = fold.createEl("summary");
+    head?.(sum);
     sum.createSpan({ cls: "player-hub-fold-title", text: title });
     sum.createSpan({ cls: "player-hub-fold-desc", text: desc });
     return fold.createDiv({ cls: "player-hub-fold-body" });
   }
 
-  /** A code field (Tab indents). */
-  private codeBox(body: HTMLElement, value: string, disabled: boolean, onInput: (v: string) => void): HTMLTextAreaElement {
-    const code = body.createEl("textarea", { cls: "player-hub-code", attr: { rows: "16", spellcheck: "false" } });
-    code.value = value;
-    code.disabled = disabled;
-    code.onkeydown = (e) => {
-      // Tab indents instead of leaving the field.
-      if (e.key !== "Tab") return;
-      e.preventDefault();
-      code.setRangeText("  ", code.selectionStart, code.selectionEnd, "end");
-      code.dispatchEvent(new Event("input"));
-    };
-    code.oninput = () => onInput(code.value);
-    return code;
-  }
-
   /** Saves the scripts and runs them again (blocks redrawn, phones reloaded) a moment after the last keystroke. */
-  private scriptsSoon = (() => {
-    let timer: number | undefined;
-    return () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(async () => {
-        await this.hub.saveSettings();
-        this.onScriptsChanged();
-      }, 800);
-    };
-  })();
+  private scriptsSoon = debounce(
+    async () => {
+      await this.hub.saveSettings();
+      this.onScriptsChanged();
+    },
+    800,
+    true,
+  );
 
   /** Libraries, actions and block views: scripts run in Obsidian (see src/scripts/api.ts for `hub`). */
   private drawScripts(el: HTMLElement) {
@@ -738,7 +711,7 @@ export class HubSettingsTab extends PluginSettingTab {
               });
             x.inputEl.toggleClass("player-hub-invalid", bad());
           });
-        const code = this.codeBox(body, d.code, !!d.file, (v) => {
+        const code = codeArea(body, { value: d.code, rows: 16, disabled: !!d.file }, (v) => {
           d.code = v;
           this.scriptsSoon();
         });

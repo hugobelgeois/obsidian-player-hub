@@ -8,8 +8,6 @@
     editable: boolean;
     html: string;
     css: string;
-    /** Which use of the part this is when the tab holds it more than once ("", "#2"…). */
-    instance?: string;
   }
 
 </script>
@@ -41,7 +39,7 @@
    */
   import { onMount } from "svelte";
   import { ApiError, linkUrl, saveTabText, type Interaction } from "./api";
-  import { renderPart } from "./layout/render";
+  import { callShowing, renderPart } from "./layout/render";
   import { throwDice } from "./DiceTray.svelte";
   import { toast } from "./toast";
   import { h, makeUi, partStore } from "./partApi";
@@ -129,25 +127,14 @@
       editable: c.editable,
       h,
       ui: made.ui,
-      store: partStore(c.part.id + (c.instance ?? ""), path),
-      instance: c.instance ?? "",
+      store: partStore(c.part.id, path),
       async get(name: string, args?: unknown) {
         usedGet = true;
         const r = await get(String(name), args);
         for (const p of r.reads) got.add(p);
         return r.result;
       },
-      async call(name: string, args?: unknown) {
-        try {
-          const r = await call(String(name), args);
-          const msg = (r.result as { message?: unknown } | null)?.message;
-          if (typeof msg === "string" && msg) toast(msg);
-          return r.result;
-        } catch (e) {
-          toast((e as Error).message, true);
-          throw e;
-        }
-      },
+      call: (name: string, args?: unknown) => callShowing(async () => (await call(String(name), args)).result, (text, err) => toast(text, err)),
       redraw: () => void run(content, true),
       setMarkdown(text: string) {
         if (!c.editable && !warnedReadOnly) {

@@ -63,6 +63,10 @@ describe("blocks", () => {
     const out2 = upsertBlock("Hello\n", "bank", "purse: 0\n", ["Bank"]);
     expect(out2).toBe("Hello\n\n## Bank\n```bank\npurse: 0\n```\n");
   });
+  it("writes a new block whose body holds a fence with a longer fence", () => {
+    const out = upsertBlock("Hello\n", "note", "a\n```\nb", ["Notes"]);
+    expect(findBlocks(out, "note")[0].body).toBe("a\n```\nb");
+  });
 });
 
 describe("tables", () => {
@@ -76,9 +80,9 @@ describe("tables", () => {
   });
 });
 
-import { findHeadingSection, pageSections, subSections } from "../src/vault/markdown";
+import { findHeadingSection } from "../src/vault/markdown";
 
-describe("dynamic pages", () => {
+describe("headings at any level", () => {
   const AREK = `---
 x: 1
 ---
@@ -101,22 +105,78 @@ purse: 0
 ## Connaissances
 people
 `;
-  it("lists the top part and each ## as pages", () => {
-    expect(pageSections(AREK).map((s) => s.heading)).toEqual(["", "Inventory", "Connaissances"]);
-  });
-  it("splits a page into tabs at its highest sub-heading level", () => {
-    const [top, inv, know] = pageSections(AREK);
-    expect(subSections(AREK, top).map((s) => s.heading)).toEqual(["", "Compétences"]);
-    const tabs = subSections(AREK, inv);
-    expect(tabs.map((s) => s.heading)).toEqual(["", "Equipement", "Banque"]);
-    expect(AREK.slice(tabs[1].bodyStart, tabs[1].end)).toContain("sword");
-    expect(AREK.slice(tabs[2].bodyStart, tabs[2].end)).not.toContain("people");
-    expect(subSections(AREK, know).map((s) => s.heading)).toEqual([""]);
-  });
   it("finds headings at any level", () => {
     const b = findHeadingSection(AREK, ["Bank", "Banque"])!;
     expect(b.level).toBe(3);
     expect(AREK.slice(b.bodyStart, b.end)).toContain("```bank");
     expect(AREK.slice(b.bodyStart, b.end)).not.toContain("Connaissances");
+  });
+});
+
+import { FENCE_OPEN, closesFence, fenced } from "../src/vault/markdown";
+import { linkLabel, linkTarget } from "../src/layout/links";
+import { dropEmptyTitles } from "../src/pages/registry";
+
+describe("fences, links and titles", () => {
+  it("closes a fence with the same character, at least as many", () => {
+    expect(closesFence("```", "```")).toBe(true);
+    expect(closesFence("  `````  ", "```")).toBe(true);
+    expect(closesFence("``", "```")).toBe(false);
+    expect(closesFence("~~~", "```")).toBe(false);
+    expect(closesFence("```js", "```")).toBe(false);
+  });
+  it("fences a block with more backticks than its body holds", () => {
+    expect(fenced("bank", "a: 1")).toBe("```bank\na: 1\n```");
+    expect(fenced("md", "```x\n```")).toBe("````md\n```x\n```\n````");
+  });
+  it("reads a link's label and target", () => {
+    expect(linkLabel("[[Items/Rope|the rope]]")).toBe("the rope");
+    expect(linkLabel("Items/Rope#Long")).toBe("Long");
+    expect(linkLabel('"Items/Rope"')).toBe("Rope");
+    expect(linkTarget('[["Gear#Sword"]]')).toEqual({ file: "Gear", part: "Sword" });
+  });
+  it("drops titles left with nothing under them, keeping those with text or kept sub-titles", () => {
+    const md = "# A\n## Empty\n### Empty too\n## Kept\n### Sub\ntext\n## Last\n";
+    expect(dropEmptyTitles(md)).toBe("# A\n## Kept\n### Sub\ntext\n");
+    expect(dropEmptyTitles("## B\n### C\n### D\nd\n")).toBe("## B\n### D\nd\n");
+    expect(dropEmptyTitles("intro\n")).toBe("intro\n");
+  });
+});
+
+describe("findBlocks offsets", () => {
+  /** The earlier way (a Line per line), kept to check the one-pass version against. */
+  function reference(text: string) {
+    const ls: { text: string; start: number; end: number }[] = [];
+    let pos = 0;
+    for (const raw of text.split("\n")) {
+      ls.push({ text: raw, start: pos, end: Math.min(pos + raw.length + 1, text.length) });
+      pos += raw.length + 1;
+    }
+    const out = [];
+    for (let i = 0; i < ls.length; i++) {
+      const m = FENCE_OPEN.exec(ls[i].text);
+      if (!m) continue;
+      let j = i + 1;
+      while (j < ls.length && !closesFence(ls[j].text, m[1])) j++;
+      const bodyStart = ls[i].end;
+      const bodyEnd = j < ls.length ? ls[j].start : text.length;
+      out.push({ lang: m[2], start: ls[i].start, end: j < ls.length ? ls[j].end : text.length, bodyStart, bodyEnd, body: text.slice(bodyStart, bodyEnd).replace(/\r?\n$/, "") });
+      i = j;
+    }
+    return out;
+  }
+  it("gives the same blocks as before, closed or not, with any line ends", () => {
+    const samples = [
+      "a\n```yaml\nx: 1\n```\nb\n",
+      "```js\ncode",
+      "```js\n```",
+      "````md\n```inner\n```\n````\ntail",
+      "x\r\n~~~ statblock\r\nname: A\r\n~~~\r\n",
+      "```\n\n```\n```b\nlast\n```",
+      "no blocks at all",
+      "",
+    ];
+    for (const s of samples) expect(findBlocks(s), JSON.stringify(s)).toEqual(reference(s));
+    expect(findBlocks(samples[0], "yaml").map((b) => b.body)).toEqual(["x: 1"]);
   });
 });

@@ -1,3 +1,5 @@
+import { setLatest } from "../maps";
+
 /**
  * Phone CSS made to apply only inside one element of Obsidian (the layout editor's live view):
  * every selector is put under `scope`; `html`, `:root` and the phone's `body.player-hub-web` become
@@ -5,14 +7,26 @@
  */
 export function scopeCss(css: string, scope: string): string {
   if (!css.trim()) return "";
+  // The same CSS is scoped again and again (the phone's on each live render and block drawn): kept.
+  const key = `${scope}\n${css}`;
+  const hit = scoped.get(key);
+  if (hit !== undefined) return hit;
   const sheet = new CSSStyleSheet();
+  let out = "";
   try {
     sheet.replaceSync(css);
+    out = rules(sheet.cssRules, scope);
   } catch {
-    return "";
+    out = "";
   }
-  return rules(sheet.cssRules, scope);
+  // (the oldest go first)
+  setLatest(scoped, key, out, SCOPED_KEPT);
+  return out;
 }
+
+/** CSS already scoped, by scope and CSS. */
+const scoped = new Map<string, string>();
+const SCOPED_KEPT = 100;
 
 function rules(list: CSSRuleList, scope: string): string {
   const out: string[] = [];
@@ -30,7 +44,7 @@ function rules(list: CSSRuleList, scope: string): string {
 }
 
 /** Selectors of a list, split on the commas that are not inside brackets (`:is(a, b)`). */
-function splitSelectors(text: string): string[] {
+export function splitSelectors(text: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let cur = "";

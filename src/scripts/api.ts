@@ -1,4 +1,7 @@
 import type { App, TFile } from "obsidian";
+import type { CharacterRef } from "../protocol";
+
+export type { CharacterRef } from "../protocol";
 
 /**
  * A script of the settings, run inside Obsidian. Its code is a module: it gets `exports`,
@@ -46,11 +49,6 @@ export interface SwitchButton {
   tip: string;
   action: string;
   args?: Record<string, unknown>;
-}
-
-export interface CharacterRef {
-  path: string;
-  name: string;
 }
 
 /** What the block view of a code block gets besides its element and source. */

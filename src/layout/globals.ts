@@ -18,7 +18,7 @@ export function partAsElement(p: OldGlobalPart, id: string): LayoutElement {
   const e: LayoutElement = { id, type: "group", children: p.elements, global: id, globalName: p.name || "Part" };
   if (p.vaultBlocks?.trim()) {
     e.vaultBlocks = p.vaultBlocks;
-    e.source = { lang: p.vaultBlocks, ...(p.source === "action" && p.action ? { view: p.action } : p.source === "block" ? {} : {}) };
+    e.source = { lang: p.vaultBlocks, ...(p.source === "action" && p.action ? { view: p.action } : {}) };
     if (p.when?.trim()) e.when = p.when;
   }
   return e;
@@ -51,6 +51,9 @@ export function makeGlobalElement(e: LayoutElement, globals: LayoutElement[]) {
  * An element inside itself (through global elements) stays as a local copy without its content.
  */
 export function linkGlobalElements(lists: LayoutElement[][], globals: LayoutElement[], adopt = false) {
+  const byId = new Map<string, LayoutElement>();
+  for (const g of globals) if (g.global && !byId.has(g.global)) byId.set(g.global, g);
+  // `path`: the global elements around (added going in, taken out coming back).
   const walk = (list: LayoutElement[], path: Set<string>) =>
     list.forEach((e, i) => {
       if (e.global) {
@@ -61,7 +64,7 @@ export function linkGlobalElements(lists: LayoutElement[][], globals: LayoutElem
           list[i] = c;
           return;
         }
-        const g = globals.find((x) => x.global === e.global);
+        const g = byId.get(e.global);
         if (!g) {
           list[i] = e = localElement(e, globals);
         } else if (g !== e) {
@@ -69,7 +72,11 @@ export function linkGlobalElements(lists: LayoutElement[][], globals: LayoutElem
           list[i] = e = g;
         }
       }
-      if (e.children) walk(e.children, e.global ? new Set([...path, e.global]) : path);
+      if (!e.children) return;
+      const id = e.global;
+      if (id) path.add(id);
+      walk(e.children, path);
+      if (id) path.delete(id);
     });
   for (const l of lists) walk(l, new Set());
 }
@@ -113,9 +120,17 @@ export function holdsElement(lists: LayoutElement[][], g: LayoutElement): boolea
 
 /** Whether an element is inside itself (a global element put, through others, in its own content). */
 export function hasLoop(lists: LayoutElement[][]): boolean {
-  const walk = (list: LayoutElement[], path: Set<LayoutElement>): boolean =>
-    list.some((e) => path.has(e) || (!!e.children && walk(e.children, new Set([...path, e]))));
-  return lists.some((l) => walk(l, new Set()));
+  const path = new Set<LayoutElement>();
+  const walk = (list: LayoutElement[]): boolean =>
+    list.some((e) => {
+      if (path.has(e)) return true;
+      if (!e.children) return false;
+      path.add(e);
+      const loop = walk(e.children);
+      path.delete(e);
+      return loop;
+    });
+  return lists.some(walk);
 }
 
 /** The element lists of these layouts (each list once). */

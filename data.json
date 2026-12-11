@@ -1,6 +1,4 @@
 {
-  "playersFolder": "Jeu/Sessions du Masque/Joueurs",
-  "includeSubfolders": false,
   "ignoreNames": "Template",
   "logPath": "Player Hub/Inventory log.md",
   "port": 8787,
@@ -2659,7 +2657,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1796994377392
+      "lastSeen": 1796998946792
     }
   },
   "session": {

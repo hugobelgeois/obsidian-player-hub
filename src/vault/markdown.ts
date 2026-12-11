@@ -19,6 +19,21 @@ interface Line {
   inFence: boolean;
 }
 
+/** An opening code fence: its mark (``` or ~~~, 3 or more) and the language after it. */
+export const FENCE_OPEN = /^\s*(`{3,}|~{3,})\s*([^\s`]*)/;
+
+/** Whether a line closes a code block opened with `mark`: only that character, at least as many. */
+export function closesFence(line: string, mark: string): boolean {
+  const t = line.trim();
+  return t.length >= mark.length && t === mark[0].repeat(t.length);
+}
+
+/** A code block of `lang` as text, with a fence longer than any run of backticks in its body. */
+export function fenced(lang: string, body: string): string {
+  const fence = "`".repeat(Math.max(3, ...[...body.matchAll(/`{3,}/g)].map((m) => m[0].length + 1)));
+  return `${fence}${lang}\n${body}\n${fence}`;
+}
+
 function lines(text: string): Line[] {
   const out: Line[] = [];
   let pos = 0;
@@ -27,17 +42,14 @@ function lines(text: string): Line[] {
     const start = pos;
     const end = pos + raw.length + 1;
     pos = end;
-    const m = /^\s*(`{3,}|~{3,})/.exec(raw);
     let inFence = fence !== null;
-    if (m) {
-      if (fence === null) {
+    if (fence === null) {
+      const m = FENCE_OPEN.exec(raw);
+      if (m) {
         fence = m[1];
         inFence = true;
-      } else if (m[1][0] === fence[0] && m[1].length >= fence.length && raw.trim() === m[1]) {
-        fence = null;
-        inFence = true;
       }
-    }
+    } else if (closesFence(raw, fence)) fence = null;
     out.push({ text: raw, start, end: Math.min(end, text.length), inFence });
   }
   return out;
@@ -57,12 +69,10 @@ export function frontmatterEnd(text: string): number {
 export function splitSections(text: string, level = 2): Section[] {
   const fm = frontmatterEnd(text);
   const out: Section[] = [{ heading: "", level: 0, start: fm, bodyStart: fm, end: text.length }];
-  for (const l of lines(text)) {
-    if (l.start < fm || l.inFence) continue;
-    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l.text.replace(/\r$/, ""));
-    if (!m || m[1].length > level) continue;
-    out[out.length - 1].end = l.start;
-    out.push({ heading: m[2], level: m[1].length, start: l.start, bodyStart: l.end, end: text.length });
+  for (const h of headings(text)) {
+    if (h.level > level) continue;
+    out[out.length - 1].end = h.start;
+    out.push({ heading: h.text, level: h.level, start: h.start, bodyStart: h.bodyStart, end: text.length });
   }
   return out;
 }
@@ -95,34 +105,36 @@ export interface FencedBlock {
 
 /** All fenced code blocks with the given language (all blocks when lang is undefined). */
 export function findBlocks(text: string, lang?: string): FencedBlock[] {
+  // One pass over the lines, keeping offsets as it goes (it runs on every note the index reads).
   const out: FencedBlock[] = [];
-  const ls = lines(text);
+  const ls = text.split("\n");
+  /** Offset of line `i`. */
+  let pos = 0;
   for (let i = 0; i < ls.length; i++) {
-    const m = /^(\s*)(`{3,}|~{3,})\s*([^\s`]*)/.exec(ls[i].text);
+    const start = pos;
+    pos += ls[i].length + 1;
+    const m = FENCE_OPEN.exec(ls[i]);
     if (!m) continue;
-    const fence = m[2];
-    const blockLang = m[3];
+    const [, fence, blockLang] = m;
+    const bodyStart = Math.min(pos, text.length);
     let j = i + 1;
-    while (j < ls.length) {
-      const t = ls[j].text.replace(/\r$/, "").trim();
-      if (t.startsWith(fence[0].repeat(fence.length)) && /^(`+|~+)$/.test(t) && t[0] === fence[0]) break;
-      j++;
-    }
+    // (`pos` follows `j`: the offset of line j)
+    while (j < ls.length && !closesFence(ls[j], fence)) pos += ls[j++].length + 1;
+    const closed = j < ls.length;
+    const bodyEnd = closed ? pos : text.length;
+    if (closed) pos += ls[j].length + 1;
     if (lang === undefined || blockLang === lang) {
-      const bodyStart = ls[i].end;
-      const bodyEnd = j < ls.length ? ls[j].start : text.length;
-      out.push({
-        lang: blockLang,
-        start: ls[i].start,
-        end: j < ls.length ? ls[j].end : text.length,
-        bodyStart,
-        bodyEnd,
-        body: text.slice(bodyStart, bodyEnd).replace(/\r?\n$/, ""),
-      });
+      out.push({ lang: blockLang, start, end: Math.min(pos, text.length), bodyStart, bodyEnd, body: text.slice(bodyStart, bodyEnd).replace(/\r?\n$/, "") });
     }
     i = j;
   }
   return out;
+}
+
+/** The first code block of any of these languages, in any case ("Inventory" finds ```inventory). */
+export function firstBlockOf(text: string, langs: string[]): FencedBlock | undefined {
+  const want = langs.map((l) => l.trim().toLowerCase()).filter(Boolean);
+  return want.length ? findBlocks(text).find((b) => want.includes(b.lang.toLowerCase())) : undefined;
 }
 
 /** Replaces the body of a block, keeping its fences. */
@@ -136,27 +148,35 @@ export function replaceBlockBody(text: string, block: FencedBlock, body: string)
  * or inserts a new one at the start of the section, or appends a new section at the end.
  */
 export function upsertBlock(text: string, lang: string, body: string, headings: string[], newHeading?: string): string {
-  const section = headings.length ? (findSection(text, headings) ?? findHeadingSection(text, headings)) : undefined;
-  const scope = section ? findBlocks(text, lang).filter((b) => b.start >= section.bodyStart && b.start < section.end) : findBlocks(text, lang);
-  const existing = scope[0] ?? (section ? undefined : findBlocks(text, lang)[0]);
+  const section = findAnySection(text, headings);
+  const all = findBlocks(text, lang);
+  const existing = section ? all.find((b) => b.start >= section.bodyStart && b.start < section.end) : all[0];
   if (existing) return replaceBlockBody(text, existing, body);
-  const fenced = "```" + lang + "\n" + (body.endsWith("\n") ? body : body + "\n") + "```\n";
+  const block = fenced(lang, body.replace(/\n$/, "")) + "\n";
   if (section && section.level > 0) {
-    return text.slice(0, section.bodyStart) + fenced + text.slice(section.bodyStart);
+    return text.slice(0, section.bodyStart) + block + text.slice(section.bodyStart);
   }
   const heading = newHeading ?? headings.find((h) => h) ?? lang;
   const sep = text.length === 0 || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
-  return text + sep + `## ${heading}\n` + fenced;
+  return text + sep + `## ${heading}\n` + block;
+}
+
+/** The section of the first of these headings found: at the tab level (##) first, else at any level. */
+export function findAnySection(text: string, headings: string[]): Section | undefined {
+  return headings.length ? (findSection(text, headings) ?? findHeadingSection(text, headings)) : undefined;
 }
 
 /** A parsed markdown table: header cells and rows keyed by header. */
 export interface MdTable {
   headers: string[];
   rows: Record<string, string>[];
+  /** Each row's cells, in order (as many as the line has). */
+  cells: string[][];
   start: number;
 }
 
-function splitRow(line: string): string[] {
+/** The cells of a table line, trimmed: split on pipes that are not escaped (`\|`) nor inside [[...]]. */
+export function splitRow(line: string): string[] {
   let s = line.trim();
   if (s.startsWith("|")) s = s.slice(1);
   if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
@@ -182,6 +202,16 @@ function splitRow(line: string): string[] {
   return cells;
 }
 
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** A table's separator line ("| --- | :-: |"): dashes, colons and at least one pipe. Tables (data) and pieces find tables with it. */
+export function isTableSep(line: string): boolean {
+  return line.includes("|") && TABLE_SEP.test(line);
+}
+
+/** A line of a table's body: a pipe, and not blank. */
+export const isTableRow = (line: string) => line.includes("|") && line.trim() !== "";
+
 /** All pipe tables in the text (outside code fences). */
 export function parseTables(text: string): MdTable[] {
   const out: MdTable[] = [];
@@ -190,18 +220,20 @@ export function parseTables(text: string): MdTable[] {
     if (ls[i].inFence) continue;
     const head = ls[i].text;
     const sep = ls[i + 1].text;
-    if (!head.includes("|") || !/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(sep) || !sep.includes("|")) continue;
+    if (!head.includes("|") || !isTableSep(sep)) continue;
     const headers = splitRow(head);
     const rows: Record<string, string>[] = [];
+    const cells: string[][] = [];
     let j = i + 2;
-    while (j < ls.length && ls[j].text.includes("|") && ls[j].text.trim() !== "" && !ls[j].inFence) {
-      const cells = splitRow(ls[j].text);
+    while (j < ls.length && isTableRow(ls[j].text) && !ls[j].inFence) {
+      const line = splitRow(ls[j].text);
       const row: Record<string, string> = {};
-      headers.forEach((h, k) => (row[h] = cells[k] ?? ""));
+      headers.forEach((h, k) => (row[h] = line[k] ?? ""));
       rows.push(row);
+      cells.push(line);
       j++;
     }
-    out.push({ headers, rows, start: ls[i].start });
+    out.push({ headers, rows, cells, start: ls[i].start });
     i = j - 1;
   }
   return out;
@@ -230,7 +262,8 @@ export function headings(text: string): Heading[] {
 
 /** Section of a heading: from its line to the next heading of the same or a higher level. */
 function sectionOf(text: string, all: Heading[], h: Heading): Section {
-  const next = all.find((x) => x.start > h.start && x.level <= h.level);
+  let next: Heading | undefined;
+  for (let i = all.indexOf(h) + 1; i < all.length && !next; i++) if (all[i].level <= h.level) next = all[i];
   return { heading: h.text, level: h.level, start: h.start, bodyStart: h.bodyStart, end: next ? next.start : text.length };
 }
 
@@ -244,29 +277,4 @@ export function findHeadingSection(text: string, names: string[]): Section | und
     if (h) return sectionOf(text, all, h);
   }
   return undefined;
-}
-
-/**
- * The pages of a note: the part before the first `##` (heading "", level 0), then each `##` section.
- * A `#` title line at the very top is kept in the first part.
- */
-export function pageSections(text: string): Section[] {
-  return splitSections(text, 2).filter((s) => s.level === 0 || s.level === 2);
-}
-
-/**
- * Tabs of a page: the intro (text before the first sub-heading, heading "") and every
- * sub-heading at the highest level found inside the page (e.g. the `###` of a `##` page).
- */
-export function subSections(text: string, page: Section): Section[] {
-  const inside = headings(text).filter((h) => h.start >= page.bodyStart && h.start < page.end && h.level > page.level);
-  if (!inside.length) return [{ ...page, heading: "", start: page.bodyStart }];
-  const top = Math.min(...inside.map((h) => h.level));
-  const kids = inside.filter((h) => h.level === top);
-  const intro: Section = { heading: "", level: page.level, start: page.bodyStart, bodyStart: page.bodyStart, end: kids[0].start };
-  const all = headings(text);
-  return [intro, ...kids.map((h) => {
-    const s = sectionOf(text, all, h);
-    return { ...s, end: Math.min(s.end, page.end) };
-  })];
 }

@@ -57,5 +57,3 @@ export function setNav(key: Key, value: string | null) {
   write(p);
 }
 
-export const savedTab = () => getNav("t");
-export const saveTab = (tab: string) => setNav("t", tab === "me" ? null : tab);

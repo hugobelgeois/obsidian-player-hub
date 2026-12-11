@@ -43,3 +43,38 @@ export function partsShown(parts: LayoutPart[], values: Record<string, unknown>)
     list.filter((e) => isOn(e.dmSwitch, values)).map((e) => (e.children ? { ...e, children: prune(e.children) } : e));
   return parts.filter((p) => isOn(p.dmSwitch, values)).map((p) => ({ ...p, elements: prune(p.elements ?? []) }));
 }
+
+/** A switch's value when it is off (or under a toggle that is off). */
+function offValue(kind: SwitchDef["kind"]): unknown {
+  return kind === "toggle" ? false : kind === "notes" ? [] : "";
+}
+
+/** The session values as scripts read them: a switch under a toggle that is off reads as off. */
+export function sessionValues(switches: SwitchDef[], raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw };
+  for (const { s, gates } of gatesOf(switches)) {
+    const shown = gates.every((k) => raw[k] === true);
+    out[s.key] = shown && raw[s.key] !== undefined ? raw[s.key] : offValue(s.kind);
+  }
+  return out;
+}
+
+/** Each switch with the toggles above it (all must be on for it to count), by switch list: worked out once per list. */
+const gatesCache = new WeakMap<SwitchDef[], { s: SwitchDef; gates: string[] }[]>();
+function gatesOf(switches: SwitchDef[]): { s: SwitchDef; gates: string[] }[] {
+  let plan = gatesCache.get(switches);
+  if (plan) return plan;
+  const byKey = new Map(switches.map((s) => [s.key, s]));
+  plan = switches.map((s) => {
+    const gates: string[] = [];
+    // (up the parents; a key seen again, or unknown, ends the chain)
+    const seen = new Set([s.key]);
+    for (let p = s.parent ? byKey.get(s.parent) : undefined; p && !seen.has(p.key); p = p.parent ? byKey.get(p.parent) : undefined) {
+      seen.add(p.key);
+      if (p.kind === "toggle") gates.push(p.key);
+    }
+    return { s, gates };
+  });
+  gatesCache.set(switches, plan);
+  return plan;
+}

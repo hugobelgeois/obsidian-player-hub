@@ -5,15 +5,22 @@ import * as yaml from "../vault/yaml";
 import type { Hub } from "../hub";
 import { iconSvg } from "../render/icon";
 import { renderMarkdownToHtml, type LinkResolver } from "../render/html";
-import { findSection } from "../vault/markdown";
-import { langList } from "../layout/model";
+import { frontmatterEnd } from "../vault/markdown";
+import { BLOCKS_ACTION, LANGS_ACTION, LINKS_ACTION, langList } from "../layout/model";
 import { linkedBlock, linksIn, linkTarget, withLinks } from "../layout/links";
-import { ScriptError, type BlockInfo, type HubApi, type ScriptDef, type SwitchDef } from "./api";
+import { inFolder, noteName, vaultFolder } from "../hub";
+import type { CallResult } from "../protocol";
+import { serialQueue } from "../queue";
+import { count, dropOldest } from "../maps";
+import { SCRIPT_KINDS as KINDS, type ScriptKind } from "../settings";
+import { ScriptError, type BlockInfo, type HubApi, type ScriptDef } from "./api";
+
+export { sessionValues } from "../layout/switches";
 
 /** Modules every script can `require` besides the libraries of the settings. */
 const BUILTINS: Record<string, unknown> = { obsidian, markdown, yaml };
 
-export type ScriptKind = "libs" | "actions" | "blocks";
+export type { ScriptKind } from "../settings";
 
 /** Who a call runs for, and what it read and wrote (phones refresh when those notes change). */
 interface CallState {
@@ -24,19 +31,15 @@ interface CallState {
   resolveLink: LinkResolver;
 }
 
-export interface CallResult {
-  result: unknown;
-  reads: string[];
-  writes: string[];
-}
+export type { CallResult } from "../protocol";
 
 const NO_FILES = () => "";
 
-/** The built-in call reading code blocks of notes (elements' data sources). */
-export const BLOCKS_ACTION = "@blocks";
-/** The built-in calls following [[links]] in code block data, and listing the vault's code block languages. */
-export const LINKS_ACTION = "@links";
-export const LANGS_ACTION = "@langs";
+/** A new call's state: who it runs for, nothing read or written yet. */
+function callState(player: string | null, view?: { fileUrl: (p: string) => string; resolveLink: LinkResolver }): CallState {
+  return { player, reads: new Set(), writes: new Set(), fileUrl: view?.fileUrl ?? NO_FILES, resolveLink: view?.resolveLink ?? NO_LINKS };
+}
+
 interface BlocksArgs {
   lang: string;
   /** At most this many blocks (notes, switch). */
@@ -48,18 +51,29 @@ interface BlocksArgs {
   view?: string;
 }
 const NO_LINKS: LinkResolver = () => null;
+/** How many phone calls' reads are kept (see Scripts.watch). */
+const WATCHED_CALLS = 500;
 
 /** Loads and runs the scripts of the settings. */
 export class Scripts {
   private modules = new Map<string, { src: string; exports: Record<string, unknown> }>();
   private loading = new Set<string>();
   private fileText = new Map<string, string>();
-  private signature = "";
-  private queue: Promise<unknown> = Promise.resolve();
+  /** The scripts as the loaded modules were made from: kind, id, name, file, code (each string kept, compared one by one). */
+  private loaded: string[] = [];
+  /** Script files must be read again (a script or its file changed). */
+  private filesStale = true;
+  /** Actions (and onModify hooks) run one at a time. */
+  private serial = serialQueue();
   private current: CallState | null = null;
   readonly api: HubApi;
-  /** Notes scripts read while answering phones: their changes refresh the phones. */
-  readonly watched = new Set<string>();
+  /**
+   * Notes scripts read while answering phones, by call (player, name, arguments): the latest reads
+   * of the latest WATCHED_CALLS calls. Their changes refresh the phones (see `isWatched`).
+   */
+  private watchedBy = new Map<string, string[]>();
+  /** Note -> how many of those calls read it. */
+  private watchCount = new Map<string, number>();
 
   constructor(
     private hub: Hub,
@@ -72,9 +86,19 @@ export class Scripts {
     return this.hub.settings.scripts[kind];
   }
 
-  /** Whether a vault file is the code of a script (its changes reload them). */
+  /** The vault files scripts are kept in (see isScriptFile), until the scripts change (`invalidate`). */
+  private scriptFiles: Set<string> | null = null;
+
+  /** Whether a vault file is the code of a script (its changes reload them): a set lookup, it runs on every vault change. */
   isScriptFile(path: string): boolean {
-    return (["libs", "actions", "blocks"] as ScriptKind[]).some((k) => this.defs(k).some((d) => d.file === path));
+    this.scriptFiles ??= new Set(KINDS.flatMap((k) => this.defs(k).flatMap((d) => (d.file ? [d.file] : []))));
+    return this.scriptFiles.has(path);
+  }
+
+  /** Scripts or their files changed: files are read again and modules made again at the next run. */
+  invalidate() {
+    this.filesStale = true;
+    this.scriptFiles = null;
   }
 
   // ---------- loading ----------
@@ -82,7 +106,7 @@ export class Scripts {
   /** Reads the code of scripts kept in vault files. */
   private async loadFiles(): Promise<void> {
     const vault = this.hub.app.vault;
-    for (const k of ["libs", "actions", "blocks"] as ScriptKind[])
+    for (const k of KINDS)
       for (const d of this.defs(k)) {
         if (!d.file) continue;
         const f = vault.getAbstractFileByPath(normalizePath(d.file));
@@ -98,14 +122,28 @@ export class Scripts {
     return t;
   }
 
-  /** Any script changed: every module is loaded again (a library change reaches its users). */
+  /**
+   * Any script changed: every module is loaded again (a library change reaches its users). Compares
+   * the scripts one by one with those the modules were made from (no copy of all their code).
+   */
   private checkVersion() {
-    let sig = "";
-    for (const k of ["libs", "actions", "blocks"] as ScriptKind[]) for (const d of this.defs(k)) sig += `${k}:${d.id}:${d.name}:${d.file ? (this.fileText.get(d.file) ?? "") : d.code}\u0000`;
-    if (sig !== this.signature) {
-      this.signature = sig;
-      this.modules.clear();
-    }
+    const now: string[] = [];
+    for (const k of KINDS) for (const d of this.defs(k)) now.push(k, d.id, d.name, d.file ?? "", d.file ? "" : d.code);
+    if (now.length === this.loaded.length && now.every((x, i) => x === this.loaded[i])) return;
+    this.loaded = now;
+    this.modules.clear();
+    this.scriptFiles = null;
+    // (a script may name another file)
+    this.filesStale = true;
+  }
+
+  /** Before running scripts: modules up to date, script files read when they may have changed. */
+  private async prepare() {
+    this.checkVersion();
+    if (!this.filesStale) return;
+    this.filesStale = false;
+    await this.loadFiles();
+    this.modules.clear();
   }
 
   private evaluate(kind: ScriptKind, d: ScriptDef): Record<string, unknown> {
@@ -129,6 +167,32 @@ export class Scripts {
     }
   }
 
+  /** Whether a call made for a phone lately read this note (its changes must reach the phones). */
+  isWatched(path: string): boolean {
+    return this.watchCount.has(path);
+  }
+
+  /** Records what a phone's call read, in place of what the same call read before. */
+  private watch(player: string, name: string, args: unknown, reads: Set<string>) {
+    let key: string;
+    try {
+      key = `${player}\n${name}\n${JSON.stringify(args ?? null)}`;
+    } catch {
+      key = `${player}\n${name}`;
+    }
+    const drop = (k: string) => {
+      for (const p of this.watchedBy.get(k) ?? []) count(this.watchCount, p, -1);
+      this.watchedBy.delete(k);
+    };
+    drop(key);
+    if (reads.size) {
+      this.watchedBy.set(key, [...reads]);
+      for (const p of reads) count(this.watchCount, p, 1);
+    }
+    // The oldest calls go first (a page on screen calls again whenever it is drawn).
+    dropOldest(this.watchedBy, WATCHED_CALLS, drop);
+  }
+
   /** `require(name)` inside a script. */
   require(name: string): unknown {
     if (name in BUILTINS) return BUILTINS[name];
@@ -144,27 +208,14 @@ export class Scripts {
    * runs it at once, inside its own turn.
    */
   call(name: string, args: unknown, player: string | null, view?: { fileUrl: (p: string) => string; resolveLink: LinkResolver }): Promise<CallResult> {
-    const state: CallState = { player, reads: new Set(), writes: new Set(), fileUrl: view?.fileUrl ?? NO_FILES, resolveLink: view?.resolveLink ?? NO_LINKS };
+    const state = callState(player, view);
     const go = async (): Promise<CallResult> => {
       const outer = this.current;
       this.current = state;
       try {
-        if (name === BLOCKS_ACTION || name === LINKS_ACTION || name === LANGS_ACTION) {
-          const a = (args ?? {}) as BlocksArgs & { links?: string[]; from?: string };
-          const result =
-            name === BLOCKS_ACTION ? await this.blocks(a, player) : name === LANGS_ACTION ? this.langs(player) : await this.links((a.links ?? []).map(String), String(a.note ?? ""), player);
-          if (player !== null) for (const p of state.reads) this.watched.add(p);
-          return { result, reads: [...state.reads], writes: [...state.writes] };
-        }
-        await this.loadFiles();
-        this.checkVersion();
-        const d = this.defs("actions").find((x) => x.name === name);
-        if (!d) throw new ScriptError(`No action named "${name}" (Settings → Scripts → Actions).`, 404);
-        const mod = this.evaluate("actions", d);
-        if (typeof mod.run !== "function") throw new ScriptError(`Action "${name}" has no run(args, player) function.`, 500);
-        const result = await (mod.run as (a: unknown, p: string | null) => unknown)(args ?? {}, player);
-        if (player !== null) for (const p of state.reads) this.watched.add(p);
-        return { result: result ?? null, reads: [...state.reads], writes: [...state.writes] };
+        const result = await this.run(name, args, player);
+        if (player !== null && !outer) this.watch(player, name, args, state.reads);
+        return { result, reads: [...state.reads], writes: [...state.writes] };
       } finally {
         this.current = outer;
         if (outer) {
@@ -173,10 +224,21 @@ export class Scripts {
         }
       }
     };
-    if (this.current) return go();
-    const p = this.queue.then(go);
-    this.queue = p.catch(() => undefined);
-    return p;
+    return this.current ? go() : this.serial(go);
+  }
+
+  /** What a call returns: a built-in call ("@blocks", "@links", "@langs") or an action's run(args, player). */
+  private async run(name: string, args: unknown, player: string | null): Promise<unknown> {
+    const a = (args ?? {}) as BlocksArgs & { links?: unknown[] };
+    if (name === BLOCKS_ACTION) return this.blocks(a, player);
+    if (name === LANGS_ACTION) return this.langs(player);
+    if (name === LINKS_ACTION) return this.links((a.links ?? []).map(String), String(a.note ?? ""), player);
+    await this.prepare();
+    const d = this.defs("actions").find((x) => x.name === name);
+    if (!d) throw new ScriptError(`No action named "${name}" (Settings → Scripts → Actions).`, 404);
+    const mod = this.evaluate("actions", d);
+    if (typeof mod.run !== "function") throw new ScriptError(`Action "${name}" has no run(args, player) function.`, 500);
+    return (await (mod.run as (a: unknown, p: string | null) => unknown)(args ?? {}, player)) ?? null;
   }
 
   /**
@@ -188,32 +250,28 @@ export class Scripts {
     const langs = langList(String(a?.lang ?? "")).map((l) => l.toLowerCase());
     if (!langs.length) throw new ScriptError("A data source needs a code block language.", 400);
     const from = a.from ?? "note";
-    const may = (p: string) => player === null || p === player || this.hub.isVisible(p);
     let paths: string[];
-    if (from === "note") paths = a.note && may(a.note) ? [a.note] : [];
+    if (from === "note") paths = a.note && this.hub.mayRead(player, a.note) ? [a.note] : [];
     else if (from === "switch") {
       const v = this.api.values[String(a.key ?? "").trim()];
       paths = Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? [v] : [];
     } else {
-      const folder = normalizePath(a.folder?.trim() || "/").replace(/^\/$/, "");
-      paths = [...new Set(langs.flatMap((l) => this.hub.notesWith(l)))].sort().filter((p) => may(p) && (!folder || p.startsWith(folder + "/")));
+      const folder = vaultFolder(a.folder);
+      paths = this.hub.notesWithAny(langs).filter((p) => this.hub.mayRead(player, p) && inFolder(p, folder, true));
     }
+    const view = a.view?.trim();
     const out: unknown[] = [];
-    for (const path of paths) {
-      const f = this.hub.app.vault.getAbstractFileByPath(path);
-      if (!(f instanceof TFile)) continue;
-      this.track("reads", f.path);
-      const text = await this.hub.app.vault.cachedRead(f);
-      for (const b of markdown.findBlocks(text).filter((x) => langs.includes(x.lang.toLowerCase()))) {
-        const block = { lang: b.lang, note: f.path, source: b.body };
-        let v: unknown = a.view?.trim() ? (await this.call(a.view.trim(), { block }, player)).result : (yaml.parseLooseYaml(b.body) ?? null);
-        // The block's YAML: its [[links]] to notes holding a code block bring that block's fields.
-        if (!a.view?.trim()) v = withLinks(v, await this.links([...linksIn(v)], f.path, player));
-        if (v && typeof v === "object" && !Array.isArray(v)) v = { note: f.path, title: f.basename, ...(v as object) };
-        if (v !== null && v !== undefined) out.push(v);
-        if (from === "note") return v ?? null;
-        if (a.limit && out.length >= a.limit) return out;
-      }
+    // (blocks of many notes often link the same notes: each is read once)
+    const linked = new Map<string, unknown>();
+    for await (const { file: f, block: b } of this.hub.blocksIn(paths, langs, (f) => this.track("reads", f.path))) {
+      const block = { lang: b.lang, note: f.path, source: b.body };
+      let v: unknown = view ? (await this.call(view, { block }, player)).result : (yaml.parseLooseYaml(b.body) ?? null);
+      // The block's YAML: its [[links]] to notes holding a code block bring that block's fields.
+      if (!view) v = withLinks(v, await this.links([...linksIn(v)], f.path, player, linked));
+      if (v && typeof v === "object" && !Array.isArray(v)) v = { note: f.path, title: f.basename, ...(v as object) };
+      if (v !== null && v !== undefined) out.push(v);
+      if (from === "note") return v ?? null;
+      if (a.limit && out.length >= a.limit) return out;
     }
     return from === "note" ? null : out;
   }
@@ -221,16 +279,20 @@ export class Scripts {
   /**
    * The built-in "@links" call (and links in "@blocks"): for each [[link]], the fields of the code
    * block it points to (see layout/links.ts), or null. A player follows links only to notes they may see.
+   * `memo`: blocks already read (note#part), shared by the calls of one "@blocks" (each use gets a copy).
    */
-  private async links(links: string[], from: string, player: string | null): Promise<Record<string, unknown>> {
+  private async links(links: string[], from: string, player: string | null, memo = new Map<string, unknown>()): Promise<Record<string, unknown>> {
     const out: Record<string, unknown> = {};
     for (const l of links) {
       const { file, part } = linkTarget(l);
-      const dest = file ? this.hub.app.metadataCache.getFirstLinkpathDest(file, from) : this.hub.app.vault.getAbstractFileByPath(from);
+      const dest = file ? this.hub.linkDest(l, from) : this.hub.app.vault.getAbstractFileByPath(from);
       if (!(dest instanceof TFile) || dest.extension !== "md") continue;
-      if (player !== null && dest.path !== player && !this.hub.isVisible(dest.path)) continue;
+      if (!this.hub.mayRead(player, dest.path)) continue;
       this.track("reads", dest.path);
-      const v = linkedBlock(await this.hub.app.vault.cachedRead(dest), part, (t) => yaml.parseLooseYaml(t));
+      const key = `${dest.path}#${part}`;
+      let v: unknown;
+      if (memo.has(key)) v = structuredClone(memo.get(key));
+      else memo.set(key, (v = linkedBlock(await this.hub.app.vault.cachedRead(dest), part, (t) => yaml.parseLooseYaml(t))));
       if (v && typeof v === "object" && !Array.isArray(v)) out[l] = v;
     }
     return out;
@@ -240,45 +302,43 @@ export class Scripts {
   private langs(player: string | null): { lang: string; notes: number }[] {
     const count = new Map<string, number>();
     for (const [path, langs] of this.hub.blockLangs())
-      if (player === null || path === player || this.hub.isVisible(path)) for (const l of langs) count.set(l, (count.get(l) ?? 0) + 1);
+      if (this.hub.mayRead(player, path)) for (const l of langs) count.set(l, (count.get(l) ?? 0) + 1);
     return [...count].map(([lang, notes]) => ({ lang, notes })).sort((a, b) => b.notes - a.notes || a.lang.localeCompare(b.lang));
   }
 
-  /** After a note changed: each action's `onModify(path)`, if it has one. */
+  /** After a note changed: each action's `onModify(path)`, if it has one (all in one turn of the queue). */
   async modified(path: string): Promise<void> {
-    for (const d of this.defs("actions")) {
-      const run = async () => {
+    await this.serial(async () => {
+      await this.prepare();
+      for (const d of this.withOnModify()) {
         const prev = this.current;
-        this.current = { player: null, reads: new Set(), writes: new Set(), fileUrl: NO_FILES, resolveLink: NO_LINKS };
+        this.current = callState(null);
         try {
-          await this.loadFiles();
-          this.checkVersion();
-          const mod = this.evaluate("actions", d);
-          if (typeof mod.onModify === "function") await (mod.onModify as (p: string) => unknown)(path);
+          await (this.evaluate("actions", d).onModify as (p: string) => unknown)(path);
+        } catch (e) {
+          console.error(`Player Hub: action "${d.name}" onModify:`, e);
         } finally {
           this.current = prev;
         }
-      };
-      const p = this.queue.then(run);
-      this.queue = p.catch(() => undefined);
-      await p.catch((e) => console.error(`Player Hub: action "${d.name}" onModify:`, e));
-    }
+      }
+    }).catch((e) => console.error("Player Hub: onModify:", e));
   }
 
-  /** Whether some action reacts to note changes. */
-  hasModifyHooks(): boolean {
-    try {
-      this.checkVersion();
-      return this.defs("actions").some((d) => {
-        try {
-          return typeof this.evaluate("actions", d).onModify === "function";
-        } catch {
-          return false;
-        }
-      });
-    } catch {
-      return false;
-    }
+  /** The actions that react to note changes (`onModify`); those that fail to load are left out. */
+  modifyHooks(): ScriptDef[] {
+    this.checkVersion();
+    return this.withOnModify();
+  }
+
+  /** The actions with an `onModify` (modules as they are: call checkVersion or prepare first). */
+  private withOnModify(): ScriptDef[] {
+    return this.defs("actions").filter((d) => {
+      try {
+        return typeof this.evaluate("actions", d).onModify === "function";
+      } catch {
+        return false;
+      }
+    });
   }
 
   // ---------- block views ----------
@@ -295,8 +355,7 @@ export class Scripts {
       return;
     }
     try {
-      await this.loadFiles();
-      this.checkVersion();
+      await this.prepare();
       const mod = this.evaluate("blocks", d);
       if (typeof mod.render !== "function") throw new ScriptError(`Block view "${d.name}" has no render(el, source, info) function.`);
       await (mod.render as (el: HTMLElement, s: string, i: BlockInfo) => unknown)(el, source, info);
@@ -326,9 +385,9 @@ export class Scripts {
       app,
       players: () => hub.characters(),
       active: () => hub.activeCharacters(),
-      name: (path) => hub.characterName(path),
+      name: (path) => noteName(path),
       get values() {
-        return sessionValues(hub.switches(), hub.settings.session.values);
+        return hub.sessionValues();
       },
       async setValue(key, value) {
         hub.settings.session.values[key] = value;
@@ -360,11 +419,8 @@ export class Scripts {
       file,
       exists: (path) => app.vault.getAbstractFileByPath(normalizePath(path)) instanceof TFile,
       files(folder, subfolders = true) {
-        const f = normalizePath(folder || "/").replace(/^\/$/, "");
-        return app.vault.getMarkdownFiles().filter((x) => {
-          const parent = x.parent?.path === "/" ? "" : (x.parent?.path ?? "");
-          return f === "" ? subfolders || parent === "" : subfolders ? parent === f || parent.startsWith(f + "/") : parent === f;
-        });
+        const f = vaultFolder(folder);
+        return app.vault.getMarkdownFiles().filter((x) => inFolder(x.path, f, subfolders));
       },
       frontmatter(path) {
         const f = file(path);
@@ -373,10 +429,7 @@ export class Scripts {
         delete fm.position;
         return fm;
       },
-      resolve(link, from = "") {
-        const target = link.replace(/^!?\[\[|\]\]$/g, "").split("|")[0].split("#")[0].trim();
-        return target ? (app.metadataCache.getFirstLinkpathDest(target, from)?.path ?? null) : null;
-      },
+      resolve: (link, from = "") => hub.linkDest(link, from)?.path ?? null,
       watch: (...paths) => {
         for (const p of paths) self.track("reads", p);
       },
@@ -389,8 +442,7 @@ export class Scripts {
           const f = file(what.path);
           self.track("reads", f.path);
           const text = await app.vault.cachedRead(f);
-          const s = findSection(text, [""]);
-          md = s ? text.slice(s.start) : text;
+          md = text.slice(frontmatterEnd(text));
           source = f.path;
         }
         return renderMarkdownToHtml(app, md, source, st?.fileUrl ?? NO_FILES, st?.resolveLink ?? NO_LINKS);
@@ -405,33 +457,7 @@ export class Scripts {
   }
 }
 
-/** A switch's value when it is off (or under a toggle that is off). */
-function offValue(kind: SwitchDef["kind"]): unknown {
-  return kind === "toggle" ? false : kind === "notes" ? [] : "";
-}
-
-/** The session values as scripts read them: a switch under a toggle that is off reads as off. */
-export function sessionValues(switches: SwitchDef[], raw: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...raw };
-  const byKey = new Map(switches.map((s) => [s.key, s]));
-  const on = (key: string, seen: Set<string>): boolean => {
-    const s = byKey.get(key);
-    if (!s || seen.has(key)) return true;
-    seen.add(key);
-    if (s.kind === "toggle" && raw[key] !== true) return false;
-    return s.parent ? on(s.parent, seen) : true;
-  };
-  for (const s of switches) {
-    const shown = !s.parent || on(s.parent, new Set([s.key]));
-    out[s.key] = shown && raw[s.key] !== undefined ? raw[s.key] : offValue(s.kind);
-  }
-  return out;
-}
-
 /** The languages a block view draws. */
 export function langsOf(d: ScriptDef): string[] {
-  return d.name
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return langList(d.name);
 }

@@ -32,6 +32,7 @@
   const linkUi = makeUi({ html: "", css: "" }).ui;
   import { changed } from "./calls";
   import { getNav, setNav } from "./nav";
+  import { pushTo } from "../maps";
   import { dragJustEnded } from "./dnd";
 
   let me = $state<Me | null>(null);
@@ -71,7 +72,7 @@
   /** Grouped notes of the open template, for its list. */
   const groups = $derived.by(() => {
     const out = new Map<string, TemplateInfo["notes"]>();
-    for (const n of tpl?.notes ?? []) out.set(n.group, [...(out.get(n.group) ?? []), n]);
+    for (const n of tpl?.notes ?? []) pushTo(out, n.group, n);
     return [...out];
   });
   const canBrowse = $derived(!!me?.vault && tree.length > 0);

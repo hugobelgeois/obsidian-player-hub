@@ -3,7 +3,7 @@ import { parse } from "yaml";
 import { mockApp } from "./mocks/obsidian";
 import { Hub } from "../src/hub";
 import { Scripts } from "../src/scripts/runtime";
-import { defaultSettings, type HubSettings } from "../src/settings";
+import { defaultSettings, newPlayerTemplate, type HubSettings } from "../src/settings";
 import { configScript, type ConfigValues } from "../src/kit/configScript";
 import { findBlocks } from "../src/vault/markdown";
 
@@ -18,7 +18,8 @@ export interface KitOptions {
 export function kitHub(files: Record<string, string>, o: KitOptions = {}) {
   const app = mockApp(files);
   const settings = defaultSettings();
-  settings.playersFolder = "Players";
+  // The characters are the player page's notes (no tabs: switches come only from what a test adds).
+  settings.templates = [{ ...newPlayerTemplate("Players"), rules: [] }];
   settings.logPath = "log.md";
   settings.session.activePlayers = o.active ?? [];
   settings.session.values = { ...(o.values ?? {}) };

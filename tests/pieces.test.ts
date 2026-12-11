@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pieceMarkdown, tabPieces } from "../src/vault/pieces";
+import { tabPieces, tabTables } from "../src/vault/pieces";
+import { readStatblock, writeStatblock } from "../src/layout/statblock";
 
 const MD = `Intro text
 ---
@@ -44,6 +45,7 @@ describe("pieces of a tab", () => {
     ]);
   });
   it("gives a piece's markdown, on its own", () => {
+    const pieceMarkdown = (md: string, ref: string) => tabPieces(md).find((p) => p.ref === ref)?.markdown ?? null;
     expect(pieceMarkdown(MD, "table:1")).toBe("| Name | Qty |\n| ---- | --- |\n| Rope | 2 |");
     expect(pieceMarkdown(MD, "callout:1")).toBe("> [!note] Careful\n> It bites.");
     expect(pieceMarkdown(MD, "footnote:1")).toBe("**[a]** The footnote,\non two lines.");
@@ -64,5 +66,26 @@ describe("tables as data", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("tables and code blocks as data", () => {
+  it("keeps a [[link|alias]] in one cell, and reads escaped pipes", () => {
+    const [t] = tabTables("| Item | Note |\n| --- | --- |\n| [[Sword\\|Blade]] | **sharp** |\n| [[Bow|Long bow]] | a \\| b |\n");
+    expect(t.rows).toEqual([
+      { Item: "[[Sword|Blade]]", Note: "sharp" },
+      { Item: "[[Bow|Long bow]]", Note: "a | b" },
+    ]);
+  });
+  it("reads the first block of a language, not one shown inside another code block", () => {
+    const md = "````md\n```statblock\nname: Shown\n```\n````\n```statblock\nname: Real\nhp: 5\n```\n";
+    expect(readStatblock(md)).toEqual({ name: "Real", hp: 5 });
+    expect(writeStatblock(md, ["hp"], 7)).toContain("name: Real\nhp: 7\n```");
+  });
+  it("finds the same tables as pieces and as data (one column too)", () => {
+    const md = "| Only |\n| --- |\n| x |\n\n| A | B\n| - | -\n| 1 | 2\n";
+    expect(tabPieces(md).filter((p) => p.kind === "table").map((p) => p.markdown)).toEqual(["| Only |\n| --- |\n| x |", "| A | B\n| - | -\n| 1 | 2"]);
+    expect(tabTables(md).map((t) => t.rows)).toEqual([[{ Only: "x" }], [{ A: "1", B: "2" }]]);
+    expect(tabPieces("| a\n| ---\n| b\n").map((p) => p.kind)).toEqual(["table"]);
   });
 });

@@ -1,19 +1,28 @@
 import { ItemView, Notice, Setting, ToggleComponent, setIcon, type WorkspaceLeaf } from "obsidian";
 import qrcode from "qrcode-generator";
-import type { Hub } from "../hub";
+import { inFolder, noteName, vaultFolder, type Hub } from "../hub";
 import type { HubServer } from "../server/server";
 import type { Scripts } from "../scripts/runtime";
 import type { SwitchButton, SwitchDef } from "../scripts/api";
+import { actionMessage } from "../web/layout/render";
 
 export const DM_VIEW = "player-hub-dm";
 
+/** The parts of the view, drawn again on their own when what they show changes. */
+type Section = "bar" | "server" | "devices" | "players" | "switches" | "log";
+
 export class DmView extends ItemView {
   private redrawTimer: number | null = null;
+  /** Sections to draw again at the next redraw (all: the whole view). */
+  private stale = new Set<Section>();
+  private all = false;
+  /** Where each section of the open tab is drawn. */
+  private sections = new Map<Section, HTMLElement>();
   /** Open tab: server and device linking, or the session (switches and recent actions). */
   private tab: "connection" | "session" = "connection";
   private wasRunning = false;
 
-  constructor(leaf: WorkspaceLeaf, private hub: Hub, private scripts: Scripts, private server: HubServer, private notify: () => void) {
+  constructor(leaf: WorkspaceLeaf, private hub: Hub, private scripts: Scripts, private server: HubServer) {
     super(leaf);
   }
 
@@ -33,36 +42,70 @@ export class DmView extends ItemView {
     // When the server starts, go to the Session tab if the DM asked for it.
     this.registerEvent(
       this.hub.on("server", () => {
+        const before = this.tab;
         if (this.server.running && !this.wasRunning && this.hub.settings.sessionTabOnStart) this.tab = "session";
         this.wasRunning = this.server.running;
+        if (this.tab !== before) this.schedule(null);
       }),
     );
-    for (const ev of ["session", "server", "devices", "log"]) this.registerEvent(this.hub.on(ev, () => this.schedule()));
-    this.registerEvent(this.app.vault.on("create", () => this.schedule()));
-    this.registerEvent(this.app.vault.on("delete", () => this.schedule()));
-    this.registerEvent(this.app.vault.on("rename", () => this.schedule()));
+    // Only what changed is drawn again (a log line does not redraw the devices, the QR code…).
+    const on = (ev: string, sections: Section[] | null) => this.registerEvent(this.hub.on(ev, () => this.schedule(sections)));
+    on("session", null);
+    on("server", ["server"]);
+    on("devices", ["bar", "devices"]);
+    on("log", ["log"]);
+    this.registerEvent(this.app.vault.on("create", () => this.schedule(["devices", "players", "switches"])));
+    this.registerEvent(this.app.vault.on("delete", () => this.schedule(["devices", "players", "switches"])));
+    this.registerEvent(this.app.vault.on("rename", () => this.schedule(["devices", "players", "switches"])));
     this.draw();
   }
 
-  private schedule() {
+  /** Draws these sections again (null: the whole view) in a moment, once for a burst of changes. */
+  private schedule(sections: Section[] | null) {
+    if (sections) for (const x of sections) this.stale.add(x);
+    else this.all = true;
     if (this.redrawTimer !== null) return;
     this.redrawTimer = window.setTimeout(() => {
       this.redrawTimer = null;
-      this.draw();
+      const all = this.all;
+      const stale = [...this.stale];
+      this.all = false;
+      this.stale.clear();
+      if (all) return this.draw();
+      for (const x of stale) this.drawSection(x);
     }, 100);
   }
 
   private async save() {
     await this.hub.saveSettings();
     this.hub.trigger("session");
-    this.notify();
   }
 
   draw() {
     const el = this.contentEl;
     el.empty();
     el.addClass("player-hub-dm");
-    const bar = el.createDiv({ cls: "player-hub-dm-tabs" });
+    this.sections.clear();
+    this.sections.set("bar", el.createDiv({ cls: "player-hub-dm-tabs" }));
+    const order: Section[] = this.tab === "connection" ? ["server", "devices", "players"] : ["switches", "log"];
+    for (const x of order) this.sections.set(x, el.createDiv({ cls: "player-hub-section" }));
+    for (const x of this.sections.keys()) this.drawSection(x);
+  }
+
+  /** Draws one section again, when the open tab shows it. */
+  private drawSection(x: Section) {
+    const el = this.sections.get(x);
+    if (!el) return;
+    el.empty();
+    if (x === "bar") this.drawBar(el);
+    else if (x === "server") this.drawServer(el);
+    else if (x === "devices") this.drawDevices(el);
+    else if (x === "players") this.drawPlayers(el);
+    else if (x === "switches") this.drawSwitches(el);
+    else this.drawLog(el);
+  }
+
+  private drawBar(bar: HTMLElement) {
     const waiting = Object.values(this.hub.settings.devices).filter((d) => !d.characterPath).length;
     const tabs: { id: "connection" | "session"; label: string; icon: string }[] = [
       { id: "connection", label: waiting ? `Connection (${waiting})` : "Connection", icon: "wifi" },
@@ -76,14 +119,6 @@ export class DmView extends ItemView {
         this.tab = tb.id;
         this.draw();
       };
-    }
-    if (this.tab === "connection") {
-      this.drawServer(el.createDiv({ cls: "player-hub-section" }));
-      this.drawDevices(el.createDiv({ cls: "player-hub-section" }));
-      this.drawPlayers(el.createDiv({ cls: "player-hub-section" }));
-    } else {
-      this.drawSwitches(el.createDiv({ cls: "player-hub-section" }));
-      this.drawLog(el.createDiv({ cls: "player-hub-section" }));
     }
   }
 
@@ -139,7 +174,7 @@ export class DmView extends ItemView {
   private drawPlayers(el: HTMLElement) {
     el.createEl("h4", { text: "Players" });
     const chars = this.hub.characters();
-    if (!this.hub.settings.playersFolder) el.createDiv({ cls: "player-hub-muted", text: "Choose the player page's folder in the plugin settings (Phone pages)." });
+    if (!this.hub.playerTemplate()?.folder) el.createDiv({ cls: "player-hub-muted", text: "Choose the player page's folder in the plugin settings (Phone pages)." });
     if (!chars.length) {
       el.createDiv({ cls: "player-hub-muted", text: "No character notes found." });
       return;
@@ -172,14 +207,12 @@ export class DmView extends ItemView {
       s.addDropdown((dd) => {
         dd.addOption("", "— not linked —");
         for (const c of chars) dd.addOption(c.path, c.name);
-        if (d.characterPath && !chars.some((c) => c.path === d.characterPath)) dd.addOption(d.characterPath, this.hub.characterName(d.characterPath));
+        if (d.characterPath && !chars.some((c) => c.path === d.characterPath)) dd.addOption(d.characterPath, noteName(d.characterPath));
         dd.setValue(d.characterPath ?? "").onChange(async (v) => {
           d.characterPath = v || null;
           if (v && !this.hub.settings.session.activePlayers.includes(v)) this.hub.settings.session.activePlayers.push(v);
-          await this.hub.saveSettings();
-          this.server.broadcast("me", {}, d.token);
-          this.hub.trigger("session");
-          this.notify();
+          // ("session" tells every phone, this one too, to reload its menu and page)
+          await this.save();
         });
       });
       s.addExtraButton((b) =>
@@ -213,8 +246,8 @@ export class DmView extends ItemView {
     };
     const run = async (b: SwitchButton, note?: string) => {
       try {
-        const r = (await this.scripts.call(b.action, { ...(b.args ?? {}), ...(note ? { note } : {}) }, null)).result as { message?: unknown } | null;
-        if (typeof r?.message === "string") new Notice(r.message);
+        const msg = actionMessage((await this.scripts.call(b.action, { ...(b.args ?? {}), ...(note ? { note } : {}) }, null)).result);
+        if (msg) new Notice(msg);
       } catch (e) {
         new Notice((e as Error).message);
       }
@@ -228,9 +261,9 @@ export class DmView extends ItemView {
     };
     /** The notes a notes switch picks from. */
     const notesOf = (sw: SwitchDef): string[] => {
-      const inFolder = (p: string) => !sw.folder || p.startsWith(sw.folder.replace(/\/+$/, "") + "/");
+      const folder = vaultFolder(sw.folder);
       const list = sw.block ? this.hub.notesWith(sw.block) : this.app.vault.getMarkdownFiles().map((f) => f.path).sort();
-      return list.filter(inFolder);
+      return list.filter((p) => inFolder(p, folder, true));
     };
     /** One switch; the switches under a toggle are drawn inside it while it is on. */
     const draw = (parent: HTMLElement, sw: SwitchDef, nested: boolean, seen: Set<string>) => {
@@ -246,7 +279,7 @@ export class DmView extends ItemView {
         if (!notes.length) subs.createDiv({ cls: "player-hub-sub player-hub-muted", text: `${sw.label}: no note${sw.block ? ` has a ${sw.block} block` : " found"} yet.` });
         for (const p of notes) {
           const row = subs.createDiv({ cls: "player-hub-sub" });
-          row.createSpan({ cls: "player-hub-sub-name", text: this.hub.characterName(p), attr: { title: `${sw.label}: ${p}` } });
+          row.createSpan({ cls: "player-hub-sub-name", text: noteName(p), attr: { title: `${sw.label}: ${p}` } });
           if (picked.includes(p)) iconButtons(row, sw.buttons, p);
           new ToggleComponent(row).setValue(picked.includes(p)).onChange((v) => void set(sw.key, v ? [...picked, p] : picked.filter((x) => x !== p)));
         }

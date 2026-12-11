@@ -5,15 +5,16 @@
  * Actions run as the DM (player null); [[links]] open notes.
  */
 import { MarkdownRenderChild, Modal, Notice, Setting, TFile, type App, type MarkdownPostProcessorContext } from "obsidian";
-import { elementLangs, type LayoutElement, type LayoutPart } from "../layout/model";
+import { BLOCKS_ACTION, LANGS_ACTION, elementLangs, type LayoutElement, type LayoutPart } from "../layout/model";
 import { globalElementName } from "../layout/globals";
-import { renderPart, type BaseCtx } from "../web/layout/render";
-import { h } from "../web/h";
+import { callShowing, renderPart, type BaseCtx } from "../web/layout/render";
 import { scopeCss } from "../ui/scopeCss";
 import type { Hub } from "../hub";
 import type { Scripts } from "../scripts/runtime";
 import type { SheetOptions, SheetValues } from "../web/types";
 import PHONE_CSS from "../web/app.css?raw";
+import { fenced, findBlocks } from "../vault/markdown";
+import { obsidianBase, vaultFileUrl } from "./obsidianCtx";
 
 const SCOPE = ".ph-vault";
 const STYLE_ID = "player-hub-vault-css";
@@ -35,47 +36,106 @@ export function blockPart(e: LayoutElement): LayoutPart {
   return { id: `vault-${e.id}`, name: globalElementName(e), source: "none", elements: [e] };
 }
 
-let styleText = "";
+/** The global CSS the style was made with (null: none made). */
+let styleFor: string | null = null;
 /** The phone's CSS and the global CSS, scoped to blocks in notes (one <style>, changed when the global CSS is). */
 function ensureStyle(globalCss: string) {
-  const text = [scopeCss(PHONE_CSS, SCOPE), VAULT_CSS, scopeCss(globalCss, SCOPE)].join("\n");
   let el = activeDocument.getElementById(STYLE_ID);
-  if (!el) {
-    el = activeDocument.head.createEl("style", { attr: { id: STYLE_ID } });
-    styleText = "";
-  }
-  if (styleText !== text) el.textContent = styleText = text;
+  if (el && styleFor === globalCss) return;
+  el ??= activeDocument.head.createEl("style", { attr: { id: STYLE_ID } });
+  el.textContent = [scopeCss(PHONE_CSS, SCOPE), VAULT_CSS, scopeCss(globalCss, SCOPE)].join("\n");
+  styleFor = globalCss;
 }
 
 /** Takes the style away (plugin unloaded). */
 export function removeVaultStyle() {
   activeDocument.getElementById(STYLE_ID)?.remove();
-  styleText = "";
+  styleFor = null;
 }
 
 /** What tabs and lists remember (open tab…), per note and part, while Obsidian runs. */
 const stores = new Map<string, Map<string, unknown>>();
 
-export class PartBlock extends MarkdownRenderChild {
+/**
+ * A code block of a note drawn by the plugin: drawn off-screen, then swapped in (no flicker while
+ * its data comes), one drawing at a time (a redraw asked meanwhile runs once after). Drawn again
+ * when the session or the scripts change, and when notes change (`needsRedraw`).
+ */
+export abstract class DrawnBlock extends MarkdownRenderChild {
   private drawing = false;
   private again = false;
-  private cleanup: (() => void) | null = null;
 
   constructor(
     el: HTMLElement,
-    private hub: Hub,
-    private scripts: Scripts,
-    private lang: string,
-    private source: string,
-    private ctx: MarkdownPostProcessorContext,
+    protected hub: Hub,
+    protected scripts: Scripts,
+    protected lang: string,
+    protected source: string,
+    protected ctx: MarkdownPostProcessorContext,
   ) {
     super(el);
   }
 
   onload() {
     const redraw = () => void this.draw();
-    for (const ev of ["session", "changed", "scripts"]) this.registerEvent(this.hub.on(ev, redraw));
+    for (const ev of ["session", "scripts"]) this.registerEvent(this.hub.on(ev, redraw));
+    this.registerEvent(
+      this.hub.on("changed", (changed: unknown) => {
+        if (this.needsRedraw(Array.isArray(changed) ? (changed as string[]) : null)) void this.draw();
+      }),
+    );
     void this.draw();
+  }
+
+  /** Whether these notes changing (null: unknown which) may change what it shows. */
+  protected needsRedraw(_paths: string[] | null): boolean {
+    return true;
+  }
+
+  /** Draws it into the block (off-screen first). */
+  protected abstract paint(): Promise<void>;
+
+  protected async draw() {
+    if (this.drawing) {
+      this.again = true;
+      return;
+    }
+    this.drawing = true;
+    try {
+      await this.paint();
+    } finally {
+      this.drawing = false;
+      if (this.again) {
+        this.again = false;
+        void this.draw();
+      }
+    }
+  }
+
+  /** Replaces the block's text in its note. */
+  protected async save(text: string) {
+    const info = this.ctx.getSectionInfo(this.containerEl);
+    const f = this.hub.app.vault.getAbstractFileByPath(this.ctx.sourcePath);
+    if (!info || !(f instanceof TFile)) throw new Error("This block can't be saved from here.");
+    await this.hub.app.vault.process(f, (t) => {
+      const lines = t.split("\n");
+      const body = text.replace(/\n$/, "");
+      lines.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...(body ? body.split("\n") : []));
+      return lines.join("\n");
+    });
+  }
+}
+
+/** A code block drawn by a global element (the phone's renderer, see the top of this file). */
+export class PartBlock extends DrawnBlock {
+  private cleanup: (() => void) | null = null;
+  /** Notes the last drawing read through its calls; null: it may depend on any note (a list of the vault's blocks…). */
+  private reads: Set<string> | null = new Set();
+
+  /** Drawn again only when it read one of the changed notes (as on the phone, see web/calls.ts). */
+  protected needsRedraw(paths: string[] | null): boolean {
+    const reads = this.reads;
+    return !paths || !reads || paths.some((p) => p === this.ctx.sourcePath || reads.has(p));
   }
 
   onunload() {
@@ -91,49 +151,40 @@ export class PartBlock extends MarkdownRenderChild {
     this.cleanup = null;
   }
 
-  /** Draws off-screen, then swaps: the block doesn't flicker while its data comes. */
-  private async draw() {
-    if (this.drawing) {
-      this.again = true;
-      return;
-    }
-    this.drawing = true;
-    try {
-      const next = createDiv({ cls: "ph-vault player-hub-vault-block" });
-      let done: (() => void) | null = null;
-      const g = elementFor(this.hub.settings.globalElements, this.lang);
-      const part = g ? blockPart(g) : null;
-      if (!part) next.createDiv({ cls: "player-hub-muted", text: `No global element draws "${this.lang}" blocks any more (Settings → Parts).` });
-      else {
-        ensureStyle(this.hub.settings.globalCss);
-        try {
-          done = await this.render(part, next);
-        } catch (e) {
-          next.createDiv({ cls: "player-hub-error", text: `${part.name}: ${(e as Error).message}` });
-          console.error(e);
-        }
-      }
-      this.stop();
-      this.cleanup = done;
-      this.containerEl.replaceChildren(next);
-    } finally {
-      this.drawing = false;
-      if (this.again) {
-        this.again = false;
-        void this.draw();
+  protected async paint() {
+    const next = createDiv({ cls: "ph-vault player-hub-vault-block" });
+    let done: (() => void) | null = null;
+    const reads = new Set<string>();
+    let readsAll = false;
+    const g = elementFor(this.hub.settings.globalElements, this.lang);
+    const part = g ? blockPart(g) : null;
+    if (!part) next.createDiv({ cls: "player-hub-muted", text: `No global element draws "${this.lang}" blocks any more (Settings → Parts).` });
+    else {
+      ensureStyle(this.hub.settings.globalCss);
+      try {
+        done = await this.render(part, next, (name, args, r) => {
+          for (const p of r) reads.add(p);
+          // Lists of the vault's code blocks change when any note gains or loses one.
+          if (name === LANGS_ACTION || (name === BLOCKS_ACTION && (args as { from?: string } | null)?.from === "notes")) readsAll = true;
+        });
+      } catch (e) {
+        next.createDiv({ cls: "player-hub-error", text: `${part.name}: ${(e as Error).message}` });
+        console.error(e);
       }
     }
+    this.stop();
+    this.cleanup = done;
+    this.reads = readsAll ? null : reads;
+    this.containerEl.replaceChildren(next);
   }
 
-  private async render(part: LayoutPart, root: HTMLElement): Promise<() => void> {
+  /** `onRead`: each call's name, arguments and the notes it read. */
+  private async render(part: LayoutPart, root: HTMLElement, onRead: (name: string, args: unknown, reads: string[]) => void): Promise<() => void> {
     const app = this.hub.app;
     const path = this.ctx.sourcePath;
-    const fence = "`".repeat(Math.max(3, ...[...this.source.matchAll(/`{3,}/g)].map((m) => m[0].length + 1)));
-    let markdown = `${fence}${this.lang}\n${this.source}\n${fence}`;
+    let markdown = fenced(this.lang, this.source);
     const partStyle = root.createEl("style");
     const key = `${path}|${part.id}`;
-    const store = stores.get(key) ?? new Map<string, unknown>();
-    stores.set(key, store);
     // [[links]] (and Link actions, which tap a hidden one) open notes.
     root.addEventListener("click", (ev) => {
       const a = (ev.target as HTMLElement).closest<HTMLElement>("a[data-ph-link]");
@@ -142,15 +193,15 @@ export class PartBlock extends MarkdownRenderChild {
       ev.stopPropagation();
       void app.workspace.openLinkText(a.dataset.phLink ?? "", a.dataset.phFrom || path, ev.ctrlKey || ev.metaKey);
     });
+    /** Runs a call as the DM; what it read is reported. */
+    const ask = async (name: string, args?: unknown) => {
+      const r = await this.scripts.call(name, args ?? {}, null);
+      onRead(name, args, r.reads);
+      return r.result;
+    };
     const call = async (name: string, args?: unknown) => {
       try {
-        const r = await this.scripts.call(name, args ?? {}, null);
-        const msg = (r.result as { message?: unknown } | null)?.message;
-        if (typeof msg === "string" && msg) new Notice(msg);
-        return r.result;
-      } catch (e) {
-        new Notice((e as Error).message);
-        throw e;
+        return await callShowing(() => ask(name, args), (text) => new Notice(text));
       } finally {
         // What an action changed shows at once.
         void this.draw();
@@ -158,27 +209,26 @@ export class PartBlock extends MarkdownRenderChild {
     };
     const body = root.createDiv();
     const ctx: BaseCtx = {
-      h: h as BaseCtx["h"],
-      ui: {
+      ...obsidianBase({
         text: (el: HTMLElement, html?: string) => {
           if (html !== undefined) el.innerHTML = html;
         },
         sheet: (o: unknown) => new SheetModal(app, o as SheetOptions).open(),
-        style: (css: string) => {
-          partStyle.textContent += "\n" + scopeCss(css, SCOPE);
-        },
-        draggable: () => {},
-        dropTarget: () => {},
-        pickPlayer: () => new Notice("Opens on the phone."),
-      } as BaseCtx["ui"],
+        style: partStyle,
+        scope: SCOPE,
+      }),
       get markdown() {
         return markdown;
       },
       note: path,
       tab: "",
       editable: true,
-      store: { get: (k: string) => store.get(k) ?? null, set: (k: string, v: unknown) => void store.set(k, v) },
-      get: async (name: string, args?: unknown) => (await this.scripts.call(name, args ?? {}, null)).result,
+      // (a note's part gets a store only once something is remembered)
+      store: {
+        get: (k: string) => stores.get(key)?.get(k) ?? null,
+        set: (k: string, v: unknown) => void (stores.get(key) ?? stores.set(key, new Map()).get(key)!).set(k, v),
+      },
+      get: ask,
       call,
       redraw: () => void this.draw(),
       setMarkdown: (text: string) => {
@@ -186,31 +236,11 @@ export class PartBlock extends MarkdownRenderChild {
       },
       // An editable field: the block's new YAML goes back into the note.
       save: async () => {
-        const inner = markdown.replace(/^`{3,}[^\n]*\n/, "").replace(/\n?`{3,}\s*$/, "");
-        await this.save(inner);
+        await this.save(findBlocks(markdown)[0]?.body ?? markdown);
       },
-      toast: (t: string) => new Notice(String(t)),
-      roll: () => null,
       block: { lang: this.lang, note: path, source: this.source },
     };
-    const fileUrl = (link: string) => {
-      const f = app.metadataCache.getFirstLinkpathDest(link, path);
-      return f ? app.vault.getResourcePath(f) : link;
-    };
-    return renderPart(part, body, ctx, fileUrl);
-  }
-
-  /** Replaces the block's text in its note. */
-  private async save(text: string) {
-    const info = this.ctx.getSectionInfo(this.containerEl);
-    const f = this.hub.app.vault.getAbstractFileByPath(this.ctx.sourcePath);
-    if (!info || !(f instanceof TFile)) throw new Error("This block can't be saved from here.");
-    await this.hub.app.vault.process(f, (t) => {
-      const lines = t.split("\n");
-      const body = text.replace(/\n$/, "");
-      lines.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...(body ? body.split("\n") : []));
-      return lines.join("\n");
-    });
+    return renderPart(part, body, ctx, vaultFileUrl(app, path));
   }
 }
 

@@ -1,10 +1,10 @@
 import { Component, FileSystemAdapter, MarkdownRenderer, TFile, type App } from "obsidian";
+import type { Interaction, RenderedHtml } from "../protocol";
+import { serialQueue } from "../queue";
+import { splitSelectors } from "../ui/scopeCss";
+import { pushTo } from "../maps";
 
-export interface RenderedHtml {
-  html: string;
-  /** The CSS rules this HTML needs (from Obsidian, the theme and other plugins such as statblocks). */
-  css: string;
-}
+export type { Interaction, RenderedHtml } from "../protocol";
 
 /** Resolves a wiki link to a vault path the player may open, or null. */
 export type LinkResolver = (linktext: string, sourcePath: string) => string | null;
@@ -28,15 +28,6 @@ const live = new Map<string, LiveRender>();
 /** Raised when the phone's page no longer matches the live render. */
 export class StaleRender extends Error {}
 
-/** A control used on the phone: its number in the page, and its new state. */
-export interface Interaction {
-  ctl: number;
-  tag?: string;
-  checked?: boolean;
-  value?: string;
-  click?: boolean;
-}
-
 /**
  * Renders markdown with Obsidian's renderer (so other plugins' code blocks, e.g. statblocks,
  * render too) and returns the HTML, with vault images rewritten to the hub's file route,
@@ -57,14 +48,13 @@ export function renderMarkdownToHtml(
 ): Promise<RenderedHtml> {
   return serialized(() =>
     asActiveFile(app, sourcePath, async () => {
-      const host = document.body.createDiv({ cls: "player-hub-offscreen markdown-rendered markdown-preview-view" });
-      host.style.cssText = "position:fixed;left:-10000px;top:0;width:420px;visibility:hidden;pointer-events:none;";
+      const host = offscreenHost();
       const component = new Component();
       component.load();
       let keep = false;
       try {
         await MarkdownRenderer.render(app, markdown, host, sourcePath, component);
-        await settle(host);
+        await settle(host, quietFor(markdown));
         prepare(app, host, sourcePath, fileUrl, resolveLink);
         if (liveKey) {
           dropLive(liveKey);
@@ -80,6 +70,52 @@ export function renderMarkdownToHtml(
       }
     }),
   );
+}
+
+/**
+ * Several markdown texts of one note (e.g. the pieces Note text elements show) rendered in one go:
+ * one turn of the render queue and one wait for async renderers, however many there are. Their
+ * HTML and CSS, in order; controls disabled (nothing is kept live).
+ */
+export function renderManyToHtml(app: App, markdowns: string[], sourcePath: string, fileUrl: (vaultPath: string) => string, resolveLink?: LinkResolver): Promise<RenderedHtml[]> {
+  if (!markdowns.length) return Promise.resolve([]);
+  return serialized(() =>
+    asActiveFile(app, sourcePath, async () => {
+      const host = offscreenHost();
+      const component = new Component();
+      component.load();
+      try {
+        const boxes: HTMLElement[] = [];
+        for (const md of markdowns) {
+          const box = host.createDiv();
+          boxes.push(box);
+          await MarkdownRenderer.render(app, md, box, sourcePath, component);
+        }
+        await settle(host, quietFor(markdowns.join("\n")));
+        prepare(app, host, sourcePath, fileUrl, resolveLink);
+        return boxes.map((b) => snapshot(b, false));
+      } finally {
+        component.unload();
+        host.remove();
+      }
+    }),
+  );
+}
+
+/** Where a render is made: out of sight, as wide as a phone. */
+function offscreenHost(): HTMLElement {
+  const host = document.body.createDiv({ cls: "player-hub-offscreen markdown-rendered markdown-preview-view" });
+  host.style.cssText = "position:fixed;left:-10000px;top:0;width:420px;visibility:hidden;pointer-events:none;";
+  return host;
+}
+
+/**
+ * How long a render must stay unchanged before it is taken (ms). Only code blocks (statblocks,
+ * dataview…), inline code (inline queries), embeds and math are drawn later by other renderers:
+ * markdown without them is done at once.
+ */
+export function quietFor(markdown: string): number {
+  return /`|~~~|!\[\[|\$/.test(markdown) ? 150 : 20;
 }
 
 /** Replays a control used on the phone on the live render, and returns the page as it is now. */
@@ -128,11 +164,11 @@ export function dropAllLive() {
 }
 
 /** Renders one at a time: `asActiveFile` changes app state for the duration of a render. */
-let queue: Promise<unknown> = Promise.resolve();
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = queue.then(fn, fn);
-  queue = run.catch(() => undefined);
-  return run;
+const serialized = serialQueue();
+
+/** Obsidian's theme now: "theme-dark" or "theme-light" (the phones follow it). */
+export function themeClass(): "theme-dark" | "theme-light" {
+  return document.body.classList.contains("theme-dark") ? "theme-dark" : "theme-light";
 }
 
 /**
@@ -247,7 +283,7 @@ export function collectThemeVars(): string {
   // Fallback when the browser doesn't enumerate custom properties: read them from theme rules.
   if (vars.size === 0) {
     const themeSel = /^(:root|html|body|\.theme-(dark|light)|body\.theme-(dark|light))(\s*,\s*(:root|html|body|\.theme-(dark|light)|body\.theme-(dark|light)))*$/;
-    const want = document.body.classList.contains("theme-dark") ? "theme-light" : "theme-dark";
+    const want = themeClass() === "theme-dark" ? "theme-light" : "theme-dark";
     forEachStyleRule((r) => {
       if (!themeSel.test(r.selectorText.trim()) || r.selectorText.includes(want)) return;
       for (let i = 0; i < r.style.length; i++) {
@@ -260,6 +296,17 @@ export function collectThemeVars(): string {
   return `body.player-hub-web {\n${body}\n}\n`;
 }
 
+/** The rules of each loaded style sheet (cross-origin sheets, whose rules can't be read, are skipped). */
+function eachSheet(fn: (rules: CSSRuleList) => void) {
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      fn(sheet.cssRules);
+    } catch {
+      /* cross-origin sheet */
+    }
+  }
+}
+
 function forEachStyleRule(fn: (r: CSSStyleRule) => void) {
   const walk = (rules: CSSRuleList) => {
     for (const r of Array.from(rules)) {
@@ -267,13 +314,7 @@ function forEachStyleRule(fn: (r: CSSStyleRule) => void) {
       else if (r instanceof CSSMediaRule || r instanceof CSSSupportsRule) walk(r.cssRules);
     }
   };
-  for (const sheet of Array.from(document.styleSheets)) {
-    try {
-      walk(sheet.cssRules);
-    } catch {
-      /* cross-origin sheet */
-    }
-  }
+  eachSheet(walk);
 }
 
 interface IndexedRule {
@@ -309,7 +350,8 @@ function requiredClasses(sel: string): string[] | null {
  */
 class CssIndex {
   private rules: IndexedRule[] | null = null;
-  private fonts: string[] = [];
+  /** Class -> the rules (their indexes, in order) with a selector needing it: a page only looks at the rules of its classes. */
+  private byClass = new Map<string, number[]>();
   /** The style sheets the index was built from (their number and rules): built again when they change. */
   private builtFrom = "";
 
@@ -324,61 +366,57 @@ class CssIndex {
    */
   private signature(): string {
     let n = 0;
-    for (const sheet of Array.from(document.styleSheets)) {
-      try {
-        n += sheet.cssRules.length;
-      } catch {
-        /* cross-origin sheet */
-      }
-    }
+    eachSheet((rules) => (n += rules.length));
     return `${document.styleSheets.length}:${n}`;
   }
 
   private build() {
     const rules: IndexedRule[] = [];
-    const fonts: string[] = [];
     const walk = (list: CSSRuleList, wrappers: string[]) => {
       for (const r of Array.from(list)) {
         if (r instanceof CSSStyleRule) {
           const parts: IndexedRule["parts"] = [];
-          for (const sel of r.selectorText.split(/,(?![^(]*\))/)) {
-            const classes = requiredClasses(sel.trim());
+          for (const sel of splitSelectors(r.selectorText)) {
+            const classes = requiredClasses(sel);
             // Rules that need no class (tags, body, html) would restyle the phone app itself.
-            if (classes && classes.some((c) => !THEME_CLASSES.includes(c))) parts.push({ sel: sel.trim(), classes });
+            if (classes && classes.some((c) => !THEME_CLASSES.includes(c))) parts.push({ sel, classes });
           }
           if (parts.length) rules.push({ parts, body: r.style.cssText, wrappers });
         } else if (r instanceof CSSMediaRule) {
           if (!/print/i.test(r.media.mediaText)) walk(r.cssRules, [...wrappers, `@media ${r.media.mediaText}`]);
         } else if (r instanceof CSSSupportsRule) {
           walk(r.cssRules, [...wrappers, `@supports ${r.conditionText}`]);
-        } else if (r instanceof CSSFontFaceRule) {
-          if (r.cssText.length < 200_000 && !r.cssText.includes("app://")) fonts.push(r.cssText);
         }
       }
     };
-    for (const sheet of Array.from(document.styleSheets)) {
-      try {
-        walk(sheet.cssRules, []);
-      } catch {
-        /* cross-origin sheet */
+    eachSheet((list) => walk(list, []));
+    const byClass = new Map<string, number[]>();
+    rules.forEach((r, i) => {
+      // Each selector is filed under one class it needs (not a theme class): a page lacking it can't use it.
+      for (const key of new Set(r.parts.map((p) => p.classes.find((c) => !THEME_CLASSES.includes(c))!))) {
+        pushTo(byClass, key, i);
       }
-    }
+    });
     this.rules = rules;
-    this.fonts = fonts;
+    this.byClass = byClass;
     this.builtFrom = this.signature();
     return rules;
   }
 
   cssFor(classes: Set<string>): string {
     const rules = this.rules && this.builtFrom === this.signature() ? this.rules : this.build();
-    const theme = document.body.classList.contains("theme-dark") ? "theme-dark" : "theme-light";
+    const theme = themeClass();
     const has = (c: string) => classes.has(c) || c === theme;
+    // The rules filed under the page's classes, in their order in the style sheets (the cascade).
+    const found = new Set<number>();
+    for (const c of classes) for (const i of this.byClass.get(c) ?? []) found.add(i);
     const out: string[] = [];
-    for (const r of rules) {
+    for (const i of [...found].sort((a, b) => a - b)) {
+      const r = rules[i];
       const sels = r.parts.filter((p) => p.classes.every(has)).map((p) => p.sel);
       if (!sels.length) continue;
       let text = `${sels.join(", ")} { ${r.body} }`;
-      for (let i = r.wrappers.length - 1; i >= 0; i--) text = `${r.wrappers[i]} {\n${text}\n}`;
+      for (let w = r.wrappers.length - 1; w >= 0; w--) text = `${r.wrappers[w]} {\n${text}\n}`;
       out.push(text);
     }
     return out.join("\n").replace(/url\((["']?)app:\/\/[^)]*\1\)/g, "none");

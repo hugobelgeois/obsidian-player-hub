@@ -3,7 +3,7 @@
  * and writing the inventory, bank and stash blocks of the notes.
  */
 import { parseYaml } from "obsidian";
-import { findBlocks, findHeadingSection, findSection, upsertBlock } from "../../vault/markdown";
+import { findAnySection, findBlocks, upsertBlock } from "../../vault/markdown";
 import { CATEGORY_TABS, EQUIPMENT, HEADINGS, OBJECT_FOLDER, RULES } from "./config";
 import { parseRuleset, type Ruleset } from "./ruleset";
 import { Catalog } from "./catalog";
@@ -124,7 +124,7 @@ export function headingsFor(kind: BlockKind): string[] {
 
 function locate(text: string, kind: BlockKind) {
   const headings = headingsFor(kind);
-  const section = headings.length ? (findSection(text, headings) ?? findHeadingSection(text, headings)) : undefined;
+  const section = findAnySection(text, headings);
   const blocks = findBlocks(text, kind);
   return (section && blocks.find((b) => b.start >= section.bodyStart && b.start < section.end)) ?? blocks[0];
 }
@@ -142,10 +142,6 @@ export function parseBlock(kind: BlockKind, body: string): ContainerBlock {
 export async function readContainer(path: string, kind: BlockKind): Promise<ContainerBlock> {
   const text = await hub.read(path);
   return parseBlock(kind, locate(text, kind)?.body ?? "");
-}
-
-export async function hasBlock(path: string, kind: BlockKind): Promise<boolean> {
-  return !!locate(await hub.read(path), kind);
 }
 
 /** Atomically rewrites a container block (added under its title when missing). `fn` may throw to abort. */

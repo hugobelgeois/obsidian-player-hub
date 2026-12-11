@@ -108,11 +108,6 @@ export interface Container {
   items: StackEntry[];
 }
 
-export interface CapacityReport {
-  used: number;
-  max: number | null;
-}
-
 /** Capacity used. `withEquipped`: also count equipped items when the ruleset makes them free. */
 export function usedCapacity(rules: Ruleset, c: Container, lookup: ItemLookup, withEquipped = false): number {
   if (rules.capacity.mode === "none") return 0;

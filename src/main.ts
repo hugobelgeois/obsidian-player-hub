@@ -1,4 +1,4 @@
-import { MarkdownRenderChild, Notice, Plugin, TFile, type MarkdownPostProcessorContext, type WorkspaceLeaf } from "obsidian";
+import { Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
 import { Hub } from "./hub";
 import { Pages } from "./pages/registry";
 import { HubServer } from "./server/server";
@@ -8,65 +8,42 @@ import { Scripts, langsOf } from "./scripts/runtime";
 import { DmView, DM_VIEW } from "./ui/DmView";
 import { HubSettingsTab } from "./ui/SettingsTab";
 import { cssIndex } from "./render/html";
-import { PartBlock, elementBlockLangs, elementFor, removeVaultStyle } from "./render/vaultBlock";
+import { DrawnBlock, PartBlock, elementBlockLangs, elementFor, removeVaultStyle } from "./render/vaultBlock";
 
-/** A code block drawn by a block view script (older settings; global elements draw blocks now, see PartBlock); drawn again when notes or the session change. */
-class ScriptBlock extends MarkdownRenderChild {
-  private drawing = false;
-  private again = false;
-
-  constructor(
-    el: HTMLElement,
-    private plugin: PlayerHubPlugin,
-    private lang: string,
-    private source: string,
-    private ctx: MarkdownPostProcessorContext,
-  ) {
-    super(el);
-  }
-
-  onload() {
-    const redraw = () => void this.draw();
-    for (const ev of ["session", "changed", "scripts"]) this.registerEvent(this.plugin.hub.on(ev, redraw));
-    void this.draw();
-  }
-
-  /** Draws off-screen, then swaps: the block doesn't flicker while its script runs. */
-  private async draw() {
-    if (this.drawing) {
-      this.again = true;
-      return;
-    }
-    this.drawing = true;
-    try {
-      const next = createDiv();
-      await this.plugin.scripts.renderBlock(this.lang, this.source, next, {
-        lang: this.lang,
-        path: this.ctx.sourcePath,
-        save: (text) => this.save(text),
-      });
-      this.containerEl.replaceChildren(...Array.from(next.childNodes));
-    } finally {
-      this.drawing = false;
-      if (this.again) {
-        this.again = false;
-        void this.draw();
-      }
-    }
-  }
-
-  /** Replaces the block's text in its note. */
-  private async save(text: string) {
-    const info = this.ctx.getSectionInfo(this.containerEl);
-    const f = this.plugin.app.vault.getAbstractFileByPath(this.ctx.sourcePath);
-    if (!info || !(f instanceof TFile)) throw new Error("This block can't be saved from here.");
-    await this.plugin.app.vault.process(f, (t) => {
-      const lines = t.split("\n");
-      const body = text.replace(/\n$/, "");
-      lines.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...(body ? body.split("\n") : []));
-      return lines.join("\n");
+/** A code block drawn by a block view script (older settings; global elements draw blocks now, see PartBlock); drawn again on every note change. */
+class ScriptBlock extends DrawnBlock {
+  protected async paint() {
+    const next = createDiv();
+    await this.scripts.renderBlock(this.lang, this.source, next, {
+      lang: this.lang,
+      path: this.ctx.sourcePath,
+      save: (text) => this.save(text),
     });
+    this.containerEl.replaceChildren(...Array.from(next.childNodes));
   }
+}
+
+/**
+ * Collects values by key and hands them over together `ms` after the first one; with `restart`,
+ * after the latest one (a burst is handed over once it stops). A key given again keeps its place
+ * and takes the new value.
+ */
+function batcher<V>(ms: number, restart: boolean, flush: (items: Map<string, V>) => void): (key: string, value: V) => void {
+  let items = new Map<string, V>();
+  let timer: number | null = null;
+  return (key, value) => {
+    items.set(key, value);
+    if (timer !== null) {
+      if (!restart) return;
+      window.clearTimeout(timer);
+    }
+    timer = window.setTimeout(() => {
+      timer = null;
+      const out = items;
+      items = new Map();
+      flush(out);
+    }, ms);
+  };
 }
 
 export default class PlayerHubPlugin extends Plugin {
@@ -75,10 +52,10 @@ export default class PlayerHubPlugin extends Plugin {
   scripts!: Scripts;
   server!: HubServer;
   pages!: Pages;
-  private refreshTimer: number | null = null;
   /** Changed note paths and when they last changed, sent to phones in one batch. */
-  private changedPaths = new Map<string, number>();
-  private changedTimer: number | null = null;
+  private refreshBatch = batcher<number>(250, false, (changes) => this.server.refresh(changes));
+  /** Notes changed: block views draw again (one "changed" event for a burst of changes). */
+  private queueChanged = batcher<true>(400, true, (notes) => this.hub.trigger("changed", [...notes.keys()]));
   private modifyTimers = new Map<string, number>();
   /** Block languages with a code block processor (Obsidian can't remove one). */
   private blockLangs = new Set<string>();
@@ -93,7 +70,7 @@ export default class PlayerHubPlugin extends Plugin {
     this.server = new HubServer(this.hub, this.scripts, this.pages, () => this.hub.trigger("devices"));
 
     this.registerBlockViews();
-    this.registerView(DM_VIEW, (leaf: WorkspaceLeaf) => new DmView(leaf, this.hub, this.scripts, this.server, () => this.server.broadcast("me", {})));
+    this.registerView(DM_VIEW, (leaf: WorkspaceLeaf) => new DmView(leaf, this.hub, this.scripts, this.server));
     this.addSettingTab(new HubSettingsTab(this.app, this, this.hub, this.pages, this.scripts, () => this.scriptsChanged()));
 
     // Session changes (switches, active players, links): phones reload their menu and page.
@@ -146,7 +123,7 @@ export default class PlayerHubPlugin extends Plugin {
           ctx.addChild(
             elementFor(this.settings.globalElements, lang) || !this.scripts.blockFor(lang)
               ? new PartBlock(el, this.hub, this.scripts, lang, src, ctx)
-              : new ScriptBlock(el, this, lang, src, ctx),
+              : new ScriptBlock(el, this.hub, this.scripts, lang, src, ctx),
           ),
         );
       } catch (e) {
@@ -157,26 +134,16 @@ export default class PlayerHubPlugin extends Plugin {
 
   /** Scripts were edited in the settings: blocks are drawn again and phones reload. */
   scriptsChanged() {
+    this.scripts.invalidate();
     this.registerBlockViews();
     this.hub.trigger("scripts");
     this.server.broadcast("refresh", {});
   }
 
-  /** There is always a player page; its folder is where the characters are. */
+  /** There is always a player page (loadSettings marks the one there is); its folder is where the characters are. */
   private async ensurePlayerTemplate() {
     const s = this.settings;
-    let t = s.templates.find((x) => x.player) ?? s.templates.find((x) => x.visibility === "own");
-    if (!t) {
-      t = newPlayerTemplate(s.playersFolder);
-      t.subfolders = s.includeSubfolders;
-      s.templates.unshift(t);
-    }
-    if (!t.player) t.player = true;
-    if (!t.folder && s.playersFolder) {
-      t.folder = s.playersFolder;
-      t.subfolders = s.includeSubfolders;
-    }
-    this.hub.syncPlayersFolder();
+    if (!this.hub.playerTemplate()) s.templates.unshift(newPlayerTemplate());
     await this.writeSettings(s);
   }
 
@@ -222,7 +189,7 @@ export default class PlayerHubPlugin extends Plugin {
     const vault = this.app.vault;
     const touched = (path: string) => {
       this.queueRefresh(path);
-      this.queueChanged();
+      this.queueChanged(path, true);
       if (this.scripts.isScriptFile(path)) this.scriptsChanged();
     };
     this.registerEvent(
@@ -235,20 +202,30 @@ export default class PlayerHubPlugin extends Plugin {
     );
     this.registerEvent(
       vault.on("create", (f) => {
+        this.hub.forgetFolders();
         if (!(f instanceof TFile)) return;
         void this.hub.indexFile(f);
         touched(f.path);
       }),
     );
-    this.registerEvent(vault.on("delete", (f) => touched(f.path)));
+    this.registerEvent(
+      vault.on("delete", (f) => {
+        this.hub.forgetFolders();
+        if (f instanceof TFile) this.hub.unindex(f.path);
+        touched(f.path);
+      }),
+    );
     this.registerEvent(
       vault.on("rename", (f, old) => {
+        this.hub.forgetFolders();
         this.hub.renameIndexed(old, f.path);
+        this.hub.renameInSession(old, f.path);
+        this.queueChanged(old, true);
         touched(f.path);
       }),
     );
     // Frontmatter is only known after the metadata cache updates.
-    this.registerEvent(this.app.metadataCache.on("changed", () => this.queueChanged()));
+    this.registerEvent(this.app.metadataCache.on("changed", (f) => this.queueChanged(f.path, true)));
   }
 
   /** Actions' onModify(path), once a note stops changing for a moment. */
@@ -263,35 +240,18 @@ export default class PlayerHubPlugin extends Plugin {
     );
   }
 
-  /** Notes changed: block views draw again (once for a burst of changes). */
-  private queueChanged() {
-    if (this.changedTimer !== null) window.clearTimeout(this.changedTimer);
-    this.changedTimer = window.setTimeout(() => {
-      this.changedTimer = null;
-      this.hub.trigger("changed");
-    }, 400);
-  }
-
   /** Batches note changes and tells phones to reload what they show from them. */
   private queueRefresh(path: string) {
-    if (!this.isRelevant(path)) return;
-    this.changedPaths.set(path, Date.now());
-    if (this.refreshTimer !== null) return;
-    this.refreshTimer = window.setTimeout(() => {
-      const changes = new Map(this.changedPaths);
-      this.changedPaths.clear();
-      this.refreshTimer = null;
-      this.server.refresh(changes);
-    }, 250);
+    if (this.isRelevant(path)) this.refreshBatch(path, Date.now());
   }
 
   /** Only notes the phones show: pages, shared notes, characters, and what scripts read for them. */
   private isRelevant(path: string): boolean {
-    if (this.scripts.watched.has(path)) return true;
+    if (this.scripts.isWatched(path)) return true;
     if (this.hub.isVisible(path)) return true;
-    if (this.pages.isScript(path) || this.scripts.isScriptFile(path)) return true;
-    if (this.settings.templates.some((t) => this.pages.templateNotes(t).some((n) => n.path === path))) return true;
-    return this.hub.characters().some((c) => c.path === path);
+    if (this.hub.isPartScript(path) || this.scripts.isScriptFile(path)) return true;
+    // (path tests: this runs on every change in the vault)
+    return this.settings.templates.some((t) => this.pages.inTemplate(t, path)) || this.hub.isCharacter(path);
   }
 
   async openDmView() {

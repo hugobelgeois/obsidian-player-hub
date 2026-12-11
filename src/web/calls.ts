@@ -3,12 +3,33 @@
  * notes changes, the parts that read it run again.
  */
 import { callAction, type CallResult } from "./api";
+import { addTo, dropOldest, removeFrom, setLatest } from "../maps";
 
 type Listener = (paths: string[] | null) => void;
 const listeners = new Set<Listener>();
 
-/** `ctx.get` answers, shared by every part on screen until a note they read changes. */
-const cache = new Map<string, { p: Promise<CallResult>; reads: string[] | null }>();
+interface Cached {
+  p: Promise<CallResult>;
+  /** The notes the answer read (null: not back yet). */
+  reads: string[] | null;
+}
+/** `ctx.get` answers, shared by every part on screen until a note they read changes; the latest used last. */
+const cache = new Map<string, Cached>();
+/** How many answers are kept (the least recently used go first: parts on screen ask theirs again when drawn). */
+const MAX_CACHED = 300;
+/** Note -> the answers (keys) that read it. */
+const byNote = new Map<string, Set<string>>();
+/** Answers not back yet: any change drops them (what they read isn't known). */
+const pending = new Set<string>();
+
+/** Drops a cached answer (and its place in byNote). */
+function forget(key: string) {
+  const e = cache.get(key);
+  if (!e) return;
+  cache.delete(key);
+  pending.delete(key);
+  for (const p of e.reads ?? []) removeFrom(byNote, p, key);
+}
 
 /** Notes this phone just changed itself: the server's notice of the same change is skipped. */
 const ownWrites = new Map<string, number>();
@@ -28,8 +49,12 @@ export function changed(paths: string[] | null, fromServer = false) {
     paths = paths.filter((p) => !((ownWrites.get(p) ?? 0) > now - ECHO_MS));
     if (!paths.length) return;
   }
-  const set = paths ? new Set(paths) : null;
-  for (const [k, v] of cache) if (!set || !v.reads || v.reads.some((r) => set.has(r))) cache.delete(k);
+  if (!paths) for (const k of [...cache.keys()]) forget(k);
+  else {
+    const keys = new Set(pending);
+    for (const p of paths) for (const k of byNote.get(p) ?? []) keys.add(k);
+    for (const k of keys) forget(k);
+  }
   for (const l of [...listeners]) l(paths);
 }
 
@@ -37,13 +62,24 @@ export function changed(paths: string[] | null, fromServer = false) {
 export function get(name: string, args: unknown): Promise<CallResult> {
   const key = JSON.stringify([name, args ?? {}]);
   const hit = cache.get(key);
-  if (hit) return hit.p;
-  const entry: { p: Promise<CallResult>; reads: string[] | null } = { p: callAction(name, args), reads: null };
+  if (hit) {
+    // (used again: it goes last)
+    setLatest(cache, key, hit, MAX_CACHED);
+    return hit.p;
+  }
+  const entry: Cached = { p: callAction(name, args), reads: null };
   cache.set(key, entry);
+  pending.add(key);
   entry.p.then(
-    (r) => (entry.reads = r.reads),
-    () => cache.get(key) === entry && cache.delete(key),
+    (r) => {
+      if (cache.get(key) !== entry) return;
+      pending.delete(key);
+      entry.reads = r.reads;
+      for (const p of r.reads) addTo(byNote, p, key);
+    },
+    () => cache.get(key) === entry && forget(key),
   );
+  dropOldest(cache, MAX_CACHED, forget);
   return entry.p;
 }
 
@@ -51,6 +87,8 @@ export function get(name: string, args: unknown): Promise<CallResult> {
 export async function call(name: string, args: unknown): Promise<CallResult> {
   const r = await callAction(name, args);
   const now = Date.now();
+  // (older entries no longer matter: only changes within ECHO_MS are skipped)
+  for (const [p, t] of ownWrites) if (t <= now - ECHO_MS) ownWrites.delete(p);
   for (const p of r.writes) ownWrites.set(p, now);
   if (r.writes.length) changed(r.writes);
   return r;

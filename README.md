@@ -165,6 +165,8 @@ An element (usually a group, row, grid, collapse, tabs or list) can read a **cod
 
 Fields read from such a block are not written back into the note (Editable works on a code block part's fields only).
 
+The YAML is read the way Fantasy Statblocks reads it, from this tab as from other notes: a lone `-` in a list (`gem: [Simple, -, Air]`) is the text `-`, and a value starting with a link (`desc: [[Conditions]], fire`) is text.
+
 An element reading its own data (not a list) is like a list's only entry: inside it and in its own actions, `item` is that data and `parent` the entry around it. So it can be a drop place whose `target` is that data, and the lines of a list inside it reach it as `parent` (e.g. one Bank group, no list of one bank).
 
 **References.** In a block's YAML, a value that is only a `[[link]]` to a note holding a code block brings that block's fields: `ref: "[[Object/Equipment/Dara#Dague]]"` gives `ref.price`, `ref.damage`… The block is the one under the `#heading`, else the one whose `name` is the `#part` (`name: Dague`), else the note's first. `{ref}` still shows the link. Links are followed once (not the linked block's own links). On the phone, a player follows only links to notes they may see (Vault browser); in the editor and in notes, every link.
@@ -267,7 +269,7 @@ A script on an element runs once the element is drawn, and only concerns that el
 | `call(action, args)` | Runs an action for this player; its `{ message }` is shown. |
 | `ui.sheet({...})` | A panel over the page: title, text, fields, inputs, buttons. |
 | `ui.pickPlayer({...})` | Asks which player. |
-| `ui.text(el, html)` | Shows HTML like a note. |
+| `ui.text(el, html)` | Shows HTML like a note. Without `html`: the tab's text as Obsidian draws it (also in `ctx.html`). Obsidian draws it only when a part has a Note text showing the whole text, or a script that mentions `html` or calls `text(`; otherwise it is empty. |
 | `ui.style(css)` | Adds CSS. |
 | `h(tag, props, ...children)` | Makes an element. |
 | `toast(text)`, `roll("1d20+3")` | A message; dice thrown on screen. |
@@ -314,7 +316,7 @@ The kit's actions read the same values (`hub.values.bank`…) to refuse what the
 
 ## Code block parts (statblocks and others)
 
-A part whose data is *a code block of the tab* reads the YAML of the first code block of its language under the tab's title. Set the language in **Code block**: `statblock` (the default, as Fantasy Statblocks uses), `inventory`, `bank`, or any block you write in YAML. For example:
+A part whose data is *a code block of the tab* reads the YAML of the first code block of its language under the tab's title. Set the language in **Code block**: `statblock` (the default, as Fantasy Statblocks uses), `inventory`, `bank`, or any block you write in YAML. The language matches in any case (`Inventory` finds ```inventory), and the YAML is read as Fantasy Statblocks reads it (`desc: [[Fire]], more` is text, `[a, -, b]` keeps its `-`), as for elements reading a code block. Editable fields need YAML that reads as written: otherwise saving says the block's YAML can't be read. For example:
 
 ````
 ## Personnage

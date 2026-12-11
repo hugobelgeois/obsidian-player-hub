@@ -412,8 +412,3 @@ export function evaluateFormula(src: string, env: FormulaEnv): Value {
   const v = evalNode(ast, env, null);
   return typeof v === "string" ? v.replace(/\s+/g, " ").trim() : v;
 }
-
-/** Throws a FormulaError when the formula can't be parsed (for the settings). */
-export function checkFormula(src: string): void {
-  parse(src);
-}

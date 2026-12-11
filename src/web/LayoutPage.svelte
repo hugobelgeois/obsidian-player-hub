@@ -10,12 +10,6 @@
     reload,
     onInteract,
   }: { content: LayoutPayload; path: string; tab: string; reload: () => void; onInteract?: (i: Interaction) => Promise<void> } = $props();
-
-  /** Two parts with the same id (should not happen): "" for the first, "#2" for the second… (their state kept apart) */
-  const useOf = (i: number) => {
-    const n = content.parts.slice(0, i).filter((p) => p.id === content.parts[i].id).length;
-    return n ? `#${n + 1}` : "";
-  };
 </script>
 
 {#each content.parts as part, i (i + ":" + part.id)}
@@ -27,7 +21,6 @@
         editable: content.editable,
         html: content.text?.html ?? "",
         css: content.text?.css ?? "",
-        instance: useOf(i),
       }}
       {path}
       {tab}

@@ -6,19 +6,22 @@
  */
 import { configScript, type ConfigValues } from "./kit/configScript";
 import { kitIds, kitScripts } from "./kit";
+import { DROP, examplePart, itemDrags, KIT_GLOBAL_CSS, kitBlockParts, type ItemFrom } from "./kit/layouts";
+import { allElements, langList, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
+import { defaultSettings, LAYOUTS_VERSION, newPlayerTemplate, SCRIPT_KINDS, tabLayouts as layoutsOf, type HubSettings } from "./settings";
+import { elementLists, linkGlobalElements, partAsElement, type OldGlobalPart } from "./layout/globals";
 
 /** Settings saved before `kitOffered`: they had every script of the kit but these. */
 const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link");
-import { DROP, examplePart, itemDrags, KIT_GLOBAL_CSS, kitBlockParts, type ItemFrom } from "./kit/layouts";
-import { allElements, langList, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
-import { defaultSettings, LAYOUTS_VERSION, type HubSettings } from "./settings";
-import { elementLists, linkGlobalElements, partAsElement, type OldGlobalPart } from "./layout/globals";
 
 type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
 const ALL_MODULES: ModuleId[] = ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"];
 
 /** What older versions saved besides the current settings. */
 interface Legacy {
+  /** The characters' folder (now the player page's folder). */
+  playersFolder?: string;
+  includeSubfolders?: boolean;
   /** Layouts v4 and before: parts shared by tabs (now global elements). */
   globalParts?: OldGlobalPart[];
   /** Layouts shared by the tabs (rules named them by id). */
@@ -40,13 +43,18 @@ interface Legacy {
   };
 }
 
-/** Hash of a part's code without its comments (to know a starter nobody changed). */
-export function codeHash(code: string): string {
-  const s = code
-    .split("\n")
+/** A script without its comments, blank lines and indents. */
+function bareCode(code: string): string {
+  return code
+    .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("//"))
     .join("\n");
+}
+
+/** Hash of a part's code without its comments (to know a starter nobody changed). */
+export function codeHash(code: string): string {
+  const s = bareCode(code);
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
@@ -234,11 +242,6 @@ export function tapAction(script: string): { action: ElementAction; script: stri
   return { action, script: left };
 }
 
-/**
- * Layouts of an earlier version brought up to date, once (`layoutsVersion`): taps of element
- * scripts become actions; the example parts' shared item styles leave their CSS for the global
- * CSS, which gets them if a layout uses them.
- */
 /** The inventory examples' drag and drop scripts before drag actions (comments left out). */
 const OLD_DRAGS: Record<string, ItemFrom> = {
   'ctx.drag({ from: "bag", item: ctx.item }, ctx.item.name);': "bag",
@@ -250,13 +253,6 @@ const OLD_DROPS: Record<string, "bag" | "slots" | "places"> = {
   "const slot = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(slot, src), drop: (src) => ctx.part.dropped(slot, src) });": "slots",
   "const place = ctx.item;\nctx.drop({ accept: (src) => ctx.part.accepts(place, src), drop: (src) => ctx.part.dropped(place, src) });": "places",
 };
-/** A script without its comments and indents. */
-const bareCode = (code: string) =>
-  code
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("//"))
-    .join("\n");
 
 /**
  * The inventory examples' drags (ctx.drag) of one tab's layout as drag actions onto that layout's
@@ -360,28 +356,33 @@ export function upgradeGlobalParts(out: HubSettings, tabLayouts: TabLayout[], gl
   globals.length = 0;
 }
 
+/**
+ * Layouts of an earlier version brought up to date, once (`layoutsVersion`): taps of element
+ * scripts become actions; the example parts' shared item styles leave their CSS for the global
+ * CSS, which gets them if a layout uses them.
+ */
 export function upgradeLayouts(out: HubSettings, from: number, globals: OldGlobalPart[] = []) {
   if (from >= LAYOUTS_VERSION) return;
   // Every tab's layout, and the older global parts (the same objects when tabs hold them).
-  const tabLayouts = out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : [])));
+  const tabLayouts = layoutsOf(out);
   const layouts: TabLayout[] = [...tabLayouts, { parts: globals }];
   let usesKit = false;
   // 1: taps and the global CSS.
   for (const l of from < 1 ? layouts : [])
-      for (const p of l.parts) {
-        if (p.css) {
-          const lines = p.css.split(/\r?\n/);
-          const kept = lines.filter((l) => !OLD_SHARED_CSS.has(l.trim())).map((l) => (l.trim() === OLD_SLOT_SUMMARY ? ".ph-slot .ph-summary { margin-left: 0; font-size: 12px; }" : l));
-          if (kept.length !== lines.length) p.css = kept.join("\n").trim() || undefined;
-        }
-        for (const e of allElements(p.elements) as Iterable<LayoutElement>) {
-          if (KIT_CLASSES.test(e.style ?? "")) usesKit = true;
-          for (let conv = e.script ? tapAction(e.script) : null; conv; conv = e.script ? tapAction(e.script) : null) {
-            e.actions = [...(e.actions ?? []), conv.action];
-            e.script = conv.script;
-          }
+    for (const p of l.parts) {
+      if (p.css) {
+        const lines = p.css.split(/\r?\n/);
+        const kept = lines.filter((line) => !OLD_SHARED_CSS.has(line.trim())).map((line) => (line.trim() === OLD_SLOT_SUMMARY ? ".ph-slot .ph-summary { margin-left: 0; font-size: 12px; }" : line));
+        if (kept.length !== lines.length) p.css = kept.join("\n").trim() || undefined;
+      }
+      for (const e of allElements(p.elements) as Iterable<LayoutElement>) {
+        if (KIT_CLASSES.test(e.style ?? "")) usesKit = true;
+        for (let conv = e.script ? tapAction(e.script) : null; conv; conv = e.script ? tapAction(e.script) : null) {
+          e.actions = [...(e.actions ?? []), conv.action];
+          e.script = conv.script;
         }
       }
+    }
   // 2: drags.
   if (from < 2) for (const l of layouts) upgradeDrags(l.parts);
   // 3: places in one part (tabs' layouts only: not the global parts list).
@@ -400,8 +401,6 @@ export function loadSettings(saved: unknown): HubSettings {
   const s = saved as Partial<HubSettings> & Legacy;
   const out: HubSettings = {
     ...d,
-    playersFolder: s.playersFolder ?? d.playersFolder,
-    includeSubfolders: s.includeSubfolders ?? d.includeSubfolders,
     ignoreNames: s.ignoreNames ?? d.ignoreNames,
     logPath: s.logPath ?? d.logPath,
     port: s.port ?? d.port,
@@ -424,10 +423,23 @@ export function loadSettings(saved: unknown): HubSettings {
       if (layout) r.layout = layout;
       else delete r.layout;
     }
+  // The characters' folder was a setting of its own: it is the player page's folder.
+  const player = out.templates.find((t) => t.player) ?? out.templates.find((t) => t.visibility === "own");
+  if (player) {
+    player.player = true;
+    if (!player.folder && s.playersFolder) {
+      player.folder = s.playersFolder;
+      player.subfolders = !!s.includeSubfolders;
+    }
+  } else if (s.playersFolder) {
+    const t = newPlayerTemplate(s.playersFolder);
+    t.subfolders = !!s.includeSubfolders;
+    out.templates.unshift(t);
+  }
 
   // Tabs holding an older global part get the global object itself (it becomes a global element below).
   const globalParts = (s.globalParts ?? []).filter((p) => p && p.global);
-  const tabLayouts = out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : [])));
+  const tabLayouts = layoutsOf(out);
   linkOldParts(tabLayouts, globalParts);
   // And places holding a global element (global ones inside global ones too).
   out.globalElements = (s.globalElements ?? []).filter((e) => e && e.global);
@@ -445,7 +457,7 @@ export function loadSettings(saved: unknown): HubSettings {
     // Scripts the kit gained since these settings were saved are added, once (deleting one keeps it gone).
     const offered = new Set(s.kitOffered ?? KIT_BEFORE_OFFERED);
     const kit = kitScripts();
-    for (const kind of ["libs", "actions", "blocks"] as const)
+    for (const kind of SCRIPT_KINDS)
       for (const def of kit[kind])
         if (!offered.has(def.id) && !out.scripts[kind].some((x) => x.id === def.id || x.name === def.name)) out.scripts[kind].push(def);
     out.kitOffered = kitIds();

@@ -1,64 +1,13 @@
-import { TFile, TFolder } from "obsidian";
-import type { Hub } from "../hub";
-import { findBlocks, findSection, headings, normHeading } from "../vault/markdown";
-import { dropLive, renderMarkdownToHtml, type LinkResolver, type RenderedHtml } from "../render/html";
+import { TFile } from "obsidian";
+import { inFolder, vaultFolder, type Hub } from "../hub";
+import { findBlocks, frontmatterEnd, headings, normHeading } from "../vault/markdown";
+import { dropLive, renderManyToHtml, renderMarkdownToHtml, type LinkResolver } from "../render/html";
+import type { NoteRef, PagePayload, PageView, PartView, RenderedHtml, TemplateInfo } from "../protocol";
 import type { PageTemplate } from "../settings";
-import { allElements, type LayoutPart } from "../layout/model";
+import { allElements, type LayoutElement, type LayoutPart } from "../layout/model";
 import { partsShown } from "../layout/switches";
-import { sessionValues } from "../scripts/runtime";
 import { planTabs, tabMarkdown, titlesIn, type TabPlan } from "./tabs";
-import { pieceMarkdown } from "../vault/pieces";
-
-/** A note the phone can open as a page. */
-export interface NoteRef {
-  path: string;
-  title: string;
-  /** Folder inside the template folder ("" at its top), to group long lists. */
-  group: string;
-}
-
-/** A template as the phone's menu shows it, with the notes this player may open. */
-export interface TemplateInfo {
-  id: string;
-  name: string;
-  notes: NoteRef[];
-}
-
-export interface TabInfo {
-  id: string;
-  title: string;
-}
-
-/** One note as the phone shows it: its tabs and the open tab's content. */
-export interface PageView {
-  path: string;
-  title: string;
-  template: string;
-  tabs: TabInfo[];
-  tab: string;
-  content: PagePayload;
-}
-
-export interface HtmlPayload extends RenderedHtml {
-  kind: "html";
-}
-
-/** A part of a layout as the phone draws it: script elements' vault files already read into `script`. */
-export type PartView = LayoutPart;
-
-/** A tab drawn by its layout's parts. */
-export interface LayoutPayload {
-  kind: "layout";
-  parts: PartView[];
-  /** The tab's text rendered (when a part shows it). */
-  text: RenderedHtml | null;
-  /** The tab's text under its title. */
-  markdown: string;
-  /** Parts may save the text (the player's own note). */
-  editable: boolean;
-}
-
-export type PagePayload = LayoutPayload | HtmlPayload;
+import { tabPieces } from "../vault/pieces";
 
 /** Raised when a script tab's text changed in the vault since the phone read it. */
 export class SaveConflict extends Error {}
@@ -70,41 +19,21 @@ export class Pages {
   private stripBlocks(md: string): string {
     // Blocks drawn by block views are views in Obsidian, not text for the phone.
     const langs = new Set(this.blockLangs());
-    for (const b of findBlocks(md).filter((b) => langs.has(b.lang)).reverse())
-      md = md.slice(0, b.start) + md.slice(b.end);
-    // A title left with nothing under it (e.g. "### Bank" above its block) is dropped too.
-    for (let changed = true; changed; ) {
-      changed = false;
-      const hs = headings(md);
-      for (let i = hs.length - 1; i >= 0; i--) {
-        const next = hs[i + 1];
-        const end = next ? next.start : md.length;
-        // Empty, and no sub-title under it.
-        if (!md.slice(hs[i].bodyStart, end).trim() && (!next || next.level <= hs[i].level)) {
-          md = md.slice(0, hs[i].start) + md.slice(end);
-          changed = true;
-          break;
-        }
-      }
-    }
-    return md;
+    if (!langs.size) return md;
+    const blocks = findBlocks(md).filter((b) => langs.has(b.lang));
+    if (!blocks.length) return md;
+    for (const b of blocks.reverse()) md = md.slice(0, b.start) + md.slice(b.end);
+    return dropEmptyTitles(md);
   }
 
   /** The notes of a template's folder (notes whose name contains the ignored text are skipped). */
   templateNotes(t: PageTemplate): NoteRef[] {
-    const root = t.folder.replace(/^\/+|\/+$/g, "");
-    const ignore = this.hub.settings.ignoreNames.trim().toLowerCase();
-    const folder = root ? this.hub.app.vault.getAbstractFileByPath(root) : this.hub.app.vault.getRoot();
-    if (!(folder instanceof TFolder)) return [];
-    const out: NoteRef[] = [];
-    const walk = (f: TFolder, group: string) => {
-      for (const c of f.children) {
-        if (c instanceof TFile && c.extension === "md" && !(ignore && c.basename.toLowerCase().includes(ignore))) out.push({ path: c.path, title: c.basename, group });
-        else if (c instanceof TFolder && t.subfolders) walk(c, group ? `${group}/${c.name}` : c.name);
-      }
-    };
-    walk(folder, "");
-    return out.sort((a, b) => a.group.localeCompare(b.group) || a.title.localeCompare(b.title));
+    return this.hub.folderNotes(t.folder, t.subfolders);
+  }
+
+  /** Whether a note path is one of a template's notes: a path test (the note need not exist), no folder walk. */
+  inTemplate(t: PageTemplate, path: string): boolean {
+    return path.endsWith(".md") && inFolder(path, vaultFolder(t.folder), t.subfolders) && !this.hub.isIgnored(path);
   }
 
   /** The templates a player sees, with their notes ("own" templates: only the linked note). */
@@ -119,10 +48,8 @@ export class Pages {
 
   /** The template through which this player may open a note as a page, if any. */
   templateOf(path: string, characterPath: string): PageTemplate | undefined {
-    return this.hub.settings.templates.find((t) => {
-      if (t.visibility === "own" && path !== characterPath) return false;
-      return this.templateNotes(t).some((n) => n.path === path);
-    });
+    if (!(this.hub.app.vault.getAbstractFileByPath(path) instanceof TFile)) return undefined;
+    return this.hub.settings.templates.find((t) => (t.visibility !== "own" || path === characterPath) && this.inTemplate(t, path));
   }
 
   /** Tab titles found in a template's notes (for the settings). */
@@ -143,7 +70,8 @@ export class Pages {
     if (!cur) return null;
     const chars = this.hub.characters().map((c) => c.path);
     const player = chars.includes(path) ? path : (chars[0] ?? null);
-    return { path, markdown: text.slice(cur.bodyStart, cur.bodyEnd), text: this.stripBlocks(tabMarkdown(text, cur)), tabText: tabMarkdown(text, cur), noteText: text, player, editable: player === path };
+    const tabText = tabMarkdown(text, cur);
+    return { path, markdown: tabText, text: this.stripBlocks(tabText), tabText, noteText: text, player, editable: player === path };
   }
 
   private async tabsOf(path: string, t: PageTemplate): Promise<{ text: string; tabs: TabPlan[] }> {
@@ -168,42 +96,67 @@ export class Pages {
       if (liveKey) dropLive(liveKey);
       return { ...base, tab: "", content: { kind: "html", html: "", css: "" } };
     }
-    const md = this.stripBlocks(tabMarkdown(text, cur));
-    const render = (live: boolean) => renderMarkdownToHtml(this.hub.app, md, path, fileUrl, resolveLink, live ? liveKey : undefined);
+    const tabText = tabMarkdown(text, cur);
+    const md = this.stripBlocks(tabText);
+    /** Rendered live for this phone (its controls drive the render kept in Obsidian). */
+    let rendered = false;
+    const render = (live: boolean) => {
+      rendered ||= live;
+      return renderMarkdownToHtml(this.hub.app, md, path, fileUrl, resolveLink, live ? liveKey : undefined);
+    };
     let content: PagePayload;
     if (!layout) content = { kind: "html", ...(await render(own)) };
     else {
-      const vault = this.hub.app.vault;
-      const parts: PartView[] = [];
       // Parts and elements the DM toggles are sent only while their switch is on.
-      const values = sessionValues(this.hub.switches(), this.hub.settings.session.values);
-      for (const p of partsShown(layout.parts, values)) {
-        const part = structuredClone(p);
-        for (const e of allElements(part.elements ?? [])) {
-          if (e.type !== "script" || !e.file) continue;
-          const f = vault.getAbstractFileByPath(e.file);
-          e.script = f instanceof TFile ? await vault.cachedRead(f) : `throw new Error(${JSON.stringify(`No file ${e.file}`)});`;
-        }
-        // Note text showing one piece of the tab ("table:1"): that piece, rendered.
-        for (const e of allElements(part.elements ?? [])) {
-          if (e.type !== "note" || !e.piece) continue;
-          const piece = pieceMarkdown(tabMarkdown(text, cur), e.piece);
-          e.html = piece === null ? "" : (await renderMarkdownToHtml(this.hub.app, piece, path, fileUrl, resolveLink)).html;
-        }
-        parts.push(part);
-      }
+      const shown = partsShown(layout.parts, this.hub.sessionValues());
+      const pieces = await this.renderPieces(shown, tabText, path, fileUrl, resolveLink);
+      const parts: PartView[] = [];
+      for (const p of shown) parts.push({ ...p, elements: await this.withContent(p.elements ?? [], pieces) });
       // Every part gets the same things; its data source and scripts say what it does with them.
       content = {
         kind: "layout",
         parts,
-        text: !layout.parts.length ? null : md.trim() ? await render(own) : { html: "", css: "" },
-        markdown: text.slice(cur.bodyStart, cur.bodyEnd),
+        text: !layout.parts.length ? null : md.trim() && usesTabText(parts) ? await render(own) : { html: "", css: "" },
+        markdown: tabText,
         editable: own,
       };
     }
     // Nothing rendered live for this phone: forget its previous live render.
-    if (liveKey && !(own && (content.kind === "html" || content.text))) dropLive(liveKey);
+    if (liveKey && !rendered) dropLive(liveKey);
     return { ...base, tab: cur.id, content };
+  }
+
+  /** The pieces of the tab that Note text elements show ("table:1" → its HTML), rendered together. */
+  private async renderPieces(parts: LayoutPart[], tabText: string, path: string, fileUrl: (p: string) => string, resolveLink: LinkResolver): Promise<Map<string, string>> {
+    const refs = new Set<string>();
+    for (const p of parts) for (const e of allElements(p.elements ?? [])) if (e.type === "note" && e.piece) refs.add(e.piece);
+    const out = new Map<string, string>();
+    if (!refs.size) return out;
+    const all = new Map(tabPieces(tabText).map((x) => [x.ref, x.markdown]));
+    const found = [...refs].filter((r) => all.has(r));
+    const html = await renderManyToHtml(this.hub.app, found.map((r) => all.get(r)!), path, fileUrl, resolveLink);
+    found.forEach((r, i) => out.set(r, html[i].html));
+    return out;
+  }
+
+  /**
+   * The elements as the phone gets them: script elements with a file get its text, Note text
+   * showing a piece gets its HTML. Only those (and the containers above them) are copies: the
+   * others are sent as they are in the settings, which are never changed here.
+   */
+  private async withContent(list: LayoutElement[], pieces: Map<string, string>): Promise<LayoutElement[]> {
+    const vault = this.hub.app.vault;
+    const out: LayoutElement[] = [];
+    for (const e of list) {
+      let c = e;
+      if (e.type === "script" && e.file) {
+        const f = vault.getAbstractFileByPath(e.file);
+        c = { ...e, script: f instanceof TFile ? await vault.cachedRead(f) : `throw new Error(${JSON.stringify(`No file ${e.file}`)});` };
+      } else if (e.type === "note" && e.piece) c = { ...e, html: pieces.get(e.piece) ?? "" };
+      if (e.children) c = { ...c, children: await this.withContent(e.children, pieces) };
+      out.push(c);
+    }
+    return out;
   }
 
   /**
@@ -231,17 +184,50 @@ export class Pages {
     if (conflict) throw new SaveConflict("This tab changed in Obsidian. Reloaded.");
   }
 
-  /** Whether a vault path is the script file of a part (its changes reload the phones). */
-  isScript(path: string): boolean {
-    return this.hub.settings.templates.some((t) =>
-      t.rules.some((r) => r.layout?.parts.some((p) => [...allElements(p.elements ?? [])].some((e) => e.type === "script" && e.file === path))),
-    );
-  }
-
   /** A whole vault note for the vault browser (visibility is checked by the caller). */
   async note(path: string, fileUrl: (p: string) => string, resolveLink: LinkResolver): Promise<RenderedHtml> {
     const text = await this.hub.app.vault.cachedRead(this.hub.file(path));
-    const s = findSection(text, [""]);
-    return renderMarkdownToHtml(this.hub.app, s ? text.slice(s.start) : text, path, fileUrl, resolveLink);
+    return renderMarkdownToHtml(this.hub.app, text.slice(frontmatterEnd(text)), path, fileUrl, resolveLink);
   }
+}
+
+/** Script code that may draw the tab's rendered text (`ctx.html`, `ctx.ui.text(el)`). */
+const DRAWS_TEXT = /\bhtml\b|\btext\s*\(/;
+
+/**
+ * Whether these parts may show the tab's text rendered by Obsidian: a Note text showing all of it,
+ * or a script (setup, element, action) naming `html` or calling `text(`. Otherwise the text is not
+ * rendered (a render waits for other plugins' renderers, one at a time for all phones).
+ */
+export function usesTabText(parts: LayoutPart[]): boolean {
+  const may = (code: string | undefined) => !!code && DRAWS_TEXT.test(code);
+  return parts.some(
+    (p) => may(p.setup) || [...allElements(p.elements ?? [])].some((e) => (e.type === "note" && !e.piece) || may(e.script) || (e.actions ?? []).some((a) => may(a.script))),
+  );
+}
+
+/**
+ * The text without the titles left with nothing under them (e.g. "### Bank" above a block taken
+ * out): no text of their own and no kept sub-title. One pass from the bottom.
+ */
+export function dropEmptyTitles(md: string): string {
+  const hs = headings(md);
+  const cuts: [number, number][] = [];
+  /** By level: a kept title of that level was seen below, since the last title of a higher level. */
+  const kept: boolean[] = [];
+  let end = md.length;
+  for (let i = hs.length - 1; i >= 0; i--) {
+    const h = hs[i];
+    let sub = false;
+    for (let l = h.level + 1; l <= 6; l++) {
+      sub ||= !!kept[l];
+      kept[l] = false;
+    }
+    if (md.slice(h.bodyStart, end).trim() || sub) kept[h.level] = true;
+    else cuts.push([h.start, end]);
+    end = h.start;
+  }
+  // (cuts run bottom to top: earlier offsets stay right)
+  for (const [a, b] of cuts) md = md.slice(0, a) + md.slice(b);
+  return md;
 }

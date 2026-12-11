@@ -259,6 +259,29 @@ describe("code blocks as elements' data (@blocks)", () => {
     expect(t.hub.blockLangs().map(([p, l]) => [p, [...l].sort()])).toEqual([["A.md", ["loot", "shop"]]]);
   });
 
+  it("knows whether players may open a note, and the active characters without a vault scan", async () => {
+    const t = kitHub({ "Lore/A.md": "x", "Lore/Deep/B.md": "y", "Players/Dara.md": "", "Players/Arek.md": "" });
+    expect(t.hub.hasVisibleNote()).toBe(false);
+    t.settings.vaultAccess = { "Lore/Deep": true };
+    expect(t.hub.hasVisibleNote()).toBe(true);
+    expect(t.hub.characters().map((c) => c.path)).toEqual(["Players/Arek.md", "Players/Dara.md"]);
+    t.settings.session.activePlayers = ["Players/Dara.md", "Players/Gone.md", "Lore/A.md", "Players/Arek.md"];
+    expect(t.hub.activeCharacters().map((c) => c.path)).toEqual(["Players/Arek.md", "Players/Dara.md"]);
+  });
+
+  it("finds the notes of a language in any case, and forgets renamed and deleted notes", async () => {
+    const t = kitHub({ "A.md": "```Shop\nx: 1\n```\n", "B.md": "```shop\nx: 2\n```\n```loot\n```\n", "C.md": "text" });
+    await t.hub.rebuildIndex();
+    expect(t.hub.notesWith("SHOP")).toEqual(["A.md", "B.md"]);
+    expect(t.hub.notesWithAny(["loot", "shop"])).toEqual(["A.md", "B.md"]);
+    t.hub.renameIndexed("A.md", "Z.md");
+    expect(t.hub.notesWith("shop")).toEqual(["B.md", "Z.md"]);
+    t.hub.unindex("B.md");
+    expect(t.hub.notesWith("shop")).toEqual(["Z.md"]);
+    expect(t.hub.notesWith("loot")).toEqual([]);
+    expect(t.hub.blockLangs().map(([p]) => p)).toEqual(["Z.md"]);
+  });
+
   it("follows [[links]] to notes holding a code block (by #heading, by #name, or the note's first); players only to notes they may see", async () => {
     const files = {
       "Players/Arek.md": "```inventory\nitems:\n  - { ref: \"[[Gear#Sword]]\" }\n  - { ref: \"[[Gear#Shields]]\" }\n  - { ref: \"[[Secret]]\" }\n```\n",
@@ -281,5 +304,23 @@ describe("code blocks as elements' data (@blocks)", () => {
     // The vault's code block languages (that the player may see).
     expect(await t.run("@langs", {}, null)).toEqual([{ lang: "statblock", notes: 2 }, { lang: "inventory", notes: 1 }]);
     expect(await t.run("@langs", {}, A)).toEqual([{ lang: "inventory", notes: 1 }, { lang: "statblock", notes: 1 }]);
+  });
+});
+
+describe("notes read for phones", () => {
+  it("are watched while the latest run of the same call reads them", async () => {
+    const A = "Players/Arek.md";
+    const t = kitHub({ [A]: "```inventory\npurse: 3 gp\n```\n", "Shops/Forge.md": "```shop\nname: Forge\n```\n" });
+    await t.hub.rebuildIndex();
+    t.settings.vaultAccess = { Shops: true };
+    await t.run("@blocks", { lang: "shop", from: "notes" }, A);
+    expect(t.scripts.isWatched("Shops/Forge.md")).toBe(true);
+    // The DM's calls don't count.
+    await t.run("@blocks", { lang: "inventory", from: "note", note: A }, null);
+    expect(t.scripts.isWatched(A)).toBe(false);
+    // The same call no longer reading it: no longer watched.
+    t.settings.vaultAccess = {};
+    await t.run("@blocks", { lang: "shop", from: "notes" }, A);
+    expect(t.scripts.isWatched("Shops/Forge.md")).toBe(false);
   });
 });

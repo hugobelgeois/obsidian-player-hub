@@ -4,6 +4,8 @@
  * number among the pieces of that kind ("table:1" is the first table), so the same element shows
  * the matching piece of every note.
  */
+import { FENCE_OPEN, closesFence, isTableRow, isTableSep, parseTables } from "./markdown";
+
 export type PieceKind = "table" | "code" | "math" | "callout" | "footnote" | "hr";
 
 export const PIECE_KINDS: Record<PieceKind, { name: string; icon: string }> = {
@@ -33,7 +35,6 @@ const short = (s: string, n = 40) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
-const TABLE_SEP = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$|^\s*\|\s*:?-{1,}:?\s*\|\s*$/;
 
 /** Every piece of `md`, in order. */
 export function tabPieces(md: string): Piece[] {
@@ -48,11 +49,11 @@ export function tabPieces(md: string): Piece[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     // Code block (fenced).
-    const fence = /^\s*(`{3,}|~{3,})\s*([^\s`]*)/.exec(line);
+    const fence = FENCE_OPEN.exec(line);
     if (fence) {
       const mark = fence[1];
       let j = i + 1;
-      while (j < lines.length && !new RegExp(`^\\s*${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`).test(lines[j])) j++;
+      while (j < lines.length && !closesFence(lines[j], mark)) j++;
       const lang = fence[2];
       const first = lines.slice(i + 1, j).find((l) => l.trim()) ?? "";
       add("code", i, Math.min(j, lines.length - 1), short(`${lang || "code"}${first ? ` · ${first}` : ""}`), { lang });
@@ -82,9 +83,9 @@ export function tabPieces(md: string): Piece[] {
       continue;
     }
     // Table: a header line, then its separator line.
-    if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
       let j = i + 1;
-      while (j + 1 < lines.length && lines[j + 1].includes("|") && lines[j + 1].trim()) j++;
+      while (j + 1 < lines.length && isTableRow(lines[j + 1])) j++;
       const cells = line
         .split("|")
         .map((c) => c.trim())
@@ -112,35 +113,10 @@ export function tabPieces(md: string): Piece[] {
   return out;
 }
 
-/** The markdown of one piece ("table:2"), or null when the text has no such piece. */
-export function pieceMarkdown(md: string, ref: string): string | null {
-  return tabPieces(md).find((p) => p.ref === ref)?.markdown ?? null;
-}
-
 /** A markdown table as data: its headers, and its rows as objects keyed by header. */
 export interface TableData {
   headers: string[];
   rows: Record<string, string>[];
-}
-
-/** Cells of a table line: split on pipes that are not escaped (`\|`, as in `[[note\|alias]]`). */
-function cells(line: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  // No lookbehind in regexes here: older phones can't read them (and then nothing works).
-  let t = line.trim().replace(/^\|/, "");
-  if (t.endsWith("|") && !t.endsWith("\\|")) t = t.slice(0, -1);
-  for (let i = 0; i < t.length; i++) {
-    if (t[i] === "\\" && t[i + 1] === "|") {
-      cur += "|";
-      i++;
-    } else if (t[i] === "|") {
-      out.push(cur);
-      cur = "";
-    } else cur += t[i];
-  }
-  out.push(cur);
-  return out.map((c) => plain(c.trim()));
 }
 
 /** A cell's markdown as text: no emphasis marks, web links as their text; [[links]] stay (tappable on the phone). */
@@ -153,13 +129,10 @@ function plain(s: string): string {
     .replace(/`([^`]*)`/g, "$1");
 }
 
-/** The markdown tables of `md`, in order (`tables[0]` in expressions is the first). */
+/** The markdown tables of `md`, in order (`tables[0]` in expressions is the first), cells as text. */
 export function tabTables(md: string): TableData[] {
-  return tabPieces(md)
-    .filter((p) => p.kind === "table")
-    .map((p) => {
-      const [head, , ...body] = p.markdown.split("\n");
-      const headers = cells(head);
-      return { headers, rows: body.map((l) => Object.fromEntries(cells(l).map((c, i) => [headers[i] || `Column ${i + 1}`, c]))) };
-    });
+  return parseTables(md).map((t) => {
+    const headers = t.headers.map(plain);
+    return { headers, rows: t.cells.map((row) => Object.fromEntries(row.map((c, i) => [headers[i] || `Column ${i + 1}`, plain(c)]))) };
+  });
 }

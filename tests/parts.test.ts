@@ -293,6 +293,21 @@ describe("Fantasy Statblocks layouts", () => {
     expect(f.find((x) => x.key === "lvl")!.label).toBe("Level");
     expect(fieldElement(f.find((x) => x.key === "stats")!)).toMatchObject({ type: "table", path: "stats", headers: "Force, Dextérité" });
   });
+  it("reads a block whatever the case of its language, forgiving its YAML as element sources do; writes need YAML read as written", async () => {
+    const md = "```Inventory\npurse: 3 gp\ndesc: [[Rope]], long\n```\n";
+    expect(readStatblock(md, "inventory")).toEqual({ purse: "3 gp", desc: "[[Rope]], long" });
+    expect(() => writeStatblock(md, ["purse"], "5 gp", "inventory")).toThrow(/can't be read/);
+    expect(writeStatblock("```Inventory\npurse: 3 gp\n```\n", ["purse"], "5 gp", "inventory")).toBe("```Inventory\npurse: 5 gp\n```\n");
+    // An empty block is empty data; a block that can't be read is none.
+    expect(readStatblock("```inventory\n```\n", "inventory")).toEqual({});
+    expect(readStatblock("```inventory\na: [\n```\n", "inventory")).toBeNull();
+  });
+  it("reads table rows by column key in any case", async () => {
+    const md = "```statblock\nrows:\n  - { NAME: Rope, price: 2 }\n  - { name: Lamp, Price: null, price: 3 }\n```\n";
+    const part = newPart("T", { source: "block", elements: [newElement("table", { path: "rows", headers: "Name, Price" })] });
+    const el = await draw(part, base({ markdown: md }));
+    expect(el.text().replace(/\s+/g, "")).toContain("NamePriceRope2Lamp3");
+  });
   it("reads and writes a block of any language; lists its keys without a layout", async () => {
     const md = "Intro\n```inventory\npurse: 3 gp\nstats: { str: 12 }\nitems:\n  - { name: Rope }\nimage: Rope.webp\n```\n";
     const b = base({ markdown: md });
@@ -699,5 +714,13 @@ describe("data passed down", () => {
     expect(text).toContain("<Inn>");
     expect(calls[0]).toEqual(["view", { block: { lang: "inventory", note: "Players/Arek.md", source: "purse: 1" } }]);
     expect(calls[1]).toEqual(["@blocks", { lang: "shop", from: "switch", note: "Players/Arek.md", key: "merchants", folder: undefined, view: undefined }]);
+  });
+});
+
+describe("data sources on the phone", () => {
+  it("read a tab's block as forgivingly as the server does", async () => {
+    const { readSource } = await import("../src/web/layout/render");
+    const base = { markdown: "```gems\ngem: [Simple, -, Air]\n```\n", note: "N.md", get: async () => null };
+    expect(await readSource({ lang: "gems" }, base)).toEqual({ gem: ["Simple", "-", "Air"] });
   });
 });

@@ -103,7 +103,7 @@ describe("settings of the version with modules", () => {
     const s = start(null);
     for (const d of s.settings.scripts.libs) expect(() => s.scripts.require(d.name), d.name).not.toThrow();
     // Loads every action; the "sheet" action reacts to note changes.
-    expect(s.scripts.hasModifyHooks()).toBe(true);
+    expect(s.scripts.modifyHooks().map((d) => d.name)).toContain("sheet");
   });
   it("switches under a toggle that is off read as off", async () => {
     const { sessionValues } = await import("../src/scripts/runtime");
@@ -270,8 +270,8 @@ describe("layouts", () => {
     // Blocks drawn by block views are not part of the phone's text.
     expect(iv.content.markdown).toContain("```inventory");
     expect(iv.content.text?.html ?? "").not.toContain("purse");
-    expect(s.pages.isScript("Scripts/part.js")).toBe(true);
-    expect(s.pages.isScript("Scripts/other.js")).toBe(false);
+    expect(s.hub.isPartScript("Scripts/part.js")).toBe(true);
+    expect(s.hub.isPartScript("Scripts/other.js")).toBe(false);
   });
 });
 
@@ -390,5 +390,25 @@ describe("layouts v4: block views became global parts", () => {
     // Loaded again: nothing changes (a deleted kit element stays deleted).
     const again = loadSettings(JSON.parse(JSON.stringify({ ...s, globalElements: s.globalElements.slice(0, 2) })));
     expect(again.globalElements.map((e) => e.global)).toEqual(["mine", "inventory-block"]);
+  });
+});
+
+describe("the characters' folder", () => {
+  it("was a setting of its own: it becomes the player page's folder", () => {
+    // A page of each player's own note without a folder takes it, and becomes the player page.
+    const s = loadSettings({ playersFolder: "P", includeSubfolders: true, templates: [{ ...newTemplate(""), id: "a" }, { ...newTemplate(""), id: "own", visibility: "own" }] });
+    const own = s.templates.find((t) => t.id === "own")!;
+    expect(own).toMatchObject({ player: true, folder: "P", subfolders: true });
+    expect(s.templates[0].id).toBe("a");
+    expect("playersFolder" in s).toBe(false);
+    // A player page with its own folder keeps it.
+    expect(loadSettings({ playersFolder: "P", templates: [{ ...newTemplate("Q"), player: true }] }).templates[0].folder).toBe("Q");
+    // No page for it: a player page is made in that folder.
+    const made = loadSettings({ playersFolder: "P", includeSubfolders: false, templates: [] }).templates;
+    expect(made).toHaveLength(1);
+    expect(made[0]).toMatchObject({ player: true, folder: "P", subfolders: false });
+    const hub = new Hub(mockApp({ "P/Arek.md": "" }) as never, loadSettings({ playersFolder: "P", templates: [] }), async () => {});
+    expect(hub.isCharacter("P/Arek.md")).toBe(true);
+    expect(hub.isCharacter("Q/Arek.md")).toBe(false);
   });
 });

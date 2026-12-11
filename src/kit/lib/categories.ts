@@ -18,11 +18,3 @@ export function categoryTab(tabs: CategoryTab[], category: string | undefined): 
   }
   return OTHER_TAB;
 }
-
-/** Tabs to show for these items' tabs: the configured ones in order that hold an item, then OTHER_TAB. Empty when only one would show. */
-export function shownTabs(tabs: CategoryTab[], itemTabs: string[]): string[] {
-  const used = new Set(itemTabs);
-  const out = tabs.map((t) => t.name.trim()).filter((n, i, a) => n && used.has(n) && a.indexOf(n) === i);
-  if (used.has(OTHER_TAB) && !out.includes(OTHER_TAB)) out.push(OTHER_TAB);
-  return out.length > 1 || (out.length === 1 && out[0] !== OTHER_TAB) ? out : [];
-}

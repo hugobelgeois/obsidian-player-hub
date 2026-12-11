@@ -1,7 +1,7 @@
 import type { ScriptDef } from "./scripts/api";
 import { kitIds, kitScripts } from "./kit";
 import { defaultTabLayout, KIT_GLOBAL_CSS, kitBlockElements } from "./kit/layouts";
-import type { LayoutElement, LayoutPart, TabLayout } from "./layout/model";
+import { newId, type LayoutElement, type TabLayout } from "./layout/model";
 
 export interface Device {
   token: string;
@@ -54,7 +54,7 @@ export interface PageTemplate {
 
 export function newTemplate(folder = ""): PageTemplate {
   return {
-    id: Math.random().toString(36).slice(2, 10),
+    id: newId(),
     name: folder.split("/").pop() || "Pages",
     folder,
     subfolders: false,
@@ -81,6 +81,15 @@ export function newPlayerTemplate(folder = ""): PageTemplate {
   };
 }
 
+/** Every tab's layout, of every page template (tabs without a layout left out). */
+export function tabLayouts(s: Pick<HubSettings, "templates">): TabLayout[] {
+  return s.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : [])));
+}
+
+/** The kinds of scripts: libraries, actions, block views. */
+export const SCRIPT_KINDS = ["libs", "actions", "blocks"] as const;
+export type ScriptKind = (typeof SCRIPT_KINDS)[number];
+
 /** Scripts run inside Obsidian (see src/scripts/api.ts). */
 export interface ScriptSettings {
   libs: ScriptDef[];
@@ -89,8 +98,6 @@ export interface ScriptSettings {
 }
 
 export interface HubSettings {
-  playersFolder: string;
-  includeSubfolders: boolean;
   /** Character notes whose file name contains this text are ignored (e.g. templates). */
   ignoreNames: string;
   /** Note the action log is written to ("" for none). */
@@ -133,8 +140,6 @@ export const LAYOUTS_VERSION = 5;
 /** Settings of a new install, with the kit. */
 export function defaultSettings(): HubSettings {
   return {
-    playersFolder: "",
-    includeSubfolders: false,
     ignoreNames: "Template",
     logPath: "Player Hub/Log.md",
     port: 8787,

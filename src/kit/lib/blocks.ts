@@ -3,7 +3,7 @@
  * that keeps them readable: one item per line as a flow map.
  */
 import type { Container, StackEntry } from "./items";
-import { formatCoins, formatPurse, parseCoins, type Coins } from "./money";
+import { formatPurse, parseCoins } from "./money";
 import type { Ruleset } from "./ruleset";
 
 export type BlockKind = "inventory" | "bank" | "stash";
@@ -61,10 +61,6 @@ export function parseContainerBlock(kind: BlockKind, raw: unknown, rules: Rulese
 function stripLink(s: string): string {
   const m = /^\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]$/.exec(s.trim());
   return (m ? m[1].split("/").pop()! : s).trim();
-}
-
-export function emptyContainer(kind: BlockKind): ContainerBlock {
-  return { kind, purse: {} as Coins, items: [], extra: {}, access: kind === "stash" ? "all" : undefined };
 }
 
 // ---------- YAML writer ----------

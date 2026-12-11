@@ -29,159 +29,439 @@
                 "source": "block",
                 "elements": [
                   {
-                    "id": "fqy8fdzf",
-                    "type": "row",
+                    "id": "cs-hero",
+                    "type": "group",
+                    "style": "card",
                     "children": [
                       {
-                        "id": "7jcyvd67",
-                        "type": "group",
+                        "id": "cs-row-7",
+                        "type": "row",
+                        "style": "cs-hero-top",
                         "children": [
                           {
-                            "id": "ff28a9nr",
-                            "type": "row",
-                            "children": [
+                            "id": "cs-avatar",
+                            "type": "image",
+                            "path": "image",
+                            "style": "cs-avatar",
+                            "actions": [
                               {
-                                "id": "8w8rt7ql",
-                                "type": "field",
-                                "path": "name",
-                                "display": "value",
-                                "style": "h1"
+                                "id": "cs-a-portrait",
+                                "trigger": "tap",
+                                "effect": "toggle",
+                                "target": "cs-portrait"
                               }
                             ]
                           },
                           {
-                            "id": "vxoe1zp4",
-                            "type": "text",
-                            "label": "{[race, size].filter((x) => x != null && x !== \"\").join(\", \")}",
-                            "style": "muted"
-                          },
-                          {
-                            "id": "rbz2yor1",
-                            "type": "field",
-                            "path": "lvl",
-                            "label": "Level",
-                            "display": "inline"
+                            "id": "cs-group-6",
+                            "type": "group",
+                            "style": "cs-id",
+                            "children": [
+                              {
+                                "id": "cs-text-1",
+                                "type": "text",
+                                "label": "{name}",
+                                "style": "cs-name"
+                              },
+                              {
+                                "id": "cs-text-2",
+                                "type": "text",
+                                "label": "{[race, size].filter((x) => x != null && x !== \"\").join(\" · \")}",
+                                "style": "muted"
+                              },
+                              {
+                                "id": "cs-row-5",
+                                "type": "row",
+                                "style": "cs-badges",
+                                "children": [
+                                  {
+                                    "id": "cs-text-3",
+                                    "type": "text",
+                                    "label": "Niv. {lvl}",
+                                    "style": "cs-badge",
+                                    "when": "lvl"
+                                  },
+                                  {
+                                    "id": "cs-text-4",
+                                    "type": "text",
+                                    "label": "✦ {part.points} point{part.points > 1 ? 's' : ''} à attribuer",
+                                    "style": "cs-badge cs-glow",
+                                    "when": "part.points > 0"
+                                  }
+                                ]
+                              }
+                            ]
                           }
                         ]
                       },
                       {
-                        "id": "550merhu",
+                        "id": "cs-portrait",
                         "type": "image",
-                        "path": "image"
+                        "path": "image",
+                        "style": "cs-portrait",
+                        "startHidden": true,
+                        "actions": [
+                          {
+                            "id": "cs-a-portrait2",
+                            "trigger": "tap",
+                            "effect": "hide",
+                            "target": "cs-portrait"
+                          }
+                        ]
                       }
-                    ],
-                    "style": "card"
+                    ]
                   },
                   {
-                    "id": "dd1nptfs",
+                    "id": "cs-vitals",
                     "type": "group",
+                    "style": "card",
                     "children": [
                       {
-                        "id": "zsiptu68",
-                        "type": "row",
+                        "id": "cs-vital-hp",
+                        "type": "group",
+                        "style": "cs-vital",
+                        "when": "part.hpMax > 0",
+                        "actions": [
+                          {
+                            "id": "cs-a8",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "vital",
+                            "args": "\"hp\""
+                          }
+                        ],
                         "children": [
                           {
-                            "id": "k837meis",
-                            "type": "field",
-                            "path": "hp",
-                            "label": "Vie",
-                            "display": "inline"
+                            "id": "cs-row-11",
+                            "type": "row",
+                            "style": "cs-vital-head",
+                            "children": [
+                              {
+                                "id": "cs-text-9",
+                                "type": "text",
+                                "label": "Vie",
+                                "style": "cs-label"
+                              },
+                              {
+                                "id": "cs-text-10",
+                                "type": "text",
+                                "label": "{part.hp} / {part.hpMax}",
+                                "style": "cs-vital-num"
+                              }
+                            ]
                           },
                           {
-                            "id": "7fj8tuqu",
-                            "type": "field",
-                            "path": "ac",
-                            "label": "Armure",
-                            "display": "inline"
-                          },
-                          {
-                            "id": "3pq2sm2f",
-                            "type": "field",
-                            "path": "mp",
-                            "label": "Crystal",
-                            "display": "inline"
+                            "id": "cs-bar-12",
+                            "type": "bar",
+                            "path": "part.hp",
+                            "max": "part.hpMax",
+                            "style": "cs-bar hp{part.hpLow ? ' low' : ''}"
                           }
                         ]
                       },
                       {
-                        "id": "42rhfewo",
-                        "type": "bar",
-                        "path": "current_mp",
-                        "max": "mp",
-                        "when": "current_mp !== undefined && current_mp !== null"
+                        "id": "cs-vital-mp",
+                        "type": "group",
+                        "style": "cs-vital",
+                        "when": "part.mpMax > 0",
+                        "actions": [
+                          {
+                            "id": "cs-a13",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "vital",
+                            "args": "\"mp\""
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "cs-row-16",
+                            "type": "row",
+                            "style": "cs-vital-head",
+                            "children": [
+                              {
+                                "id": "cs-text-14",
+                                "type": "text",
+                                "label": "Crystal",
+                                "style": "cs-label"
+                              },
+                              {
+                                "id": "cs-text-15",
+                                "type": "text",
+                                "label": "{part.mp} / {part.mpMax}",
+                                "style": "cs-vital-num"
+                              }
+                            ]
+                          },
+                          {
+                            "id": "cs-bar-17",
+                            "type": "bar",
+                            "path": "part.mp",
+                            "max": "part.mpMax",
+                            "style": "cs-bar mp{part.mpLow ? ' low' : ''}"
+                          }
+                        ]
                       },
                       {
-                        "id": "gbsifu5t",
-                        "type": "bar",
-                        "path": "current_hp",
-                        "max": "hp",
-                        "when": "current_hp !== undefined && current_hp !== null"
-                      },
-                      {
-                        "id": "f3a88v0q",
-                        "type": "field",
-                        "path": "resistances",
-                        "label": "",
-                        "display": "stacked"
+                        "id": "cs-grid-24",
+                        "type": "grid",
+                        "style": "cs-tiles",
+                        "columns": 2,
+                        "children": [
+                          {
+                            "id": "cs-group-20",
+                            "type": "group",
+                            "style": "cs-slot filled",
+                            "when": "ac != null && ac !== ''",
+                            "children": [
+                              {
+                                "id": "cs-text-18",
+                                "type": "text",
+                                "label": "Armure",
+                                "style": "cs-label"
+                              },
+                              {
+                                "id": "cs-text-19",
+                                "type": "text",
+                                "label": "{ac}",
+                                "style": "cs-big"
+                              }
+                            ]
+                          },
+                          {
+                            "id": "cs-group-23",
+                            "type": "group",
+                            "style": "cs-slot filled",
+                            "when": "speed != null && speed !== ''",
+                            "children": [
+                              {
+                                "id": "cs-text-21",
+                                "type": "text",
+                                "label": "Vitesse",
+                                "style": "cs-label"
+                              },
+                              {
+                                "id": "cs-text-22",
+                                "type": "text",
+                                "label": "{speed}",
+                                "style": "cs-big"
+                              }
+                            ]
+                          }
+                        ]
                       }
-                    ],
-                    "style": "card"
+                    ]
                   },
                   {
-                    "id": "hv8xignq",
-                    "type": "field",
-                    "path": "55 + (parseFloat(lvl) || 1) - 1 - (stats || []).reduce((s, v) => s + (parseFloat(v) || 0), 0)",
-                    "label": "Points à attribuer",
-                    "display": "inline"
-                  },
-                  {
-                    "id": "6m1zdt6v",
-                    "type": "table",
-                    "path": "stats",
-                    "headers": "Force, Dextérité, Mental, Perception, Charisme"
-                  },
-                  {
-                    "id": "z1got3im",
-                    "type": "group",
+                    "id": "cs-stats",
+                    "type": "list",
+                    "label": "Attributs",
+                    "style": "card",
+                    "path": "part.stats",
+                    "layout": "grid",
+                    "columns": 5,
+                    "empty": "",
                     "children": [
                       {
-                        "id": "exb7g5f2",
-                        "type": "field",
-                        "path": "magic_mastery",
-                        "label": "Maîtrise",
-                        "display": "inline"
-                      },
-                      {
-                        "id": "wkttvti7",
-                        "type": "table",
-                        "path": "(magic || []).map((v) => { const m = String(v ?? \"\").replace(/\\s/g, \"\").match(/^(\\d+(?:\\.\\d+)?)(.*)$/); if (!m) return \"-\"; const b = parseFloat(m[1]); const die = b <= 0 ? \"-\" : b <= 4 ? \"1d4\" : b <= 8 ? \"1d6\" : b <= 12 ? \"1d8\" : b <= 16 ? \"1d10\" : b <= 19 ? \"1d12\" : \"1d20\"; const bonus = (m[2].match(/[+-]?\\d+(\\.\\d+)?/g) || []).reduce((s, x) => s + parseFloat(x), 0); return `${v} (${die === \"-\" || !bonus ? die : die + (bonus > 0 ? \"+\" : \"\") + bonus})`; })",
-                        "headers": "Air, Eau, Roche, Feu, Foudre, Lumière, Ténèbres"
+                        "id": "cs-stat",
+                        "type": "group",
+                        "style": "cs-slot filled",
+                        "actions": [
+                          {
+                            "id": "cs-a26",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "rollStat",
+                            "args": "[item]"
+                          },
+                          {
+                            "id": "cs-a27",
+                            "trigger": "hold",
+                            "effect": "part",
+                            "fn": "statSheet",
+                            "args": "[item]"
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "cs-text-28",
+                            "type": "text",
+                            "label": "{short}",
+                            "style": "cs-label"
+                          },
+                          {
+                            "id": "cs-text-29",
+                            "type": "text",
+                            "label": "{score}",
+                            "style": "cs-big"
+                          },
+                          {
+                            "id": "cs-text-30",
+                            "type": "text",
+                            "label": "{modText}",
+                            "style": "cs-mod"
+                          }
+                        ]
                       }
-                    ],
-                    "style": "card"
+                    ]
                   },
                   {
-                    "id": "jr3cwljq",
+                    "id": "cs-text-31",
+                    "type": "text",
+                    "label": "Toucher : 1d20 + modificateur · Maintenir : compétence ou bonus",
+                    "style": "cs-hint"
+                  },
+                  {
+                    "id": "cs-magic",
+                    "type": "list",
+                    "label": "Magie · Maîtrise {part.mastery >= 0 ? '+' : ''}{part.mastery}",
+                    "style": "card",
+                    "path": "part.magic",
+                    "layout": "grid",
+                    "columns": 4,
+                    "empty": "",
+                    "when": "magic",
+                    "children": [
+                      {
+                        "id": "cs-element",
+                        "type": "group",
+                        "style": "cs-slot cs-magic {cls}{on ? ' filled' : ''}",
+                        "actions": [
+                          {
+                            "id": "cs-a32",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "cast",
+                            "args": "[item]"
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "cs-text-33",
+                            "type": "text",
+                            "label": "{name}",
+                            "style": "cs-label"
+                          },
+                          {
+                            "id": "cs-text-34",
+                            "type": "text",
+                            "label": "{raw}",
+                            "style": "cs-big"
+                          },
+                          {
+                            "id": "cs-text-35",
+                            "type": "text",
+                            "label": "{formula}",
+                            "style": "cs-mod"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cs-resistances",
+                    "type": "list",
+                    "label": "Résistances",
+                    "style": "card",
+                    "path": "resistances",
+                    "empty": "",
+                    "when": "resistances && resistances.length",
+                    "children": [
+                      {
+                        "id": "cs-row-38",
+                        "type": "row",
+                        "style": "ph-itembtn",
+                        "children": [
+                          {
+                            "id": "cs-text-36",
+                            "type": "text",
+                            "label": "{name}",
+                            "style": "cs-res-name"
+                          },
+                          {
+                            "id": "cs-text-37",
+                            "type": "text",
+                            "label": "{desc}",
+                            "style": "ph-name"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cs-more",
                     "type": "collapse",
-                    "label": "More",
+                    "label": "Plus",
                     "open": false,
                     "children": [
                       {
-                        "id": "1q99swfh",
-                        "type": "group",
+                        "id": "cs-houses",
+                        "type": "list",
+                        "label": "Maisons",
+                        "style": "card",
+                        "path": "part.houses",
+                        "layout": "grid",
+                        "columns": 4,
+                        "empty": "",
+                        "when": "houses",
                         "children": [
                           {
-                            "id": "2u17ycm0",
-                            "type": "table",
-                            "path": "houses",
-                            "headers": "Arvens, Runild, Scienctes, Templis"
-                          },
+                            "id": "cs-group-41",
+                            "type": "group",
+                            "style": "cs-slot{on ? ' filled' : ''}",
+                            "children": [
+                              {
+                                "id": "cs-text-39",
+                                "type": "text",
+                                "label": "{name}",
+                                "style": "cs-label"
+                              },
+                              {
+                                "id": "cs-text-40",
+                                "type": "text",
+                                "label": "{value}",
+                                "style": "cs-mod"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "cs-learnings",
+                        "type": "list",
+                        "label": "Apprentissages",
+                        "style": "card",
+                        "path": "learnings",
+                        "empty": "",
+                        "when": "learnings && learnings.length",
+                        "children": [
                           {
-                            "id": "wey05xvx",
-                            "type": "field",
-                            "path": "learnings",
-                            "label": "",
-                            "display": "stacked"
+                            "id": "cs-row-45",
+                            "type": "row",
+                            "style": "ph-itembtn",
+                            "actions": [
+                              {
+                                "id": "cs-a42",
+                                "trigger": "tap",
+                                "effect": "part",
+                                "fn": "rollLearning",
+                                "args": "[item]"
+                              }
+                            ],
+                            "children": [
+                              {
+                                "id": "cs-text-43",
+                                "type": "text",
+                                "label": "{name}",
+                                "style": "ph-name"
+                              },
+                              {
+                                "id": "cs-text-44",
+                                "type": "text",
+                                "label": "{desc}",
+                                "style": "ph-summary"
+                              }
+                            ]
                           }
                         ]
                       }
@@ -190,7 +470,9 @@
                 ],
                 "ownOnly": true,
                 "block": "statblock",
-                "statblock": "Aerethios - Player"
+                "statblock": "Aerethios - Player",
+                "setup": "// Character sheet: numbers read from the statblock, dice rolls, life and crystal changes.\n// Stat checks: 1d20 + modifier, modifier = (stat - 10) / 2 rounded down (20 → +5).\n// Magic: (die + mastery) × crystals; the die comes from the element's value.\nconst d = ctx.data || {};\nconst STATS = [\"Force\", \"Dextérité\", \"Mental\", \"Perception\", \"Charisme\"];\nconst ELEMENTS = [[\"Air\", \"air\"], [\"Eau\", \"water\"], [\"Roche\", \"rock\"], [\"Feu\", \"fire\"], [\"Foudre\", \"storm\"], [\"Lumière\", \"light\"], [\"Ténèbres\", \"dark\"]];\nconst HOUSES = [\"Arvens\", \"Runild\", \"Scienctes\", \"Templis\"];\n\n/** \"10+10\" → 20, \"4 +100\" → 104, 13 → 13, \"Platine 2\" → 2. */\nconst total = (v) => (String(v ?? \"\").match(/[+-]?\\s*\\d+(\\.\\d+)?/g) || []).reduce((s, x) => s + parseFloat(x.replace(/\\s/g, \"\")), 0);\nconst signed = (n) => (n >= 0 ? \"+\" : \"\") + n;\nconst modOf = (score) => Math.floor((score - 10) / 2);\nconst blank = (v) => v === undefined || v === null || v === \"\";\nconst later = (fn) => setTimeout(fn, 1100); // after the dice land\n\n// ---------- numbers ----------\nconst hpMax = total(d.hp);\nconst mpMax = total(d.mp);\nconst hp = blank(d.current_hp) ? hpMax : total(d.current_hp);\nconst mp = blank(d.current_mp) ? mpMax : total(d.current_mp);\nconst mastery = total(d.magic_mastery);\nconst points = 55 + (total(d.lvl) || 1) - 1 - (d.stats || []).reduce((s, v) => s + total(v), 0);\n\nconst stats = STATS.map((name, i) => {\n  const score = total((d.stats || [])[i]);\n  const mod = modOf(score);\n  return { name, short: name.slice(0, 3).toUpperCase(), score, mod, modText: signed(mod) };\n});\nconst mental = stats[2].mod;\n\nconst dieOf = (b) => (b <= 0 ? null : b <= 4 ? \"1d4\" : b <= 8 ? \"1d6\" : b <= 12 ? \"1d8\" : b <= 16 ? \"1d10\" : b <= 19 ? \"1d12\" : \"1d20\");\nconst magic = ELEMENTS.map(([name, cls], i) => {\n  const raw = (d.magic || [])[i] ?? 0;\n  const m = String(raw).replace(/\\s/g, \"\").match(/^(\\d+(?:\\.\\d+)?)(.*)$/);\n  const base = m ? parseFloat(m[1]) : 0;\n  const bonus = m ? total(m[2]) : 0;\n  const die = dieOf(base);\n  return { name, cls, raw, bonus, die, on: !!die, formula: die ? die + (bonus ? signed(bonus) : \"\") : \"—\" };\n});\n\nconst houses = HOUSES.map((name, i) => {\n  const value = (d.houses || [])[i] ?? 0;\n  return { name, value, on: total(value) > 0 || /[a-z]/i.test(String(value)) };\n});\n\n// ---------- writing the statblock ----------\n/** Sets a top-level key of the tab's statblock (added after its max line if missing), saves, redraws. */\nasync function setKey(key, value, after) {\n  if (!ctx.editable) return ctx.toast(\"Cette fiche est en lecture seule.\");\n  const lines = ctx.markdown.split(\"\\n\");\n  const start = lines.findIndex((l) => /^\\s*(\\x60{3,}|~{3,})\\s*statblock\\s*$/i.test(l));\n  if (start < 0) return;\n  let end = lines.findIndex((l, i) => i > start && /^\\s*(\\x60{3,}|~{3,})\\s*$/.test(l));\n  if (end < 0) end = lines.length;\n  const line = key + \": \" + value;\n  const at = lines.findIndex((l, i) => i > start && i < end && new RegExp(\"^\" + key + \"\\\\s*:\").test(l));\n  if (at >= 0) lines[at] = line;\n  else {\n    const prev = lines.findIndex((l, i) => i > start && i < end && new RegExp(\"^\" + after + \"\\\\s*:\").test(l));\n    lines.splice(prev >= 0 ? prev + 1 : end, 0, line);\n  }\n  ctx.setMarkdown(lines.join(\"\\n\"));\n  await ctx.save();\n  ctx.redraw();\n}\n\n// ---------- rolls ----------\nfunction rollCheck(label, mod, extra = 0) {\n  const r = ctx.roll(\"1d20\" + signed(mod + extra));\n  const d20 = (r.dice[0] || {}).value;\n  if (d20 === 20) later(() => ctx.toast(\"✦ \" + label + \" : réussite critique !\"));\n  else if (d20 === 1) later(() => ctx.toast(label + \" : échec critique…\"));\n  return r;\n}\n\nconst VITALS = {\n  hp: { key: \"current_hp\", after: \"hp\", label: \"Vie\", cur: hp, max: hpMax, down: \"Dégâts\", up: \"Soin\", floor: -Infinity },\n  mp: { key: \"current_mp\", after: \"mp\", label: \"Crystal\", cur: mp, max: mpMax, down: \"Dépenser\", up: \"Récupérer\", floor: 0 },\n};\n\nreturn {\n  hp, hpMax, mp, mpMax, mastery, points, stats, magic, houses,\n  hpLow: hp <= hpMax / 4,\n  mpLow: mp <= mpMax / 4,\n\n  /** Tap on a bar: damage, heal, refill. */\n  vital(kind) {\n    const v = VITALS[kind];\n    const set = (n) => setKey(v.key, Math.max(v.floor, n), v.after);\n    ctx.ui.sheet({\n      title: v.label,\n      text: v.cur + \" / \" + v.max,\n      inputs: [{ key: \"n\", label: \"Quantité\", type: \"number\", value: 1, min: 0, stepper: true }],\n      actions: [\n        { label: \"− \" + v.down, run: (x) => set(v.cur - (Number(x.n) || 0)) },\n        { label: \"+ \" + v.up, cta: true, run: (x) => set(v.cur + (Number(x.n) || 0)) },\n        { label: \"Remettre au max (\" + v.max + \")\", run: () => set(v.max) },\n      ],\n    });\n  },\n\n  /** Tap on a stat: 1d20 + its modifier. */\n  rollStat(s) {\n    rollCheck(s.name, s.mod);\n  },\n\n  /** Hold on a stat: a skill check (modifier doubled, 0 if negative) or a bonus. */\n  statSheet(s) {\n    const skill = Math.max(0, s.mod * 2);\n    ctx.ui.sheet({\n      title: s.name + \" \" + s.score,\n      text: \"Modificateur \" + s.modText,\n      inputs: [{ key: \"bonus\", label: \"Bonus\", type: \"number\", value: 0, stepper: true }],\n      actions: [\n        { label: \"Jet (1d20\" + s.modText + \")\", run: (x) => rollCheck(s.name, s.mod, Number(x.bonus) || 0) },\n        { label: \"Compétence (1d20\" + signed(skill) + \")\", cta: true, run: (x) => rollCheck(s.name, skill, Number(x.bonus) || 0) },\n      ],\n    });\n  },\n\n  /** Tap on an element: a spell for some crystals, or a utility check. */\n  cast(m) {\n    if (!m.on) return ctx.toast(\"Aucune maîtrise de \" + m.name + \".\");\n    // One die per crystal, each with its bonus and the mastery: 3 crystals of 1d10+1 → 3d10+3.\n    const sides = m.die.slice(m.die.indexOf(\"d\"));\n    const flat = m.bonus + mastery;\n    const formula = (n) => n + sides + (n * flat ? signed(n * flat) : \"\");\n    ctx.ui.sheet({\n      title: \"Magie de \" + m.name,\n      text: \"(1\" + sides + (flat ? signed(flat) : \"\") + \") par crystal · \" + mp + \" crystaux restants\",\n      inputs: [{ key: \"n\", label: \"Crystaux\", type: \"number\", value: 1, min: 1, max: Math.max(1, mp), stepper: true }],\n      actions: [\n        {\n          label: \"Lancer\",\n          cta: true,\n          run: async (x) => {\n            const n = Math.max(1, Number(x.n) || 1);\n            if (n > mp) return ctx.toast(\"Pas assez de crystaux.\");\n            const r = ctx.roll(formula(n));\n            later(() => ctx.toast(m.name + \" (\" + formula(n) + \") : \" + r.total + \" dégâts\"));\n            await setKey(\"current_mp\", mp - n, \"mp\");\n          },\n        },\n        { label: \"Utilitaire (1d20\" + signed(mental) + \")\", run: () => rollCheck(m.name, mental) },\n      ],\n    });\n  },\n\n  /** Tap on a learning: 1d20 + its level. */\n  rollLearning(l) {\n    rollCheck(l.name, total(l.desc));\n  },\n};\n",
+                "css": "/* Same look as the Inventaire tab: cards, slots (dashed when empty), small uppercase labels. */\n.cs-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px 4px; gap: 2px; text-align: center; align-items: center; transition: transform 0.1s, background 0.15s; user-select: none; -webkit-user-select: none; }\n.cs-slot.filled { border-style: solid; background: var(--background-secondary); }\n.cs-slot.filled:active, .cs-vital:active, .cs-avatar:active { transform: scale(0.95); }\n.cs-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }\n.cs-big { font-size: 22px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--text-normal); }\n.cs-mod { font-weight: 700; font-size: 13px; color: var(--text-accent); font-variant-numeric: tabular-nums; }\n.cs-hint { font-size: 11px; color: var(--text-faint); text-align: center; }\n\n/* Header */\n.cs-hero-top { flex-wrap: nowrap; gap: 14px; }\n.cs-avatar { width: 76px; height: 76px; flex: none; object-fit: cover; border-radius: 50%; border: 2px solid var(--interactive-accent); box-shadow: 0 0 0 3px var(--background-secondary), 0 2px 10px rgba(0, 0, 0, 0.35); transition: transform 0.1s; }\n.cs-portrait { width: 100%; max-height: 55vh; object-fit: contain; }\n.cs-id { gap: 4px; flex: 1; min-width: 0; }\n.cs-name { font-size: 1.5em; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }\n.cs-badges { gap: 6px; }\n.cs-badge { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--interactive-accent); color: var(--text-on-accent); white-space: nowrap; }\n.cs-glow { background: var(--color-yellow, #e0b000); color: #1e1e1e; animation: cs-glow 1.6s ease-in-out infinite; }\n@keyframes cs-glow { 50% { box-shadow: 0 0 12px var(--color-yellow, #e0b000); } }\n\n/* Life and crystals */\n.cs-vital { gap: 4px; transition: transform 0.1s; }\n.cs-vital-head { justify-content: space-between; flex-wrap: nowrap; }\n.cs-vital-num { font-weight: 800; font-variant-numeric: tabular-nums; }\n.cs-vital-max { color: var(--text-faint); font-weight: 600; }\n.cs-bar.ph-meter { height: 14px; border-radius: 7px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35); }\n.cs-bar.ph-meter > div { border-radius: 7px; transition: width 0.4s ease; }\n.cs-bar.hp > div { background: linear-gradient(90deg, #a1221b, var(--color-red, #e5484d)); }\n.cs-bar.mp > div { background: linear-gradient(90deg, #1f4fbf, var(--color-cyan, #3ab7e0)); }\n.cs-bar.full > div { background: linear-gradient(90deg, var(--color-orange, #f08c00), var(--color-yellow, #e0b000)); }\n.cs-bar.low > div { animation: cs-pulse 1s ease-in-out infinite; }\n@keyframes cs-pulse { 50% { opacity: 0.4; } }\n.cs-tiles { gap: 8px; }\n.cs-tiles .cs-slot { padding: 6px 4px; }\n.cs-tiles .cs-big { font-size: 18px; }\n\n/* Magic: a color per element */\n.cs-magic { border-top-width: 3px; }\n.cs-magic:not(.filled) { opacity: 0.45; }\n.cs-magic.air { border-top-color: #8fd6c4; }\n.cs-magic.water { border-top-color: #3a8ee6; }\n.cs-magic.rock { border-top-color: #a07a4f; }\n.cs-magic.fire { border-top-color: #e5533d; }\n.cs-magic.storm { border-top-color: #c9a7ff; }\n.cs-magic.light { border-top-color: #f2cc3a; }\n.cs-magic.dark { border-top-color: #6b3fa0; }\n.cs-res-name { font-weight: 700; white-space: nowrap; color: var(--text-accent); }\n"
               },
               {
                 "id": "00x1r689",
@@ -2657,7 +2939,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1796998946792
+      "lastSeen": 1797001776682
     }
   },
   "session": {

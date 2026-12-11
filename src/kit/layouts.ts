@@ -6,6 +6,7 @@
  */
 import type { ElementAction, ElementType, LayoutElement, LayoutPart, TabLayout } from "../layout/model";
 import { clonePart, ELEMENT_TYPES } from "../layout/model";
+import { partAsElement, type OldGlobalPart } from "../layout/globals";
 
 import BAG_SETUP from "./parts/bag.setup.js?raw";
 import EQUIPMENT_SETUP from "./parts/equipment.setup.js?raw";
@@ -246,6 +247,138 @@ function placesPart(): LayoutPart {
     setup: PLACES_SETUP,
     elements: [el("tabs", {}, kinds.map((k) => placeTab(el, k)))],
   };
+}
+
+// ---------- code blocks in notes ----------
+
+/** An action run by a tap (args: an expression). */
+const tapAction = (id: string, action: string, args?: string): ElementAction[] => [{ id, trigger: "tap", effect: "action", action, ...(args ? { args } : {}) }];
+
+/**
+ * Inventory, bank and stash code blocks, drawn in notes: the purse, the capacity, the items by
+ * category tab, each with its type, value and capacity (struck through when equipped and free).
+ * Its data: the "container-view" action, given the block.
+ */
+function containerBlockPart(): OldGlobalPart {
+  const el = maker("inventory-block-");
+  return {
+    id: "inventory-block",
+    name: "Inventory, bank and stash block",
+    origin: "inventory-block",
+    source: "action",
+    action: "container-view",
+    vaultBlocks: "inventory, bank, stash",
+    css: ".ph-struck { text-decoration: line-through; }\n.ph-line-cap { white-space: nowrap; }",
+    elements: [
+      el("group", { style: "card" }, [
+        el("row", {}, [el("text", { label: "{title}", style: "h3" }), el("text", { label: "{purse}", style: "end big bold", when: "money" })]),
+        el("text", { label: "{capText}", style: "muted{full ? ' accent' : ''}", when: "max !== null" }),
+        el("bar", { path: "used", max: "max", when: "max !== null" }),
+        el("text", { label: "Access: {access}", style: "muted small", when: "access" }),
+      ]),
+      el(
+        "list",
+        {
+          style: "card",
+          path: "items",
+          tabsBy: "item.tab",
+          tabOrder: "categoryTabs",
+          tabAll: true,
+          tabInfo: "capacity ? (tab === null ? allCap : tabCap[tab]) : ''",
+          empty: "No items.",
+          layout: "lines",
+        },
+        [
+          el("row", { style: "ph-itembtn" }, [
+            el("text", { label: "{item.qty}×", style: "ph-qty" }),
+            el("row", { style: "ph-name" }, [el("icon", { path: "item.icon", style: "ph-type-icon" }), el("text", { label: "{item.link}" })]),
+            el("text", { label: "Equipped", style: "tag", when: "item.equipped" }),
+            el("text", { label: "{item.rarity}", style: "tag", when: "item.rarity" }),
+            el("text", { label: "Not in catalog", style: "tag", when: "!item.known" }),
+            el("text", { label: "{item.summary}", style: "ph-summary", when: "item.summary" }),
+            el("text", { label: "{item.value}", style: "ph-price", when: "money && item.value" }),
+            el("text", { label: "{item.cap} {unit}", style: "muted small ph-line-cap{item.free ? ' ph-struck' : ''}", when: "item.cap !== null" }),
+          ]),
+        ],
+      ),
+    ],
+  };
+}
+
+/**
+ * Merchant code blocks, drawn in notes: open or closed, buttons to open or close the shop for the
+ * players and to restock it, the stock with its prices, the buyback terms. Data: "merchant-view".
+ */
+function merchantBlockPart(): OldGlobalPart {
+  const el = maker("merchant-block-");
+  return {
+    id: "merchant-block",
+    name: "Merchant block",
+    origin: "merchant-block",
+    source: "action",
+    action: "merchant-view",
+    vaultBlocks: "merchant",
+    elements: [
+      el("group", { style: "card" }, [
+        el("row", {}, [el("text", { label: "{name}", style: "h3" }), el("text", { label: "{open ? 'Open (town)' : 'Closed'}", style: "end tag" })]),
+        el("row", {}, [
+          el("button", { label: "{open ? 'Close shop' : 'Open shop'}", actions: tapAction("merchant-block-open", "shop-open", "{ note: block.note, open: !open }") }),
+          el("button", { label: "Restock", when: "stocked", actions: tapAction("merchant-block-restock", "restock", "{ note: block.note }") }),
+          el("text", { label: "Purse: {purse}", style: "end muted", when: "purse !== null" }),
+        ]),
+      ]),
+      el("list", { style: "card", path: "stock", empty: "No stock.", layout: "lines" }, [
+        el("row", { style: "ph-itembtn" }, [
+          el("text", { label: "{item.qty}×", style: "ph-qty" }),
+          el("row", { style: "ph-name" }, [el("text", { label: "{item.link}" })]),
+          el("text", { label: "{item.price}", style: "ph-price" }),
+        ]),
+      ]),
+      el("text", { label: "{terms}", style: "muted small" }),
+    ],
+  };
+}
+
+/**
+ * Loot table code blocks, drawn in notes: each entry's chance, quantity and threshold, and "Roll
+ * for active players" (the "loot-roll" action opens the window to edit and distribute). Data: "loot-view".
+ */
+function lootBlockPart(): OldGlobalPart {
+  const el = maker("loot-block-");
+  return {
+    id: "loot-block",
+    name: "Loot table block",
+    origin: "loot-block",
+    source: "action",
+    action: "loot-view",
+    vaultBlocks: "loot",
+    elements: [
+      el("group", { style: "card" }, [
+        el("row", {}, [el("text", { label: "Loot table", style: "h3" }), el("text", { label: "{draws} draw(s){stat ? ' · ' + stat : ''}", style: "end muted" })]),
+        el("table", {
+          path: "entries",
+          cols: [
+            { name: "Chance", key: "chance" },
+            { name: "Item", key: "link" },
+            { name: "Qty", key: "qty" },
+            { name: "Needs", key: "needs" },
+          ],
+        }),
+        el("button", { label: "Roll for active players ({active})", when: "active > 0", actions: tapAction("loot-block-roll", "loot-roll", "{ note: block.note, source: block.source }") }),
+        el("text", { label: "No active players: tick them in the DM view to roll.", style: "muted small", when: "!active" }),
+      ]),
+    ],
+  };
+}
+
+/** The kit's code block parts as older settings have them (global parts): what migrations add and convert. */
+export function kitBlockParts(): OldGlobalPart[] {
+  return [containerBlockPart(), merchantBlockPart(), lootBlockPart()].map((p) => ({ ...p, global: p.id }));
+}
+
+/** The kit's global elements drawing its code blocks in notes (Settings → Parts). */
+export function kitBlockElements(): LayoutElement[] {
+  return kitBlockParts().map((p) => partAsElement(p, p.id));
 }
 
 /** The example parts, by id: what "Add a part" offers and what "Reset" goes back to. */

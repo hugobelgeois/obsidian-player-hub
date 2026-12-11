@@ -1,4 +1,4 @@
-import { MarkdownRenderChild, Plugin, TFile, type MarkdownPostProcessorContext, type WorkspaceLeaf } from "obsidian";
+import { MarkdownRenderChild, Notice, Plugin, TFile, type MarkdownPostProcessorContext, type WorkspaceLeaf } from "obsidian";
 import { Hub } from "./hub";
 import { Pages } from "./pages/registry";
 import { HubServer } from "./server/server";
@@ -8,8 +8,9 @@ import { Scripts, langsOf } from "./scripts/runtime";
 import { DmView, DM_VIEW } from "./ui/DmView";
 import { HubSettingsTab } from "./ui/SettingsTab";
 import { cssIndex } from "./render/html";
+import { PartBlock, elementBlockLangs, elementFor, removeVaultStyle } from "./render/vaultBlock";
 
-/** A code block drawn by a block view script; drawn again when notes or the session change. */
+/** A code block drawn by a block view script (older settings; global elements draw blocks now, see PartBlock); drawn again when notes or the session change. */
 class ScriptBlock extends MarkdownRenderChild {
   private drawing = false;
   private again = false;
@@ -83,12 +84,12 @@ export default class PlayerHubPlugin extends Plugin {
   private blockLangs = new Set<string>();
 
   async onload() {
-    const saved = (await this.loadData()) as Record<string, unknown> | null;
+    const saved = await this.readSettings();
     this.settings = loadSettings(saved);
 
-    this.hub = new Hub(this.app, this.settings, () => this.saveData(this.settings));
+    this.hub = new Hub(this.app, this.settings, () => this.writeSettings(this.settings));
     this.scripts = new Scripts(this.hub, { refresh: () => this.server.broadcast("refresh", {}) });
-    this.pages = new Pages(this.hub, () => this.scripts.defs("blocks").flatMap(langsOf));
+    this.pages = new Pages(this.hub, () => this.drawnLangs());
     this.server = new HubServer(this.hub, this.scripts, this.pages, () => this.hub.trigger("devices"));
 
     this.registerBlockViews();
@@ -98,6 +99,8 @@ export default class PlayerHubPlugin extends Plugin {
     // Session changes (switches, active players, links): phones reload their menu and page.
     this.registerEvent(
       this.hub.on("session", () => {
+        // A global element may draw other code blocks now.
+        this.registerBlockViews();
         this.server.broadcast("me", {});
         this.server.broadcast("refresh", {});
       }),
@@ -124,21 +127,32 @@ export default class PlayerHubPlugin extends Plugin {
   }
 
   async onunload() {
+    removeVaultStyle();
     await this.server?.stop();
   }
 
-  /** A code block processor for each language a block view draws. */
+  /** Code block languages drawn in notes: by global elements (vaultBlocks), and by block view scripts of older settings. */
+  drawnLangs(): string[] {
+    return [...new Set([...elementBlockLangs(this.settings.globalElements), ...this.scripts.defs("blocks").flatMap(langsOf)])];
+  }
+
+  /** A code block processor for each language drawn in notes: a global element draws it, else a block view script. */
   registerBlockViews() {
-    for (const d of this.scripts.defs("blocks"))
-      for (const lang of langsOf(d)) {
-        if (this.blockLangs.has(lang)) continue;
-        this.blockLangs.add(lang);
-        try {
-          this.registerMarkdownCodeBlockProcessor(lang, (src, el, ctx) => ctx.addChild(new ScriptBlock(el, this, lang, src, ctx)));
-        } catch (e) {
-          console.error(`Player Hub: can't draw "${lang}" blocks`, e);
-        }
+    for (const lang of this.drawnLangs()) {
+      if (this.blockLangs.has(lang)) continue;
+      this.blockLangs.add(lang);
+      try {
+        this.registerMarkdownCodeBlockProcessor(lang, (src, el, ctx) =>
+          ctx.addChild(
+            elementFor(this.settings.globalElements, lang) || !this.scripts.blockFor(lang)
+              ? new PartBlock(el, this.hub, this.scripts, lang, src, ctx)
+              : new ScriptBlock(el, this, lang, src, ctx),
+          ),
+        );
+      } catch (e) {
+        console.error(`Player Hub: can't draw "${lang}" blocks`, e);
       }
+    }
   }
 
   /** Scripts were edited in the settings: blocks are drawn again and phones reload. */
@@ -163,6 +177,44 @@ export default class PlayerHubPlugin extends Plugin {
       t.subfolders = s.includeSubfolders;
     }
     this.hub.syncPlayersFolder();
+    await this.writeSettings(s);
+  }
+
+  /** Settings could not be read although data.json is there: nothing is saved over it. */
+  private readFailed = false;
+
+  /**
+   * The saved settings: data.json, read again a few times if it can't be read at once (being
+   * written?). A file that exists but can't be read is never replaced by a new install's settings:
+   * saving is off until the plugin loads it. Each good read is copied to data.backup.json.
+   */
+  private async readSettings(): Promise<Record<string, unknown> | null> {
+    const adapter = this.app.vault.adapter;
+    const dir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+    const path = `${dir}/data.json`;
+    if (!(await adapter.exists(path))) return null;
+    let error: unknown = null;
+    for (let i = 0; i < 5; i++) {
+      try {
+        const text = await adapter.read(path);
+        const data = JSON.parse(text) as Record<string, unknown>;
+        if (data && typeof data === "object") {
+          await adapter.write(`${dir}/data.backup.json`, text).catch(() => undefined);
+          return data;
+        }
+      } catch (e) {
+        error = e;
+      }
+      await new Promise((r) => window.setTimeout(r, 300));
+    }
+    console.error("Player Hub: can't read data.json", error);
+    this.readFailed = true;
+    new Notice("Player Hub can't read its settings (data.json): they are not saved until it is reloaded. Its last good copy is data.backup.json.", 0);
+    return null;
+  }
+
+  private async writeSettings(s: HubSettings) {
+    if (this.readFailed) return;
     await this.saveData(s);
   }
 

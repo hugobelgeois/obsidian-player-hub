@@ -589,8 +589,12 @@
   border-bottom: 1px solid var(--background-modifier-border);
 }
 /* Global parts (LayoutEditor: link icon in the tree, palette chips) */
-.phle-row-btns .phle-linked {
+.phle-row-btns .phle-linked,
+.phle-row-marks .phle-linked {
   color: var(--text-accent);
+}
+.phle-row-marks .phle-linked {
+  cursor: pointer;
 }
 .phle-chip.is-disabled {
   opacity: 0.5;
@@ -611,3 +615,15 @@
   font-size: var(--font-ui-smaller);
   white-space: nowrap;
 }
+.phle-chip-count {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.phle-data { display: flex; flex-direction: column; gap: 2px; }
+.phle-data .phle-data-field { justify-content: flex-start; }
+.phle-data-sample { margin-left: auto; padding-left: 8px; color: var(--text-faint); font-size: var(--font-ui-smaller); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.phle-row .phle-part-fold { display: inline-flex; width: 16px; flex: none; cursor: pointer; }
+.phle-row .phle-part-fold:empty { cursor: default; }
+.phle-subhead { margin: 8px 0 2px; font-size: var(--font-ui-smaller); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.phle-data-block .phle-part-fold { display: inline-flex; cursor: pointer; }

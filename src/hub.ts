@@ -2,6 +2,7 @@ import { Events, TFile, TFolder, normalizePath, type App, type TAbstractFile } f
 import type { HubSettings, PageTemplate } from "./settings";
 import type { SwitchDef } from "./scripts/api";
 import { layoutSwitches } from "./layout/switches";
+import { findBlocks } from "./vault/markdown";
 
 export interface TreeNode {
   name: string;
@@ -44,10 +45,8 @@ export class Hub extends Events {
   async indexFile(f: TFile): Promise<void> {
     if (f.extension !== "md") return;
     const text = await this.app.vault.cachedRead(f);
-    const langs = new Set<string>();
-    const re = /^\s*(?:`{3,}|~{3,})\s*([\w-]+)/gm;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text))) langs.add(m[1]);
+    // (opening fences only, on their own line: not the word after a closing one)
+    const langs = new Set(findBlocks(text).map((b) => b.lang).filter(Boolean));
     if (langs.size) this.blockIndex.set(f.path, langs);
     else this.blockIndex.delete(f.path);
   }
@@ -71,8 +70,14 @@ export class Hub extends Events {
     void this.save();
   }
 
+  /** Each note holding code blocks, with their languages. */
+  blockLangs(): [string, Set<string>][] {
+    return [...this.blockIndex.entries()];
+  }
+
   notesWith(lang: string): string[] {
-    return [...this.blockIndex.entries()].filter(([, l]) => l.has(lang)).map(([p]) => p).sort();
+    const want = lang.toLowerCase();
+    return [...this.blockIndex.entries()].filter(([, l]) => [...l].some((x) => x.toLowerCase() === want)).map(([p]) => p).sort();
   }
 
   // ---------- the player page ----------

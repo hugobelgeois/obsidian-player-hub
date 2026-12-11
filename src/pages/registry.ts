@@ -137,13 +137,13 @@ export class Pages {
    * it, and as Note text shows it), and the player whose actions it calls (the note's own character,
    * or the first character).
    */
-  async previewOf(t: PageTemplate, title: string, path: string): Promise<{ path: string; markdown: string; text: string; tabText: string; player: string | null; editable: boolean } | null> {
+  async previewOf(t: PageTemplate, title: string, path: string): Promise<{ path: string; markdown: string; text: string; tabText: string; noteText: string; player: string | null; editable: boolean } | null> {
     const { text, tabs } = await this.tabsOf(path, t);
     const cur = tabs.find((x) => normHeading(x.heading) === normHeading(title));
     if (!cur) return null;
     const chars = this.hub.characters().map((c) => c.path);
     const player = chars.includes(path) ? path : (chars[0] ?? null);
-    return { path, markdown: text.slice(cur.bodyStart, cur.bodyEnd), text: this.stripBlocks(tabMarkdown(text, cur)), tabText: tabMarkdown(text, cur), player, editable: player === path };
+    return { path, markdown: text.slice(cur.bodyStart, cur.bodyEnd), text: this.stripBlocks(tabMarkdown(text, cur)), tabText: tabMarkdown(text, cur), noteText: text, player, editable: player === path };
   }
 
   private async tabsOf(path: string, t: PageTemplate): Promise<{ text: string; tabs: TabPlan[] }> {

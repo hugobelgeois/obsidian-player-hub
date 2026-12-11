@@ -136,6 +136,27 @@ describe("moves and permissions", () => {
   });
 });
 
+describe("place-view (bank, stash and merchant blocks read through)", () => {
+  it("gives the place as the places setup knows it, with its fields at the top; null when not open to the player", async () => {
+    const block = (lang: string, note: string) => ({ block: { lang, note, source: "" } });
+    expect(await run("place-view", block("bank", A), A)).toBeNull();
+    Object.assign(values, { bank: true, stash: true, stashes: [S], town: true, merchants: [M] });
+    const bank = (await run("place-view", block("bank", A), A)) as Record<string, unknown>;
+    expect(bank).toMatchObject({ id: "bank", label: "Bank", kind: "bank", purse: "5 gp", max: 4, myPurse: "1 gp", shop: null });
+    expect((bank.stored as { loc: unknown }).loc).toEqual({ kind: "bank", path: A });
+    expect(await run("place-view", block("stash", S), A)).toMatchObject({ kind: "stash", label: "Caravan", items: [] });
+    // Dara has no access to the caravan.
+    expect(await run("place-view", block("stash", S), D)).toBeNull();
+    const shop = (await run("place-view", block("merchant", M), A)) as { label: string; items: { name: string; price: string }[]; shop: { sell: unknown[] } };
+    expect(shop.label).toBe("Forge");
+    expect(shop.items.map((x) => [x.name, x.price])).toEqual([["Sword", "1 gp"], ["Potion", "5 sp"]]);
+    expect(shop.shop.sell).toHaveLength(2);
+    // Through @blocks, as elements read it (the DM's picked merchants).
+    const listed = (await run("@blocks", { lang: "merchant", from: "switch", key: "merchants", view: "place-view" }, A)) as { label: string }[];
+    expect(listed.map((x) => x.label)).toEqual(["Forge"]);
+  });
+});
+
 describe("shops", () => {
   const shops = () => k.settings.state.shops as Record<string, { stock: { name: string; qty: number; equipped?: boolean }[] }>;
   beforeEach(() => Object.assign(values, { town: true, merchants: [M] }));
@@ -195,5 +216,70 @@ describe("shops", () => {
     expect(data.shops[0].sell).toEqual(["2 sp 5 cp", "5 sp"]);
     expect(data.others.map((o) => o.name)).toEqual(["Dara"]);
     expect(data.money).toBe(true);
+  });
+});
+
+describe("code blocks as elements' data (@blocks)", () => {
+  it("reads a note's, the visible notes', or the DM's picks' blocks; players get only what they may see", async () => {
+    const files = {
+      "Players/Arek.md": "## Inventory\n```inventory\npurse: 3 gp\n```\n",
+      "Players/Dara.md": "```inventory\npurse: 9 gp\n```\n",
+      "Shops/Forge.md": "```shop\nname: Forge\n```\n",
+      "Secret/Den.md": "```shop\nname: Den\n```\n",
+    };
+    const t = kitHub(files, { values: { merchants: ["Secret/Den.md"] } });
+    await t.hub.rebuildIndex();
+    t.settings.vaultAccess = { Shops: true };
+    const A = "Players/Arek.md";
+    expect(await t.run("@blocks", { lang: "inventory", from: "note", note: A }, A)).toMatchObject({ purse: "3 gp", note: A, title: "Arek" });
+    // Another player's note: not theirs, not visible.
+    expect(await t.run("@blocks", { lang: "inventory", from: "note", note: "Players/Dara.md" }, A)).toBeNull();
+    expect(await t.run("@blocks", { lang: "inventory", from: "note", note: "Players/Dara.md" }, null)).toMatchObject({ purse: "9 gp" });
+    // Every note with a ```shop block that the player may see; the DM sees all.
+    expect(((await t.run("@blocks", { lang: "shop", from: "notes" }, A)) as { name: string }[]).map((x) => x.name)).toEqual(["Forge"]);
+    expect(((await t.run("@blocks", { lang: "shop", from: "notes" }, null)) as { name: string }[]).map((x) => x.name)).toEqual(["Den", "Forge"]);
+    expect(((await t.run("@blocks", { lang: "shop", from: "notes", folder: "Secret" }, null)) as { name: string }[]).map((x) => x.name)).toEqual(["Den"]);
+    // The notes the DM picked for a session switch: even hidden ones.
+    expect(((await t.run("@blocks", { lang: "shop", from: "switch", key: "merchants" }, A)) as { name: string }[]).map((x) => x.name)).toEqual(["Den"]);
+    // Read through an action.
+    const v = (await t.run("@blocks", { lang: "inventory", from: "note", note: A, view: "container-view" }, A)) as { title: string; purse: string };
+    expect(v.title).toBe("Inventory");
+    // The language in any case.
+    expect(await t.run("@blocks", { lang: "Inventory", from: "note", note: A }, A)).toMatchObject({ purse: "3 gp" });
+    // The inventory action reading a block: its fields at the top, no `me`.
+    const inv = (await t.run("inventory", { block: { lang: "inventory", note: A, source: "" } }, A)) as Record<string, unknown>;
+    expect(inv.me).toBeUndefined();
+    expect(Array.isArray(inv.items)).toBe(true);
+    expect("purse" in inv && "used" in inv && "equipment" in inv).toBe(true);
+  });
+
+  it("indexes code block languages: opening fences only, not the word after a closing one", async () => {
+    const t = kitHub({ "A.md": "```shop\nname: Forge\n```\nLe marchand\n```\nplain\n```\nRedevient utilisable\n~~~loot\nx: 1\n~~~\n" });
+    await t.hub.rebuildIndex();
+    expect(t.hub.blockLangs().map(([p, l]) => [p, [...l].sort()])).toEqual([["A.md", ["loot", "shop"]]]);
+  });
+
+  it("follows [[links]] to notes holding a code block (by #heading, by #name, or the note's first); players only to notes they may see", async () => {
+    const files = {
+      "Players/Arek.md": "```inventory\nitems:\n  - { ref: \"[[Gear#Sword]]\" }\n  - { ref: \"[[Gear#Shields]]\" }\n  - { ref: \"[[Secret]]\" }\n```\n",
+      "Gear.md": "```statblock\nname: Sword\nprice: 5 gp\n```\n## Shields\n```statblock\nname: Buckler\nprice: 2 gp\n```\n",
+      "Secret.md": "```statblock\nname: Hidden\n```\n",
+    };
+    const t = kitHub(files);
+    await t.hub.rebuildIndex();
+    t.settings.vaultAccess = { "Gear.md": true };
+    const A = "Players/Arek.md";
+    const items = (v: unknown) => (v as { items: { ref: unknown }[] }).items.map((x) => x.ref);
+    const dm = items(await t.run("@blocks", { lang: "inventory", from: "note", note: A }, null));
+    expect(dm).toEqual([
+      { name: "Sword", price: "5 gp", $link: "[[Gear#Sword]]" },
+      { name: "Buckler", price: "2 gp", $link: "[[Gear#Shields]]" },
+      { name: "Hidden", $link: "[[Secret]]" },
+    ]);
+    expect(items(await t.run("@blocks", { lang: "inventory", from: "note", note: A }, A))[2]).toBe("[[Secret]]");
+    expect(await t.run("@links", { links: ["[[Secret]]", "[[Gear#Sword]]"], note: A }, A)).toEqual({ "[[Gear#Sword]]": { name: "Sword", price: "5 gp" } });
+    // The vault's code block languages (that the player may see).
+    expect(await t.run("@langs", {}, null)).toEqual([{ lang: "statblock", notes: 2 }, { lang: "inventory", notes: 1 }]);
+    expect(await t.run("@langs", {}, A)).toEqual([{ lang: "inventory", notes: 1 }, { lang: "statblock", notes: 1 }]);
   });
 });

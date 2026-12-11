@@ -4,7 +4,10 @@
  * Uses only `h` and `ui` from `base` to make things, so tests can run it with a fake DOM.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { formatCss, pathKeys, tableColumns, type ElementAction, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { formatCss, langList, pathKeys, tableColumns, type DataSource, type ElementAction, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { findBlocks } from "../../vault/markdown";
+import { linksIn, withLinks } from "../../layout/links";
+import { parse as parseYaml } from "yaml";
 import { readStatblock, writeStatblock } from "../../layout/statblock";
 import { tabTables } from "../../vault/pieces";
 
@@ -35,6 +38,10 @@ export interface BaseCtx {
   onElement?(e: LayoutElement, node: HTMLElement): void;
   /** Elements' actions do nothing and "hidden at first" elements stay shown (the layout editor). */
   noActions?: boolean;
+  /** Drawing a code block of a note (a part with vaultBlocks, in Obsidian): the block. */
+  block?: { lang: string; note: string; source: string };
+  /** Which use of the part this is, when the tab holds the same (global) part more than once ("", "#2"…). */
+  instance?: string;
   [k: string]: unknown;
 }
 
@@ -86,6 +93,11 @@ interface Drawn {
   ui?: BaseCtx["ui"];
   /** Already a drop target of drag actions. */
   target?: boolean;
+  /**
+   * Where it is drawn: its part's use, then each global element around it (with its place). An
+   * action aims first at the targets drawn closest to it (the same use of a global element).
+   */
+  inst: string[];
 }
 const drawn = new Map<string, Drawn[]>();
 /** Ids that drag actions on screen can be dropped on (with how many actions want each). */
@@ -167,7 +179,8 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
 
   // ---------- data ----------
   let data: unknown = null;
-  const lang = part.block?.trim() || "statblock";
+  // In a note, a part drawing code blocks reads the block it draws.
+  const lang = base.block?.lang ?? (part.block?.trim() || "statblock");
   if (part.source === "block") {
     data = readStatblock(base.markdown, lang);
     if (!data) return done;
@@ -178,15 +191,20 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     } catch {
       throw new Error(`${part.name}: its action arguments are not valid JSON.`);
     }
-    data = await base.get(part.action, args);
+    // Drawing a code block: the action gets it too.
+    data = await base.get(part.action, base.block ? { ...(args as object), block: base.block } : args);
     if (data === null || data === undefined) return done;
   }
   const names = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
   // `tables`: the tab's markdown tables, rows keyed by header (a name of the data wins over it).
   const tables = /\|/.test(base.markdown ?? "") ? tabTables(base.markdown).map((t) => t.rows) : [];
-  const top: Scope = { tables, ...names, data, note: base.note, tab: base.tab, editable: base.editable };
+  const top: Scope = { tables, ...names, data, here: data, note: base.note, tab: base.tab, editable: base.editable, ...(base.block ? { block: base.block } : {}) };
 
   if (part.css?.trim()) ui.style(part.css);
+  /** This use of the part ("" unless the page says otherwise). */
+  const partInst = [`${part.id}${base.instance ?? ""}`];
+  /** What tells uses apart in remembered state (open tabs…): nothing for the first use of the part and outside global elements. */
+  const instKey = (inst: string[]) => [base.instance ?? "", ...inst.slice(1)].filter(Boolean).join("/");
 
   const partCtx = Object.assign(Object.create(base) as BaseCtx, { el, data });
   const run = async (code: string, ctx: object) => {
@@ -201,7 +219,7 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
   }
   top.part = api;
   if (part.id) {
-    const rec: Drawn = { node: el, item: undefined, value: data, api, ui };
+    const rec: Drawn = { node: el, item: undefined, value: data, api, ui, inst: partInst };
     cleanups.push(addDrawn(part.id, rec));
     if (wantDrop.has(part.id)) dropHere(part.id, rec);
   }
@@ -237,13 +255,34 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     [own, ...fill(e.style, scope, onError).split(/\s+/).filter(Boolean).map((w) => STYLES[w] ?? w)].filter(Boolean).join(" ");
 
   // ---------- elements ----------
-  async function draw(e: LayoutElement, parent: HTMLElement, scope: Scope, noTitle = false): Promise<void> {
+  const sourced = new Map<string, Promise<unknown>>();
+  async function draw(e: LayoutElement, parent: HTMLElement, scope: Scope, at: Place, noTitle = false): Promise<void> {
     if (!shown(e.when, scope, onError)) return;
-    const value = e.path ? evaluate(e.path, scope, onError) : undefined;
+    let value: unknown;
+    let from = scope;
+    if (e.source?.lang?.trim()) {
+      // Its own data: a code block (of this tab, the note or other notes); its path reads inside it.
+      const key = JSON.stringify(e.source);
+      if (!sourced.has(key)) sourced.set(key, readSource(e.source, base).catch((err: Error) => (onError(err), null)));
+      const got = await sourced.get(key);
+      if (got === null || got === undefined) return;
+      // (marked: its fields are not the part's statblock, so they are not written back there)
+      // Like a list's only entry: its data is `item` (what a drop on it targets), the outer entry `parent`.
+      from = { ...inside(scope, got), item: got, parent: scope.item, $sourced: true };
+      value = e.path ? evaluate(e.path, from, onError) : got;
+    } else value = e.path ? evaluate(e.path, scope, onError) : undefined;
+    // A leaf element with its own source: its texts read in it too.
+    if (from !== scope && !INHERIT.has(e.type) && e.type !== "list") scope = from;
     let node: HTMLElement;
-    const kids = async (into: HTMLElement, s = scope) => {
-      for (const c of e.children ?? []) await draw(c, into, s);
+    // A global element: a use of its own (the same one may be drawn elsewhere in the tab).
+    const inst = e.global ? [...at.inst, `${e.global}@${at.pos}`] : at.inst;
+    const sub = (i: number): Place => ({ inst, pos: `${at.pos}.${i}` });
+    // A container with a value passes it down: its elements read its fields by name (and `here`).
+    const inner = (e.path || from !== scope) && INHERIT.has(e.type) ? inside(from, value) : scope;
+    const kids = async (into: HTMLElement, s = inner) => {
+      for (const [i, c] of (e.children ?? []).entries()) await draw(c, into, s, sub(i));
     };
+    const ik = instKey(inst);
     const title = !noTitle && e.label ? fill(e.label, scope, onError) : "";
 
     switch (e.type) {
@@ -268,18 +307,18 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
       }
       case "tabs": {
         node = h("div", { class: classes(e, scope, "ph-group") });
-        const tabs = (e.children ?? []).filter((c) => shown(c.when, scope, onError));
-        const key = `tabs:${e.id}`;
+        const tabs = (e.children ?? []).filter((c) => shown(c.when, inner, onError));
+        const key = `tabs:${e.id}${ik ? `:${ik}` : ""}`;
         const body = h("div", { class: "ph-group" });
         const paint = async () => {
           let i = Number(base.store.get(key) ?? 0);
           if (!(i >= 0 && i < tabs.length)) i = 0;
           bar.replaceChildren();
           tabs.forEach((c, j) =>
-            bar.append(h("button", { class: j === i ? "on" : "", text: fill(c.label, scope, onError) || `Tab ${j + 1}`, onclick: () => (base.store.set(key, j), void paint()) })),
+            bar.append(h("button", { class: j === i ? "on" : "", text: fill(c.label, inner, onError) || `Tab ${j + 1}`, onclick: () => (base.store.set(key, j), void paint()) })),
           );
           body.replaceChildren();
-          if (tabs[i]) await draw(tabs[i], body, scope, true);
+          if (tabs[i]) await draw(tabs[i], body, inner, sub((e.children ?? []).indexOf(tabs[i])), true);
         };
         const bar = h("div", { class: "ph-tabs" });
         if (tabs.length > 1) node.append(bar);
@@ -289,7 +328,8 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
       }
       case "list":
         node = h("div", { class: classes(e, scope, "ph-group") }, title && h("div", { class: "ph-section-title", text: title }));
-        await drawList(e, node, scope, value);
+        // No value: the list lists what its parent passes down.
+        await drawList(e, node, from, e.path?.trim() || from !== scope ? value : scope.here, inst, sub);
         break;
       case "text": {
         const text = fill(e.label, scope, onError);
@@ -298,7 +338,7 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
         break;
       }
       case "field": {
-        const set = e.editable ? setter(e) : null;
+        const set = e.editable && !from.$sourced ? setter(e) : null;
         if (empty(value) && e.fallback === undefined && !set) return;
         node = h("div", { class: classes(e, scope, `ph-prop ph-prop-${e.display || "inline"}`), style: formatCss(e.format) || undefined });
         const label = e.display === "value" ? "" : fill(e.label, scope, onError);
@@ -358,18 +398,20 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     }
     parent.append(node);
     if (node.setAttribute) node.setAttribute("data-ph-el", e.id);
-    const rec: Drawn = { node, item: scope.item, parent: scope.parent, value, api, ui };
+    const rec: Drawn = { node, item: from.item, parent: from.parent, value, api, ui, inst };
     cleanups.push(addDrawn(e.id, rec));
     if (wantDrop.has(e.id)) dropHere(e.id, rec);
-    const wasHidden = hiddenBy.get(stateKey(e.id, scope.item)) ?? hiddenBy.get(stateKey(e.id));
+    const wasHidden = hiddenBy.get(stateKey(e.id, inst, scope.item)) ?? hiddenBy.get(stateKey(e.id, inst));
     if (base.noActions) {
       if (e.startHidden) node.className += " ph-start-hidden";
     } else if (wasHidden ?? !!e.startHidden) setHidden(node, true);
     base.onElement?.(e, node);
-    if (e.actions?.length && !base.noActions) attach(e, rec, scope);
+    // (its own actions and script see its data as `item` too)
+    const own = from === scope ? scope : { ...scope, item: from.item, parent: from.parent, $sourced: true };
+    if (e.actions?.length && !base.noActions) attach(e, rec, own);
     if (e.script?.trim()) {
       try {
-        await run(e.script, elementCtx(e, rec, scope));
+        await run(e.script, elementCtx(e, rec, own));
       } catch (err) {
         errors.add(`${e.label || e.type}: ${(err as Error).message}`);
         console.error(err);
@@ -380,7 +422,7 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
   /** What an element's script (and its actions' scripts) get as `ctx`. */
   function elementCtx(e: LayoutElement, rec: Drawn, scope: Scope): Record<string, unknown> {
     const { node, value } = rec;
-    const set = setter(e);
+    const set = scope.$sourced || e.source ? null : setter(e);
     return Object.assign(Object.create(partCtx) as Record<string, unknown>, {
       el: node,
       value,
@@ -402,27 +444,38 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     });
   }
 
-  /** The key of what an action showed or hid: per list entry when the target is drawn in it. */
-  function stateKey(id: string, item?: unknown): string {
-    return `${base.note}|${id}|${item === undefined ? "" : keyOf(item)}`;
+  /** The key of what an action showed or hid: per use (of a global element) and per list entry when the target is drawn in it. */
+  function stateKey(id: string, inst: string[], item?: unknown): string {
+    return `${base.note}|${instKey(inst)}|${id}|${item === undefined ? "" : keyOf(item)}`;
   }
 
-  /** The nodes an action acts on: those of the same list entry when there are, else all. */
-  function targetsOf(id: string, item: unknown): { nodes: HTMLElement[]; local: boolean } {
-    const all = drawn.get(id) ?? [];
+  /**
+   * What an action acts on: those drawn closest to it (the same use of a global element),
+   * and among them those of the same list entry when there are.
+   */
+  function targetsOf(id: string, item: unknown, inst: string[]): { recs: Drawn[]; local: boolean } {
+    let all = drawn.get(id) ?? [];
+    const near = (d: Drawn) => {
+      let n = 0;
+      while (n < d.inst.length && n < inst.length && d.inst[n] === inst[n]) n++;
+      return n;
+    };
+    const best = Math.max(0, ...all.map(near));
+    all = all.filter((d) => near(d) === best);
     const own = item === undefined ? [] : all.filter((d) => d.item === item);
-    return own.length ? { nodes: own.map((d) => d.node), local: true } : { nodes: all.map((d) => d.node), local: false };
+    return own.length ? { recs: own, local: true } : { recs: all, local: false };
   }
 
   /** Does one action: its effect, then its script (`extra`: what a drag was dropped on). */
   async function fire(a: ElementAction, ev: Event | null, e: LayoutElement, rec: Drawn, scope: Scope, extra: Scope = {}) {
     const { node, value } = rec;
     const at: Scope = { ...scope, value, ...extra };
-    const { nodes, local } = a.target ? targetsOf(a.target, scope.item) : { nodes: [] as HTMLElement[], local: false };
+    const { recs, local } = a.target ? targetsOf(a.target, scope.item, rec.inst) : { recs: [] as Drawn[], local: false };
+    const nodes = recs.map((d) => d.node);
     const hide = (on: boolean) => {
       if (!a.target) return;
       nodes.forEach((n) => setHidden(n, on));
-      hiddenBy.set(stateKey(a.target, local ? scope.item : undefined), on);
+      for (const k of new Set(recs.map((d) => stateKey(a.target!, d.inst, local ? scope.item : undefined)))) hiddenBy.set(k, on);
     };
     try {
       switch (a.effect) {
@@ -567,10 +620,11 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
   }
 
   /** A list's entries (with tabs when they have tabsBy), drawn again when another tab is chosen. */
-  async function drawList(e: LayoutElement, node: HTMLElement, scope: Scope, value: unknown) {
+  async function drawList(e: LayoutElement, node: HTMLElement, scope: Scope, value: unknown, inst: string[], sub: (i: number) => Place) {
     const list = Array.isArray(value) ? value : value === undefined || value === null ? [] : [value];
     // `index` is the entry's place in the whole list (filtered or not).
-    const at = (item: unknown, index: number): Scope => ({ ...scope, item, parent: scope.item, index });
+    // An entry: its fields by name (and `here`), as `item`; the outer entry is `parent`.
+    const at = (item: unknown, index: number): Scope => ({ ...inside(scope, item), item, parent: scope.item, index });
     let entries = list.map((x, i) => ({ x, i }));
     if (e.filter?.trim()) entries = entries.filter(({ x, i }) => !!evaluate(e.filter, at(x, i), onError));
     const tabOf = (x: unknown, i: number) => (e.tabsBy?.trim() ? show(evaluate(e.tabsBy, at(x, i), onError)) : "");
@@ -578,7 +632,8 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     const order = e.tabOrder?.trim() ? evaluate(e.tabOrder, scope, onError) : null;
     const names = Array.isArray(order) ? order.map(show).filter((n) => found.includes(n)).concat(found.filter((n) => !order.map(show).includes(n))) : found;
     const tabs: (string | null)[] = names.length > 1 ? (e.tabAll !== false ? [null, ...names] : names) : [];
-    const key = `list:${e.id}:${keyOf(scope.item)}`;
+    const ik = instKey(inst);
+    const key = `list:${e.id}:${keyOf(scope.item)}${ik ? `:${ik}` : ""}`;
     const body = h("div", { class: "ph-group" });
     node.append(body);
 
@@ -604,7 +659,7 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
       for (const { x, i } of shownEntries) {
         const cell = h(mode === "lines" ? "li" : "div", { class: "ph-entry" });
         box.append(cell);
-        for (const c of e.children ?? []) await draw(c, cell, at(x, i));
+        for (const [j, c] of (e.children ?? []).entries()) await draw(c, cell, at(x, i), sub(j));
       }
     };
     await paint();
@@ -629,9 +684,57 @@ export async function renderPart(part: PartPayload, el: HTMLElement, base: BaseC
     );
   }
 
-  for (const e of part.elements ?? []) await draw(e, el, top);
+  for (const [i, e] of (part.elements ?? []).entries()) await draw(e, el, top, { inst: partInst, pos: String(i) });
   if (errors.size) el.append(h("details", { class: "ph-part-errors" }, h("summary", { text: `${errors.size} problem(s) in ${part.name}` }), ...[...errors].map((m) => h("div", { text: m }))));
   return done;
+}
+
+/** Containers whose value is passed down to their elements. */
+/**
+ * What an element's data source gives (see DataSource): a code block of the drawn tab (read here;
+ * the code block drawn in a note, when it is of its languages), or of notes (the built-in "@blocks"
+ * call, which checks what the player may read). In the YAML, [[links]] to notes holding a code
+ * block bring that block's fields (the built-in "@links" call).
+ */
+export async function readSource(src: DataSource, base: Pick<BaseCtx, "markdown" | "note" | "get" | "block">): Promise<unknown> {
+  const langs = langList(src.lang).map((l) => l.toLowerCase());
+  const view = src.view?.trim();
+  const from = src.from ?? "tab";
+  if (!langs.length) return null;
+  if (from !== "tab") return base.get("@blocks", { lang: src.lang, from, note: base.note, key: src.key, folder: src.folder, view });
+  // (languages in any case: Inventory finds ```inventory)
+  const drawn = base.block && langs.includes(base.block.lang.toLowerCase()) ? base.block : null;
+  const b = drawn ? { lang: drawn.lang, body: drawn.source } : findBlocks(base.markdown ?? "").find((x) => langs.includes(x.lang.toLowerCase()));
+  if (!b) return null;
+  if (view) return base.get(view, { block: { lang: b.lang, note: base.note, source: b.body } });
+  let v: unknown;
+  try {
+    v = parseYaml(b.body) ?? null;
+  } catch {
+    return null;
+  }
+  const links = [...linksIn(v)];
+  if (!links.length) return v;
+  const got = await Promise.resolve(base.get("@links", { links, note: base.note })).catch(() => null);
+  return got && typeof got === "object" ? withLinks(v, got as Record<string, unknown>) : v;
+}
+
+const INHERIT = new Set(["group", "row", "grid", "collapse", "tabs"]);
+/** Names a value passed down never hides. */
+const KEPT = ["part", "item", "parent", "index", "data", "note", "tab", "editable", "tables", "block"];
+
+/** The scope inside an element passing `value` down: its fields by name, and `here`. */
+function inside(scope: Scope, value: unknown): Scope {
+  const fields = value && typeof value === "object" && !Array.isArray(value) ? (value as Scope) : {};
+  const out: Scope = { ...scope, ...fields, here: value };
+  for (const k of KEPT) if (k in scope) out[k] = scope[k];
+  return out;
+}
+
+/** Where an element is drawn: the uses around it (see Drawn.inst), and its place in the part (indexes). */
+interface Place {
+  inst: string[];
+  pos: string;
 }
 
 const gridStyle = (n?: number) => (n && n > 0 ? `grid-template-columns:repeat(${n},minmax(0,1fr))` : "grid-template-columns:repeat(auto-fill,minmax(140px,1fr))");

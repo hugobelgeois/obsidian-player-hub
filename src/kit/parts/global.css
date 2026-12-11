@@ -7,3 +7,5 @@
 .ph-type-icon svg { width: 16px; height: 16px; }
 .ph-summary { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9em; color: var(--text-accent); }
 .ph-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ph-struck { text-decoration: line-through; }
+.ph-line-cap { white-space: nowrap; }

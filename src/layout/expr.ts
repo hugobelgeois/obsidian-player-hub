@@ -50,6 +50,8 @@ export function show(v: unknown): string {
   if (Array.isArray(v)) return v.map(show).filter((x) => x !== "").join(", ");
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
+    // A [[link]] that brought its block's fields: shown as the link.
+    if (typeof o.$link === "string") return o.$link;
     if ("name" in o) return show(o.name) + ("desc" in o ? `: ${show(o.desc)}` : "");
     return JSON.stringify(v);
   }

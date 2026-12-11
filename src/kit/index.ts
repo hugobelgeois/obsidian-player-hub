@@ -39,9 +39,12 @@ import A_GRANT from "./actions/grant.ts?script";
 import A_RESTOCK from "./actions/restock.ts?script";
 import A_SHEET from "./actions/sheet.ts?script";
 
-import B_CONTAINER from "./blocks/container.ts?script";
-import B_MERCHANT from "./blocks/merchant.ts?script";
-import B_LOOT from "./blocks/loot.ts?script";
+import A_CONTAINER_VIEW from "./actions/container-view.ts?script";
+import A_MERCHANT_VIEW from "./actions/merchant-view.ts?script";
+import A_LOOT_VIEW from "./actions/loot-view.ts?script";
+import A_SHOP_OPEN from "./actions/shop-open.ts?script";
+import A_LOOT_ROLL from "./actions/loot-roll.ts?script";
+import A_PLACE_VIEW from "./actions/place-view.ts?script";
 
 
 /** A starter: its id is also the `origin` of the scripts made from it. */
@@ -56,7 +59,7 @@ export const LIB_STARTERS: Starter[] = [
   s("access", "access", "What a player may change, and helpers the actions share.", ACCESS),
   s("equip", "equip", "Equipment types of items, line values, and character sheet fields from equipped items.", EQUIP),
   s("shops", "shops", "Merchants' stock and purse during the session, haggle results.", SHOPS),
-  s("ui", "ui", "Small helpers for block views.", UI),
+  s("ui", "ui", "Running an action as the DM from Obsidian, with its message as a notice.", UI),
   s("ruleset", "ruleset", "Checks the rules of the config and fills in their defaults.", RULESET),
   s("expr", "expr", "Dice and arithmetic expressions (\"2d6 + 3\", stats as variables).", EXPR),
   s("money", "money", "Coins: parsing \"2 gp 5 sp\", values, change, purses.", MONEY),
@@ -85,13 +88,16 @@ export const ACTION_STARTERS: Starter[] = [
   s("grant", "grant", "The DM gives loot to a character.", A_GRANT),
   s("restock", "restock", "The DM rolls a merchant's stock again.", A_RESTOCK),
   s("sheet", "sheet", "Keeps the sheet fields computed from equipped items up to date.", A_SHEET),
+  s("container-view", "container-view", "What the inventory, bank and stash block part shows in notes.", A_CONTAINER_VIEW),
+  s("merchant-view", "merchant-view", "What the merchant block part shows in notes.", A_MERCHANT_VIEW),
+  s("loot-view", "loot-view", "What the loot table block part shows in notes.", A_LOOT_VIEW),
+  s("shop-open", "shop-open", "The DM opens or closes a merchant (the merchant block's button).", A_SHOP_OPEN),
+  s("loot-roll", "loot-roll", "The DM rolls a loot table for the active players, then distributes (the loot block's button).", A_LOOT_ROLL),
+  s("place-view", "place-view", "A bank, stash or merchant block as the player's open place (read through by elements of the Bank, stashes and shops part).", A_PLACE_VIEW),
 ];
 
-export const BLOCK_STARTERS: Starter[] = [
-  s("container", "inventory, bank, stash", "Inventory, bank and stash blocks: purse, capacity and items.", B_CONTAINER),
-  s("merchant", "merchant", "Merchant blocks: stock and prices; opens and restocks the shop.", B_MERCHANT),
-  s("loot", "loot", "Loot tables: chances, and rolling for the active players.", B_LOOT),
-];
+/** Block views (scripts drawing code blocks in notes): the kit has none any more; global elements draw its blocks (kit/layouts.ts, kitBlockElements). */
+export const BLOCK_STARTERS: Starter[] = [];
 
 const toDef = (st: Starter): ScriptDef => ({ id: st.id, name: st.name, desc: st.desc, code: st.code, origin: st.id });
 

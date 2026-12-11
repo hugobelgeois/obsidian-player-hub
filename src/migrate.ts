@@ -9,16 +9,18 @@ import { kitIds, kitScripts } from "./kit";
 
 /** Settings saved before `kitOffered`: they had every script of the kit but these. */
 const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link");
-import { DROP, examplePart, itemDrags, KIT_GLOBAL_CSS, type ItemFrom } from "./kit/layouts";
-import { allElements, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
+import { DROP, examplePart, itemDrags, KIT_GLOBAL_CSS, kitBlockParts, type ItemFrom } from "./kit/layouts";
+import { allElements, langList, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
 import { defaultSettings, LAYOUTS_VERSION, type HubSettings } from "./settings";
-import { linkGlobalParts, makeGlobal } from "./layout/globals";
+import { elementLists, linkGlobalElements, partAsElement, type OldGlobalPart } from "./layout/globals";
 
 type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
 const ALL_MODULES: ModuleId[] = ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"];
 
 /** What older versions saved besides the current settings. */
 interface Legacy {
+  /** Layouts v4 and before: parts shared by tabs (now global elements). */
+  globalParts?: OldGlobalPart[];
   /** Layouts shared by the tabs (rules named them by id). */
   layouts?: { id: string; name?: string; parts?: OldPart[] }[];
   rules?: Record<string, unknown> & { pages?: { type: string; headings: string[] }[] };
@@ -285,8 +287,8 @@ export function upgradeDrags(parts: LayoutPart[]) {
  * the same DM switches), where the first of them was; made global. Drags aiming at their drop
  * places aim at the new ones; the new part's items drag onto the bag the old ones dragged onto.
  */
-export function upgradePlaces(layout: TabLayout, globals: LayoutPart[]) {
-  const old = layout.parts.filter((p) => OLD_PLACE_PARTS.includes(p.origin ?? "") && !p.global);
+export function upgradePlaces(layout: TabLayout, globals: OldGlobalPart[]) {
+  const old = layout.parts.filter((p: OldGlobalPart) => OLD_PLACE_PARTS.includes(p.origin ?? "") && !p.global);
   if (!old.length) return;
   const placeIds = new Map<string, string>();
   const bag = new Set<string>();
@@ -305,13 +307,64 @@ export function upgradePlaces(layout: TabLayout, globals: LayoutPart[]) {
   layout.parts.splice(0, layout.parts.length, ...rest);
   for (const p of layout.parts) for (const e of allElements(p.elements)) for (const a of e.actions ?? []) if (a.dropOn) a.dropOn = [...new Set(a.dropOn.map((id) => placeIds.get(id) ?? id))];
   part.name = "Bank, stashes and shops";
-  makeGlobal(part, globals);
+  (part as OldGlobalPart).global = part.id;
+  globals.push(part);
 }
 
-export function upgradeLayouts(out: HubSettings, from: number) {
+/** The kit's block view scripts, which its global block parts replace (layouts v4). */
+export const OLD_BLOCK_VIEWS = ["container", "merchant", "loot"];
+
+/** Adds the kit's global parts drawing code blocks, unless a global part already draws those languages. */
+export function addBlockParts(globals: OldGlobalPart[]) {
+  for (const p of kitBlockParts()) {
+    const taken = new Set(globals.flatMap((g) => langList(g.vaultBlocks)));
+    if (globals.some((g) => g.global === p.global) || langList(p.vaultBlocks).some((l) => taken.has(l))) continue;
+    globals.push(p);
+  }
+}
+
+/** Tabs holding an older global part get the global object itself (unknown ones become local). */
+function linkOldParts(layouts: TabLayout[], globals: OldGlobalPart[]) {
+  for (const l of layouts)
+    l.parts.forEach((p: OldGlobalPart, i) => {
+      if (!p.global) return;
+      const g = globals.find((x) => x.global === p.global);
+      if (g) l.parts[i] = g;
+      else delete p.global;
+    });
+}
+
+/**
+ * 5: parts are never global. Each global part becomes a global element (a group of its elements);
+ * each tab holding it gets a part of its own (its data, setup and CSS) holding that element. One
+ * drawing code blocks in notes reads the block drawn; its CSS goes to the global CSS.
+ */
+export function upgradeGlobalParts(out: HubSettings, tabLayouts: TabLayout[], globals: OldGlobalPart[]) {
+  const taken = new Set(out.globalElements.map((e) => e.global));
+  for (const g of globals) {
+    let id = g.vaultBlocks?.trim() ? g.global || g.id : `${g.id}-el`;
+    while (taken.has(id)) id = `${id}-${newId().slice(0, 3)}`;
+    taken.add(id);
+    const e = partAsElement(g, id);
+    let first = true;
+    for (const l of tabLayouts)
+      l.parts.forEach((p, i) => {
+        if (p !== g) return;
+        const { global: _, vaultBlocks: __, elements: ___, ...rest } = g;
+        l.parts[i] = { ...structuredClone(rest), id: first ? g.id : newId(), elements: [e] };
+        first = false;
+      });
+    if (g.vaultBlocks?.trim() && g.css?.trim() && !out.globalCss.includes(g.css.trim())) out.globalCss = `${out.globalCss.trim()}\n${g.css.trim()}`.trim();
+    out.globalElements.push(e);
+  }
+  globals.length = 0;
+}
+
+export function upgradeLayouts(out: HubSettings, from: number, globals: OldGlobalPart[] = []) {
   if (from >= LAYOUTS_VERSION) return;
-  // Every tab's layout, and the global parts (the same objects when tabs hold them).
-  const layouts: TabLayout[] = [...out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : []))), { parts: out.globalParts }];
+  // Every tab's layout, and the older global parts (the same objects when tabs hold them).
+  const tabLayouts = out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : [])));
+  const layouts: TabLayout[] = [...tabLayouts, { parts: globals }];
   let usesKit = false;
   // 1: taps and the global CSS.
   for (const l of from < 1 ? layouts : [])
@@ -332,7 +385,11 @@ export function upgradeLayouts(out: HubSettings, from: number) {
   // 2: drags.
   if (from < 2) for (const l of layouts) upgradeDrags(l.parts);
   // 3: places in one part (tabs' layouts only: not the global parts list).
-  if (from < 3) for (const l of layouts.slice(0, -1)) upgradePlaces(l, out.globalParts);
+  if (from < 3) for (const l of layouts.slice(0, -1)) upgradePlaces(l, globals);
+  // 4: the kit's code blocks are drawn by global parts (its block view scripts go: see loadSettings).
+  if (from < 4) addBlockParts(globals);
+  // 5: global parts became global elements.
+  if (from < 5) upgradeGlobalParts(out, tabLayouts, globals);
   if (usesKit && !out.globalCss.includes("ph-itembtn")) out.globalCss = out.globalCss.trim() ? `${KIT_GLOBAL_CSS}\n${out.globalCss}` : KIT_GLOBAL_CSS;
 }
 
@@ -368,15 +425,23 @@ export function loadSettings(saved: unknown): HubSettings {
       else delete r.layout;
     }
 
-  // Tabs holding a global part get the global object itself.
-  out.globalParts = (s.globalParts ?? []).filter((p) => p && p.global);
-  linkGlobalParts(out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : []))), out.globalParts);
-  upgradeLayouts(out, s.layoutsVersion ?? 0);
+  // Tabs holding an older global part get the global object itself (it becomes a global element below).
+  const globalParts = (s.globalParts ?? []).filter((p) => p && p.global);
+  const tabLayouts = out.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : [])));
+  linkOldParts(tabLayouts, globalParts);
+  // And places holding a global element (global ones inside global ones too).
+  out.globalElements = (s.globalElements ?? []).filter((e) => e && e.global);
+  linkGlobalElements([out.globalElements, ...elementLists([...tabLayouts, { parts: globalParts }])], out.globalElements);
+  upgradeLayouts(out, s.layoutsVersion ?? 0, globalParts);
+  // (Settings saved by a newer version that still had global parts: none are left.)
+  if (globalParts.length) upgradeGlobalParts(out, tabLayouts, globalParts);
   out.layoutsVersion = LAYOUTS_VERSION;
 
   if (s.scripts) {
     // This version.
     out.scripts = { libs: s.scripts.libs ?? [], actions: s.scripts.actions ?? [], blocks: s.scripts.blocks ?? [] };
+    // Layouts v4: the kit's block views became global parts (Settings → Parts); custom ones stay.
+    if ((s.layoutsVersion ?? 0) < 4) out.scripts.blocks = out.scripts.blocks.filter((b) => !OLD_BLOCK_VIEWS.includes(b.origin ?? ""));
     // Scripts the kit gained since these settings were saved are added, once (deleting one keeps it gone).
     const offered = new Set(s.kitOffered ?? KIT_BEFORE_OFFERED);
     const kit = kitScripts();

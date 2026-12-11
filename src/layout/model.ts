@@ -92,13 +92,36 @@ export type ElementType =
  * part's data: a statblock field by its name ("hp", "stats[0]"), `data` (the whole source), and in a
  * list `item` (the entry), `parent` (the entry of the list around it) and `index`.
  */
+/**
+ * Code blocks an element reads (its value; containers pass it down, lists list it):
+ * - tab (default): the first ```lang block of the drawn tab;
+ * - note: the first one in the whole note;
+ * - notes: one per note holding one (that players may see), optionally under `folder`: a list;
+ * - switch: those of the notes the DM picked for a session switch (`key`): a list.
+ * Each is the block's YAML, or what the action `view` returns for it (given `{ block: { lang, note, source } }`).
+ * A value of the YAML that is a [[link]] to a note holding a code block (the note's, the
+ * #heading's, or the block whose `name` is the #part) becomes that block's fields, with
+ * `$link` (the link as written: shown as the link). Followed once (not the linked block's links).
+ * Entries of lists get `note` (the note's path) and `title` (its name) when they don't have them.
+ */
+export interface DataSource {
+  /** The block's language; several, comma-separated: the first block of any of them (and a code block drawn in a note, when it is one of them). */
+  lang: string;
+  from?: "tab" | "note" | "notes" | "switch";
+  key?: string;
+  folder?: string;
+  view?: string;
+}
+
 export interface LayoutElement {
   id: string;
   type: ElementType;
   /** Title (group, collapse, a tab of tabs), label (field, button), or text with {expressions} (text). */
   label?: string;
-  /** Expression of the element's value. */
+  /** Expression of the element's value (read in what its parent passes down; with `source`, in the source's data). */
   path?: string;
+  /** Where its data comes from instead of its parent: a code block of this tab, of the note, or of other notes. */
+  source?: DataSource;
   children?: LayoutElement[];
   /** Shown only when this expression is true. */
   when?: string;
@@ -155,6 +178,16 @@ export interface LayoutElement {
   actions?: ElementAction[];
   /** Hidden until an action shows it. */
   startHidden?: boolean;
+  /** A global element (Settings → Parts): its id there. Linked: layouts hold the same object (see globals.ts). */
+  global?: string;
+  /** A global element's name in Settings → Parts. */
+  globalName?: string;
+  /**
+   * A global element that draws code blocks in notes (Obsidian's reading view): their languages,
+   * comma-separated ("inventory, bank, stash"). Drawn there as on the phone; a data source of
+   * those languages reads the block drawn.
+   */
+  vaultBlocks?: string;
 }
 
 export type TriggerKind = "tap" | "double" | "hold" | "hover" | "swipe-left" | "swipe-right" | "drag";
@@ -232,8 +265,19 @@ export interface LayoutPart {
   elements: LayoutElement[];
   /** What it is a copy of (an example): "Reset" uses it. */
   origin?: string;
-  /** A global part (Settings → Parts): its id there. Linked: tabs hold the same object (see globals.ts). */
-  global?: string;
+}
+
+/** Languages written comma-separated ("inventory, bank, stash"). */
+export function langList(text: string | undefined): string[] {
+  return (text ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+/** The code block languages a global element draws in notes. */
+export function elementLangs(e: LayoutElement): string[] {
+  return langList(e.vaultBlocks);
 }
 
 /** What a tab shows on the phone, top to bottom. */
@@ -289,20 +333,23 @@ export function cloneElement(e: LayoutElement): LayoutElement {
   return c;
 }
 
-/** A copy with new ids, not linked to a global part. */
+/** A copy with new ids (its elements not linked to global elements). */
 export function clonePart(p: LayoutPart): LayoutPart {
   const ids = new Map<string, string>([[p.id, newId()]]);
   const elements = p.elements.map((e) => copyElement(e, ids));
   retarget(elements, ids);
-  const c: LayoutPart = { ...structuredClone(p), id: ids.get(p.id)!, elements };
-  delete c.global;
-  return c;
+  return { ...structuredClone(p), id: ids.get(p.id)!, elements };
 }
 
+/** Copies are local: not linked to a global element (the same ids can't be twice in a tab). */
 function copyElement(e: LayoutElement, ids: Map<string, string>): LayoutElement {
   const id = newId();
   ids.set(e.id, id);
-  return { ...structuredClone(e), id, children: e.children?.map((c) => copyElement(c, ids)) };
+  const c: LayoutElement = { ...structuredClone(e), id, children: e.children?.map((x) => copyElement(x, ids)) };
+  delete c.global;
+  delete c.globalName;
+  delete c.vaultBlocks;
+  return c;
 }
 
 function retarget(list: LayoutElement[], ids: Map<string, string>) {

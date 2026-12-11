@@ -8,6 +8,8 @@
     editable: boolean;
     html: string;
     css: string;
+    /** Which use of the part this is when the tab holds it more than once ("", "#2"…). */
+    instance?: string;
   }
 
 </script>
@@ -127,7 +129,8 @@
       editable: c.editable,
       h,
       ui: made.ui,
-      store: partStore(c.part.id, path),
+      store: partStore(c.part.id + (c.instance ?? ""), path),
+      instance: c.instance ?? "",
       async get(name: string, args?: unknown) {
         usedGet = true;
         const r = await get(String(name), args);

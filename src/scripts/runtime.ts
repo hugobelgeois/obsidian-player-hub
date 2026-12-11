@@ -6,6 +6,8 @@ import type { Hub } from "../hub";
 import { iconSvg } from "../render/icon";
 import { renderMarkdownToHtml, type LinkResolver } from "../render/html";
 import { findSection } from "../vault/markdown";
+import { langList } from "../layout/model";
+import { linkedBlock, linksIn, linkTarget, withLinks } from "../layout/links";
 import { ScriptError, type BlockInfo, type HubApi, type ScriptDef, type SwitchDef } from "./api";
 
 /** Modules every script can `require` besides the libraries of the settings. */
@@ -29,6 +31,22 @@ export interface CallResult {
 }
 
 const NO_FILES = () => "";
+
+/** The built-in call reading code blocks of notes (elements' data sources). */
+export const BLOCKS_ACTION = "@blocks";
+/** The built-in calls following [[links]] in code block data, and listing the vault's code block languages. */
+export const LINKS_ACTION = "@links";
+export const LANGS_ACTION = "@langs";
+interface BlocksArgs {
+  lang: string;
+  /** At most this many blocks (notes, switch). */
+  limit?: number;
+  from?: "note" | "notes" | "switch";
+  note?: string;
+  key?: string;
+  folder?: string;
+  view?: string;
+}
 const NO_LINKS: LinkResolver = () => null;
 
 /** Loads and runs the scripts of the settings. */
@@ -131,6 +149,13 @@ export class Scripts {
       const outer = this.current;
       this.current = state;
       try {
+        if (name === BLOCKS_ACTION || name === LINKS_ACTION || name === LANGS_ACTION) {
+          const a = (args ?? {}) as BlocksArgs & { links?: string[]; from?: string };
+          const result =
+            name === BLOCKS_ACTION ? await this.blocks(a, player) : name === LANGS_ACTION ? this.langs(player) : await this.links((a.links ?? []).map(String), String(a.note ?? ""), player);
+          if (player !== null) for (const p of state.reads) this.watched.add(p);
+          return { result, reads: [...state.reads], writes: [...state.writes] };
+        }
         await this.loadFiles();
         this.checkVersion();
         const d = this.defs("actions").find((x) => x.name === name);
@@ -152,6 +177,71 @@ export class Scripts {
     const p = this.queue.then(go);
     this.queue = p.catch(() => undefined);
     return p;
+  }
+
+  /**
+   * The built-in "@blocks" call (elements' data sources, see DataSource in layout/model.ts): the
+   * ```lang code blocks of a note, of the notes holding one, or of the notes the DM picked for a
+   * session switch. A player gets only their own note, notes they may see, and the DM's picks.
+   */
+  private async blocks(a: BlocksArgs, player: string | null): Promise<unknown> {
+    const langs = langList(String(a?.lang ?? "")).map((l) => l.toLowerCase());
+    if (!langs.length) throw new ScriptError("A data source needs a code block language.", 400);
+    const from = a.from ?? "note";
+    const may = (p: string) => player === null || p === player || this.hub.isVisible(p);
+    let paths: string[];
+    if (from === "note") paths = a.note && may(a.note) ? [a.note] : [];
+    else if (from === "switch") {
+      const v = this.api.values[String(a.key ?? "").trim()];
+      paths = Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? [v] : [];
+    } else {
+      const folder = normalizePath(a.folder?.trim() || "/").replace(/^\/$/, "");
+      paths = [...new Set(langs.flatMap((l) => this.hub.notesWith(l)))].sort().filter((p) => may(p) && (!folder || p.startsWith(folder + "/")));
+    }
+    const out: unknown[] = [];
+    for (const path of paths) {
+      const f = this.hub.app.vault.getAbstractFileByPath(path);
+      if (!(f instanceof TFile)) continue;
+      this.track("reads", f.path);
+      const text = await this.hub.app.vault.cachedRead(f);
+      for (const b of markdown.findBlocks(text).filter((x) => langs.includes(x.lang.toLowerCase()))) {
+        const block = { lang: b.lang, note: f.path, source: b.body };
+        let v: unknown = a.view?.trim() ? (await this.call(a.view.trim(), { block }, player)).result : (yaml.parseLooseYaml(b.body) ?? null);
+        // The block's YAML: its [[links]] to notes holding a code block bring that block's fields.
+        if (!a.view?.trim()) v = withLinks(v, await this.links([...linksIn(v)], f.path, player));
+        if (v && typeof v === "object" && !Array.isArray(v)) v = { note: f.path, title: f.basename, ...(v as object) };
+        if (v !== null && v !== undefined) out.push(v);
+        if (from === "note") return v ?? null;
+        if (a.limit && out.length >= a.limit) return out;
+      }
+    }
+    return from === "note" ? null : out;
+  }
+
+  /**
+   * The built-in "@links" call (and links in "@blocks"): for each [[link]], the fields of the code
+   * block it points to (see layout/links.ts), or null. A player follows links only to notes they may see.
+   */
+  private async links(links: string[], from: string, player: string | null): Promise<Record<string, unknown>> {
+    const out: Record<string, unknown> = {};
+    for (const l of links) {
+      const { file, part } = linkTarget(l);
+      const dest = file ? this.hub.app.metadataCache.getFirstLinkpathDest(file, from) : this.hub.app.vault.getAbstractFileByPath(from);
+      if (!(dest instanceof TFile) || dest.extension !== "md") continue;
+      if (player !== null && dest.path !== player && !this.hub.isVisible(dest.path)) continue;
+      this.track("reads", dest.path);
+      const v = linkedBlock(await this.hub.app.vault.cachedRead(dest), part, (t) => yaml.parseLooseYaml(t));
+      if (v && typeof v === "object" && !Array.isArray(v)) out[l] = v;
+    }
+    return out;
+  }
+
+  /** The built-in "@langs" call: the code block languages of the vault's notes (that the player may see), with how many notes hold each. */
+  private langs(player: string | null): { lang: string; notes: number }[] {
+    const count = new Map<string, number>();
+    for (const [path, langs] of this.hub.blockLangs())
+      if (player === null || path === player || this.hub.isVisible(path)) for (const l of langs) count.set(l, (count.get(l) ?? 0) + 1);
+    return [...count].map(([lang, notes]) => ({ lang, notes })).sort((a, b) => b.notes - a.notes || a.lang.localeCompare(b.lang));
   }
 
   /** After a note changed: each action's `onModify(path)`, if it has one. */

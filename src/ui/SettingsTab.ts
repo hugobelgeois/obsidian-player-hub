@@ -2,8 +2,8 @@ import { Notice, PluginSettingTab, Setting, TFile, TFolder, normalizePath, setIc
 import { IconSuggestModal } from "./IconSuggestModal";
 import type { Pages } from "../pages/registry";
 import { newTemplate, type PageTemplate, type TabLayout, type TabRule } from "../settings";
-import { newId, type LayoutPart } from "../layout/model";
-import { localCopy } from "../layout/globals";
+import { elementLangs, newElement, newId, newPart, type LayoutElement, type LayoutPart } from "../layout/model";
+import { elementLists, globalElementName, holdsElement, unlinkElement } from "../layout/globals";
 import { LayoutEditor } from "./LayoutEditor";
 import { matchRule } from "../pages/tabs";
 import { normHeading } from "../vault/markdown";
@@ -166,33 +166,47 @@ export class HubSettingsTab extends PluginSettingTab {
       );
 
     if (s.developer) this.drawScripts(fold("g:scripts", "Scripts", "Libraries, actions and block views, run in Obsidian"));
-    this.drawGlobalParts(fold("g:parts", "Parts", s.globalParts.length ? `${s.globalParts.length} global part(s), shared by tabs` : "Parts shared by several tabs"));
+    this.drawGlobalElements(fold("g:parts", "Global elements", s.globalElements.length ? `${s.globalElements.length} global element(s), shared by parts and tabs` : "Elements shared by several parts and tabs"));
 
     this.drawTemplates(el);
   }
 
-  /**
-   * Global parts: made with "Make it global" in the layout editor; tabs hold them linked (the same
-   * object), so an edit anywhere changes every tab. Rename, edit (in the layout editor of a tab
-   * using it, else alone) or delete (tabs keep their own copy).
-   */
-  private drawGlobalParts(el: HTMLElement) {
+  /** Global elements: made with "Make it global" on an element; parts hold them linked (the same object). */
+  private drawGlobalElements(el: HTMLElement) {
     const s = this.hub.settings;
     const draw = () => {
       el.empty();
       el.createDiv({
         cls: "setting-item-description",
-        text: "In the layout editor, \"Make it global\" saves a part here; the left column lists these parts to add them to any tab. Tabs hold them linked: editing one in any tab changes it everywhere (the link icon unlinks it).",
+        text: "In the layout editor, \"Make it global\" on an element saves it here, with what is inside it; the left column lists them to put them in any part (several times if you like). Linked: editing one anywhere changes it everywhere (the link icon unlinks it). Parts are never global. A global element can also draw code blocks in your notes (its \"Draws code blocks in notes\" setting): the kit's inventory, bank, stash, merchant and loot blocks are drawn this way.",
       });
-      if (!s.globalParts.length) return;
-      for (const g of s.globalParts) {
-        const uses = this.globalUses(g);
+      new Setting(el)
+        .setName("Add a global element")
+        .setDesc("An empty group, edited on its own: put it in parts from the layout editor's left column, or let it draw code blocks in notes.")
+        .addButton((b) =>
+          b.setIcon("plus").onClick(() => {
+            const g = newElement("group");
+            g.global = g.id;
+            g.globalName = `Element ${s.globalElements.length + 1}`;
+            s.globalElements.push(g);
+            this.saveSoon();
+            draw();
+            void this.editGlobalElement(g, draw);
+          }),
+        );
+      for (const g of s.globalElements) {
+        const uses = this.elementUses(g);
+        const langs = elementLangs(g);
         new Setting(el)
-          .setName(g.name || "(unnamed)")
-          .setDesc(uses.length ? `In: ${uses.map((u) => u.label).join(", ")}` : "In no tab")
+          .setName(globalElementName(g))
+          .setDesc(
+            [uses.length ? `In: ${uses.map((u) => u.label).join(", ")}` : langs.length ? "" : "In no tab", langs.length ? `Draws ${langs.map((l) => `\`${l}\``).join(", ")} code blocks in notes` : ""]
+              .filter(Boolean)
+              .join(" · "),
+          )
           .addText((t) =>
-            t.setValue(g.name).onChange((v) => {
-              g.name = v.trim();
+            t.setValue(g.globalName ?? "").setPlaceholder(globalElementName({ ...g, globalName: undefined })).onChange((v) => {
+              g.globalName = v.trim() || undefined;
               this.saveSoon();
             }),
           )
@@ -200,18 +214,19 @@ export class HubSettingsTab extends PluginSettingTab {
             b
               .setIcon("pencil")
               .setTooltip("Edit")
-              .onClick(() => this.editGlobal(g, draw)),
+              .onClick(() => void this.editGlobalElement(g, draw)),
           )
           .addExtraButton((b) =>
             b
               .setIcon("trash")
-              .setTooltip("Delete: the tabs holding it keep their own copy")
+              .setTooltip("Delete: the parts holding it keep their own copy")
               .onClick(async () => {
-                for (const u of uses) u.layout.parts = u.layout.parts.map((p) => (p === g ? localCopy(p) : p));
-                s.globalParts = s.globalParts.filter((x) => x !== g);
+                const others = s.globalElements.filter((x) => x !== g);
+                unlinkElement([...this.allLists(), ...others.map((o) => o.children ?? [])], g, s.globalElements);
+                s.globalElements = others;
                 await this.hub.saveSettings();
                 this.hub.trigger("session");
-                new Notice(`"${g.name}" is no longer global${uses.length ? `; ${uses.length} tab(s) keep their own copy` : ""}.`);
+                new Notice(`"${globalElementName(g)}" is no longer global${uses.length ? `; ${uses.length} tab(s) keep their own copy` : ""}.`);
                 draw();
               }),
           );
@@ -220,36 +235,67 @@ export class HubSettingsTab extends PluginSettingTab {
     draw();
   }
 
-  /** The tabs holding a global part. */
-  private globalUses(g: LayoutPart): { label: string; t: PageTemplate; r: TabRule; layout: TabLayout }[] {
-    const out: { label: string; t: PageTemplate; r: TabRule; layout: TabLayout }[] = [];
+  /** Every element list of the tabs' layouts. */
+  private allLists() {
+    const s = this.hub.settings;
+    return elementLists(s.templates.flatMap((t) => t.rules.flatMap((r) => (r.layout ? [r.layout] : []))));
+  }
+
+  /** The tabs holding a global element, with the part around it there. */
+  private elementUses(g: LayoutElement): { label: string; t: PageTemplate; r: TabRule; part: LayoutPart }[] {
+    const out: { label: string; t: PageTemplate; r: TabRule; part: LayoutPart }[] = [];
     for (const t of this.hub.settings.templates)
-      for (const r of t.rules) if (r.layout?.parts.includes(g)) out.push({ label: `${t.name} → ${r.match || "Top of the note"}`, t, r, layout: r.layout });
+      for (const r of t.rules) {
+        const part = r.layout?.parts.find((p) => holdsElement([p.elements], g));
+        if (part) out.push({ label: `${t.name} → ${r.match || "Top of the note"}`, t, r, part });
+      }
     return out;
   }
 
-  /** Edits a global part on its own (its live view drawn with the notes of the first tab holding it). */
-  private editGlobal(g: LayoutPart, redraw: () => void) {
-    const use = this.globalUses(g)[0];
+  /**
+   * Edits a global element on its own, in the part around it in the first tab holding it (for the
+   * live view). One drawing code blocks in notes (and in no tab) is drawn with the vault's blocks.
+   */
+  private async editGlobalElement(g: LayoutElement, redraw: () => void) {
+    const use = this.elementUses(g)[0];
     const s = this.hub.settings;
     const title = use ? use.r.match : "";
+    // The frame: the part's settings (data, setup, CSS) without its other elements; not saved.
+    const { elements: _, ...around } = use?.part ?? { id: "frame", name: "", source: "none" as const, elements: [] };
+    const frame: LayoutPart = { ...structuredClone(around), elements: [g] };
+    const blocks = !use && elementLangs(g).length ? await this.blocksOf(elementLangs(g)) : [];
+    const get = async (name: string, args: unknown, player: string | null) => (await this.scripts.call(name, args, player)).result;
+    const preview = use
+      ? {
+          notes: this.pages.templateNotes(use.t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
+          load: (path: string) => this.pages.previewOf(use.t, title, path),
+          get,
+          globalCss: s.globalCss,
+        }
+      : blocks.length
+        ? {
+            notes: blocks.map((b, i) => ({ path: String(i), title: `${b.note.replace(/\.md$/, "")} (${b.lang})` })),
+            load: async (i: string) => {
+              const b = blocks[Number(i)];
+              if (!b) return null;
+              const md = "```" + b.lang + "\n" + b.source + "\n```";
+              return { path: b.note, markdown: md, text: "", tabText: md, player: null, editable: true, block: b };
+            },
+            get: (name: string, args: unknown) => get(name, args, null),
+            globalCss: s.globalCss,
+          }
+        : undefined;
     new LayoutEditor(this.app, {
-      title: `Global part "${g.name}"${use ? ` (drawn on ${use.label})` : ""}`,
-      layout: { parts: [g] },
+      title: `Global element "${globalElementName(g)}"${use ? ` (drawn on ${use.label}, in "${use.part.name}")` : blocks.length ? " (drawn with the code blocks of your notes)" : ""}`,
+      layout: { parts: [frame] },
       globalOnly: true,
+      globalElement: g,
       others: [],
       actions: s.scripts.actions.map((a) => a.name).filter(Boolean),
       developer: s.developer,
-      globals: s.globalParts,
-      preview: use
-        ? {
-            notes: this.pages.templateNotes(use.t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
-            load: (path) => this.pages.previewOf(use.t, title, path),
-            get: async (name, args, player) => (await this.scripts.call(name, args, player)).result,
-            globalCss: s.globalCss,
-          }
-        : undefined,
-      select: g,
+      globalElements: s.globalElements,
+      preview,
+      select: frame,
       onChange: () => this.saveSoon(),
       onDone: async () => {
         await this.hub.saveSettings();
@@ -257,6 +303,25 @@ export class HubSettingsTab extends PluginSettingTab {
         redraw();
       },
     }).open();
+  }
+
+  /** Code blocks of these languages in the vault's notes (the first 50), to draw a block part with. */
+  private async blocksOf(langs: string[]): Promise<{ lang: string; note: string; source: string }[]> {
+    const out: { lang: string; note: string; source: string }[] = [];
+    const want = new Set(langs);
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      const sections = this.app.metadataCache.getFileCache(f)?.sections?.filter((x) => x.type === "code") ?? [];
+      if (!sections.length) continue;
+      const text = await this.app.vault.cachedRead(f);
+      for (const sec of sections) {
+        const lines = text.split("\n").slice(sec.position.start.line, sec.position.end.line + 1);
+        const lang = lines[0]?.replace(/^\s*[`~]{3,}/, "").trim().split(/\s/)[0] ?? "";
+        if (!want.has(lang)) continue;
+        out.push({ lang, note: f.path, source: lines.slice(1, -1).join("\n") });
+        if (out.length >= 50) return out;
+      }
+    }
+    return out;
   }
 
   /** Page templates: folders whose notes are pages on the phone, with rules for their titles. */
@@ -466,7 +531,7 @@ export class HubSettingsTab extends PluginSettingTab {
         others: others(title),
         actions: this.hub.settings.scripts.actions.map((a) => a.name).filter(Boolean),
         developer: this.hub.settings.developer,
-        globals: this.hub.settings.globalParts,
+        globalElements: this.hub.settings.globalElements,
         preview: {
           notes: this.pages.templateNotes(t).map((n) => ({ path: n.path, title: n.group ? `${n.group}/${n.title}` : n.title })),
           load: (path) => this.pages.previewOf(t, title, path),
@@ -587,13 +652,21 @@ export class HubSettingsTab extends PluginSettingTab {
   private drawScripts(el: HTMLElement) {
     el.createDiv({
       cls: "setting-item-description",
-      text: "Everything the game does is a script here; the plugin only runs them. Libraries are shared code (require(\"name\")). Actions run when a phone part calls them (ctx.call / ctx.get) and know which player asks. Block views draw code blocks in your notes. Each script gets `hub` (notes, players, the DM's session switches as hub.values, log…). Session switches are set in a tab's layout: a part or element made \"Toggleable by the DM\". The ones shipped with the plugin are examples: change them, copy them, or delete them.",
+      text: "Everything the game does is a script here; the plugin only runs them. Libraries are shared code (require(\"name\")). Actions run when a phone part calls them (ctx.call / ctx.get) and know which player asks. Code blocks in your notes are drawn by global elements (Settings → Global elements). Each script gets `hub` (notes, players, the DM's session switches as hub.values, log…). Session switches are set in a tab's layout: a part or element made \"Toggleable by the DM\". The ones shipped with the plugin are examples: change them, copy them, or delete them.",
     });
     const kinds: { kind: ScriptKind; title: string; desc: string; starters: Starter[]; nameHelp: string }[] = [
       { kind: "libs", title: "Libraries", desc: "Shared code, loaded with require(\"name\").", starters: LIB_STARTERS, nameHelp: "The name require() uses." },
       { kind: "actions", title: "Actions", desc: "export function run(args, player): called by phone parts with ctx.call(name, args), or by scripts with hub.call. player is the character note (null: the DM). export function onModify(path) runs after a note changes.", starters: ACTION_STARTERS, nameHelp: "The name parts call it by." },
-      { kind: "blocks", title: "Block views", desc: "export function render(el, source, info): draws a code block of a note in Obsidian. info: { lang, path, save(text) }.", starters: BLOCK_STARTERS, nameHelp: "The block languages it draws, comma-separated." },
     ];
+    // Older settings: block views drawn by scripts (global elements draw code blocks now; an element wins for a language).
+    if (this.scripts.defs("blocks").length)
+      kinds.push({
+        kind: "blocks",
+        title: "Block views (old)",
+        desc: "export function render(el, source, info): draws a code block of a note in Obsidian. info: { lang, path, save(text) }. Global elements now draw code blocks (their \"Draws code blocks in notes\" setting); a global element drawing the same language wins.",
+        starters: BLOCK_STARTERS,
+        nameHelp: "The block languages it draws, comma-separated.",
+      });
     for (const k of kinds) {
       const box = this.card(el, "player-hub-layout", `scripts:${k.kind}`, k.title, `${this.scripts.defs(k.kind).length} · ${k.desc.split(".")[0]}.`);
       box.createDiv({ cls: "setting-item-description", text: k.desc });

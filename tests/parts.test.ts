@@ -1,7 +1,9 @@
 // Draws visual parts (the examples, against the kit's actions, and statblock parts) with a tiny fake DOM.
 import { describe, expect, it } from "vitest";
 import { kitHub } from "./kit";
-import { examplePart, KIT_GLOBAL_CSS } from "../src/kit/layouts";
+import { examplePart, KIT_GLOBAL_CSS, kitBlockElements } from "../src/kit/layouts";
+import { blockPart } from "../src/render/vaultBlock";
+import { loadSettings } from "../src/migrate";
 import { renderPart, resetActionState, type BaseCtx } from "../src/web/layout/render";
 import { newElement, newPart, type LayoutPart } from "../src/layout/model";
 import { fieldElement, fsFields, fsToElements, type FsLayout } from "../src/layout/fantasy";
@@ -411,6 +413,27 @@ describe("element actions", () => {
     expect(node().className).toContain("ph-hidden");
   });
 
+  it("a global element used twice: its actions act on their own use, and each remembers its own state", async () => {
+    resetActionState();
+    const details = newElement("text", { label: "Details", startHidden: true });
+    const btn = newElement("button", { label: "More", actions: [{ id: "a", trigger: "tap", effect: "toggle", target: details.id }] });
+    const g = newElement("group", { children: [btn, details] });
+    g.global = g.id;
+    const part = newPart("P", { elements: [g, newElement("row", { children: [g] })] });
+    const b = base();
+    let el = await draw(part, b);
+    const nodes = () => el.all((x) => x.attrs["data-ph-el"] === details.id);
+    const buttons = () => el.all((x) => x.attrs["data-ph-el"] === btn.id);
+    expect(nodes()).toHaveLength(2);
+    fire(buttons()[1], "click");
+    await tick();
+    expect(nodes()[0].className).toContain("ph-hidden");
+    expect(nodes()[1].className).not.toContain("ph-hidden");
+    el = await draw(part, b);
+    expect(nodes()[0].className).toContain("ph-hidden");
+    expect(nodes()[1].className).not.toContain("ph-hidden");
+  });
+
   it("acts on the element of the same list entry", async () => {
     resetActionState();
     const info = newElement("text", { label: "{item.name} info", startHidden: true });
@@ -496,6 +519,24 @@ describe("element actions", () => {
     void got;
   });
 
+  it("an element with its own data is like a list's only entry: a drop on it targets its data, its rows' parent is it", async () => {
+    resetActionState();
+    const row = newElement("text", { label: "{name}", actions: [{ id: "t", trigger: "tap", effect: "part", fn: "take", args: "['tap', item.name, parent.label]" }] });
+    const box = newElement("group", { source: { lang: "bank" }, children: [newElement("list", { path: "items", children: [row] })] });
+    const part = newPart("T", { elements: [box] });
+    (part as { setup?: string }).setup = "return { take: (...a) => { ctx.toast(JSON.stringify(a)); } };";
+    const src = newElement("text", { label: "Drag me", actions: [{ id: "d", trigger: "drag", dropOn: [box.id], effect: "part", fnOf: "target", fn: "take", args: "['drop', target.label]" }] });
+    const b = base({ markdown: "```bank\nlabel: Bank\nitems:\n  - { name: Rope }\n```" });
+    const el = await draw(part, b);
+    await draw(newPart("S", { elements: [src] }), b);
+    fire(el.find((x) => x.attrs["data-ph-el"] === row.id)!, "click");
+    const drops = b.rec.drops as { drop: (d: unknown) => void }[];
+    drops[0].drop(b.rec.drags[0]);
+    await tick();
+    expect(b.rec.toasts).toContain(JSON.stringify(["tap", "Rope", "Bank"]));
+    expect(b.rec.toasts).toContain(JSON.stringify(["drop", "Bank"]));
+  });
+
   it("copies keep their actions aimed at the copies", async () => {
     const { clonePart } = await import("../src/layout/model");
     const d = newElement("text", { label: "d" });
@@ -503,5 +544,160 @@ describe("element actions", () => {
     const c = clonePart(p);
     expect(c.elements[0].actions![0].target).toBe(c.elements[1].id);
     expect(c.elements[1].id).not.toBe(d.id);
+  });
+});
+
+describe("global elements drawing code blocks in notes", () => {
+  const A = "Players/Arek.md";
+  const M = "Town/Forge.md";
+  const L = "Loot/Cave.md";
+  const INV = "purse: 3 gp\nitems:\n  - { name: Rope, qty: 2, category: Gear }\n  - { name: Mystery, qty: 1, equipped: true }";
+  const MERCHANT = "name: Brann's Forge\nbuyback: 50%\nstock:\n  - { name: Rope, qty: 4, price: 2 gp }";
+  const LOOT = "entries:\n  - { weight: 3, name: Rope, qty: 1 }\n  - { weight: 1, name: Gem, qty: 1, threshold: 15 }";
+  const kit = () =>
+    kitHub(
+      { [A]: "```inventory\n" + INV + "\n```", [M]: "```merchant\n" + MERCHANT + "\n```", [L]: "```loot\n" + LOOT + "\n```" },
+      {
+        active: [A],
+        values: { town: true, merchants: [] },
+        config: {
+          RULES: { currencies: [{ id: "cp", value: 1 }, { id: "gp", value: 100 }], capacity: { mode: "slots", base: 10, sizes: { Small: 1 } } },
+          CATEGORY_TABS: [{ name: "Gear", categories: "Gear" }],
+        },
+      },
+    );
+  /** The block given to the part, as PartBlock does in a note; actions run as the DM. */
+  const drawBlock = async (id: string, lang: string, note: string, source: string, k: ReturnType<typeof kitHub>, calls: [string, unknown][] = []) => {
+    const b = base({ get: (name, args) => k.run(name, args ?? {}, null), call: async (name, args) => (calls.push([name, args]), k.run(name, args ?? {}, null)) });
+    (b.ctx as { block?: unknown }).block = { lang, note, source };
+    const el = await draw(blockPart(kitBlockElements().find((e) => e.id === id)!), b);
+    return { el, text: el.text().replace(/\s+/g, " ").trim(), b };
+  };
+
+  it("the kit's parts draw inventory, merchant and loot blocks from the block itself", async () => {
+    const k = kit();
+    const inv = await drawBlock("inventory-block", "inventory", A, INV, k);
+    expect(inv.text).not.toContain("problem");
+    expect(inv.text).toContain("Inventory");
+    expect(inv.text).toContain("3 gp");
+    expect(inv.text).toContain("2× Rope");
+    expect(inv.text).toContain("Not in catalog");
+    expect(inv.text).toContain("Equipped");
+    // Category tabs (Gear, Other) with the capacity of the open one.
+    expect(inv.el.find((e) => e.className === "ph-tabs")).toBeDefined();
+
+    const calls: [string, unknown][] = [];
+    const m = await drawBlock("merchant-block", "merchant", M, MERCHANT, k, calls);
+    expect(m.text).not.toContain("problem");
+    expect(m.text).toContain("Brann's Forge");
+    expect(m.text).toContain("Closed");
+    expect(m.text).toContain("4× Rope");
+    expect(m.text).toContain("Buys back at 50%");
+    const open = m.el.find((e) => e.tag === "button" && e.textContent === "Open shop")!;
+    (open.handlers.click as unknown as (ev: unknown) => void)({ stopPropagation() {} });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual([["shop-open", { note: M, open: true }]]);
+
+    const l = await drawBlock("loot-block", "loot", L, LOOT, k);
+    expect(l.text).not.toContain("problem");
+    expect(l.text).toContain("75%");
+    expect(l.text).toContain("roll ≥ 15");
+    expect(l.text).toContain("Roll for active players (1)");
+  });
+
+  it("the kit's block elements are global, and a new install has them", () => {
+    const els = kitBlockElements();
+    expect(els.map((e) => [e.global, e.vaultBlocks])).toEqual([
+      ["inventory-block", "inventory, bank, stash"],
+      ["merchant-block", "merchant"],
+      ["loot-block", "loot"],
+    ]);
+    expect(loadSettings(null).globalElements.map((e) => e.id)).toEqual(["inventory-block", "merchant-block", "loot-block"]);
+  });
+});
+
+describe("data passed down", () => {
+  it("a container's value is read by name inside it; a list without a value lists it; entries' fields by name", async () => {
+    const part = newPart("P", {
+      source: "block",
+      elements: [
+        newElement("group", { path: "me", children: [newElement("text", { label: "{purse}" }), newElement("list", { children: [newElement("text", { label: "{name}×{qty} of {here.name}" })] })] }),
+        newElement("group", { path: "me.items", children: [newElement("list", { children: [newElement("text", { label: "[{name}]" })] })] }),
+      ],
+    });
+    const b = base({ markdown: "```statblock\nme:\n  purse: 3 gp\n  items:\n    - { name: Rope, qty: 2 }\n```" });
+    const text = (await draw(part, b)).text().replace(/\s+/g, " ");
+    expect(text).toContain("3 gp");
+    // The first list lists `me` itself (not a list): one entry, the object.
+    expect(text).toContain("[Rope]");
+    expect(text).not.toContain("problem");
+  });
+
+  it("an element reads a code block of the tab: its elements read its fields by name", async () => {
+    const part = newPart("P", {
+      elements: [
+        newElement("group", {
+          source: { lang: "inventory" },
+          children: [newElement("text", { label: "Purse {purse}" }), newElement("list", { path: "items", children: [newElement("text", { label: "[{name}]" })] })],
+        }),
+        newElement("group", { source: { lang: "missing" }, children: [newElement("text", { label: "NOT DRAWN" })] }),
+      ],
+    });
+    const b = base({ markdown: "Text\n```inventory\npurse: 3 gp\nitems:\n  - { name: Rope }\n  - { name: Torch }\n```" });
+    const text = (await draw(part, b)).text().replace(/\s+/g, " ");
+    expect(text).toContain("Purse 3 gp");
+    expect(text).toContain("[Rope]");
+    expect(text).toContain("[Torch]");
+    // No such block in the tab: not drawn.
+    expect(text).not.toContain("NOT DRAWN");
+  });
+
+  it("several languages; the code block drawn in a note; [[links]] bring their block's fields", async () => {
+    const calls: [string, unknown][] = [];
+    const get = async (n: string, a?: unknown) => {
+      calls.push([n, a]);
+      return n === "@links" ? { "[[Sword]]": { name: "Sword", price: "5 gp" } } : null;
+    };
+    const part = newPart("P", {
+      elements: [
+        newElement("group", {
+          source: { lang: "inventory, bank" },
+          children: [newElement("text", { label: "Purse {purse}" }), newElement("list", { path: "items", children: [newElement("text", { label: "<{ref}: {ref.price}> <{other}>" })] })],
+        }),
+      ],
+    });
+    const b = base({ markdown: "```bank\npurse: 1 gp\nitems:\n  - { ref: \"[[Sword]]\", other: \"[[Nothing]]\" }\n```", get });
+    const text = (await draw(part, b)).text().replace(/\s+/g, " ");
+    expect(text).toContain("Purse 1 gp");
+    // The link still shows as the link; its block's fields are read through it.
+    expect(text).toContain("Sword");
+    expect(text).toContain(": 5 gp>");
+    expect(calls).toEqual([["@links", { links: ["[[Sword]]", "[[Nothing]]"], note: "Players/Arek.md" }]]);
+    // Drawn for a code block of a note: that block, not the first of the text.
+    (b.ctx as { block?: unknown }).block = { lang: "inventory", note: "X.md", source: "purse: 9 gp" };
+    expect((await draw(part, b)).text()).toContain("Purse 9 gp");
+  });
+
+  it("read through an action, or from other notes (the built-in @blocks call)", async () => {
+    const calls: [string, unknown][] = [];
+    const get = async (n: string, a?: unknown) => {
+      calls.push([n, a]);
+      if (n === "view") return { purse: "VIEWED" };
+      if (n === "@blocks") return [{ title: "Forge", note: "Shops/Forge.md" }, { title: "Inn", note: "Shops/Inn.md" }];
+      return null;
+    };
+    const part = newPart("P", {
+      elements: [
+        newElement("group", { source: { lang: "inventory", view: "view" }, children: [newElement("text", { label: "{purse}" })] }),
+        newElement("list", { source: { lang: "shop", from: "switch", key: "merchants" }, children: [newElement("text", { label: "<{title}>" })] }),
+      ],
+    });
+    const b = base({ markdown: "```inventory\npurse: 1\n```", get });
+    const text = (await draw(part, b)).text().replace(/\s+/g, " ");
+    expect(text).toContain("VIEWED");
+    expect(text).toContain("<Forge>");
+    expect(text).toContain("<Inn>");
+    expect(calls[0]).toEqual(["view", { block: { lang: "inventory", note: "Players/Arek.md", source: "purse: 1" } }]);
+    expect(calls[1]).toEqual(["@blocks", { lang: "shop", from: "switch", note: "Players/Arek.md", key: "merchants", folder: undefined, view: undefined }]);
   });
 });

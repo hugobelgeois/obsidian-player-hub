@@ -1,7 +1,7 @@
 import type { ScriptDef } from "./scripts/api";
 import { kitIds, kitScripts } from "./kit";
-import { defaultTabLayout, KIT_GLOBAL_CSS } from "./kit/layouts";
-import type { LayoutPart, TabLayout } from "./layout/model";
+import { defaultTabLayout, KIT_GLOBAL_CSS, kitBlockElements } from "./kit/layouts";
+import type { LayoutElement, LayoutPart, TabLayout } from "./layout/model";
 
 export interface Device {
   token: string;
@@ -109,8 +109,8 @@ export interface HubSettings {
   scripts: ScriptSettings;
   /** Ids of the kit's scripts already added once: a script the kit gains later is added to the settings once. */
   kitOffered: string[];
-  /** Parts shared by several tabs (Settings → Parts); tabs hold these same objects (layout/globals.ts). */
-  globalParts: LayoutPart[];
+  /** Elements (with what is inside them) shared by several parts and tabs; layouts hold these same objects. */
+  globalElements: LayoutElement[];
   /** Version of the saved layouts: older ones are brought up to date once (migrate.ts, upgradeLayouts). */
   layoutsVersion: number;
   /** Data scripts keep (hub.state). */
@@ -125,8 +125,10 @@ export interface HubSettings {
  * 1: element actions and the global CSS (taps of scripts became actions, item line styles went global).
  * 2: drag actions (the inventory examples' ctx.drag / ctx.drop scripts became drag actions).
  * 3: the Bank, Stashes and Shops parts became one global part with a tab each.
+ * 4: the kit's block view scripts became global parts drawing its code blocks in notes.
+ * 5: global parts became global elements (parts are never global): see migrate.ts, upgradeGlobalParts.
  */
-export const LAYOUTS_VERSION = 3;
+export const LAYOUTS_VERSION = 5;
 
 /** Settings of a new install, with the kit. */
 export function defaultSettings(): HubSettings {
@@ -145,7 +147,7 @@ export function defaultSettings(): HubSettings {
     scripts: kitScripts(),
     kitOffered: kitIds(),
     layoutsVersion: LAYOUTS_VERSION,
-    globalParts: [],
+    globalElements: kitBlockElements(),
     state: {},
     vaultAccess: {},
     devices: {},

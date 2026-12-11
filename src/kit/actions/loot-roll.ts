@@ -1,39 +1,25 @@
 /**
- * Block view for "loot" blocks: the table's chances, and "Roll for active players", which opens a
- * preview the DM can edit before the "grant" action hands the loot out.
+ * Action "loot-roll": the DM rolls a loot table for every active player (the loot block's button);
+ * a window shows the results, which the DM can edit or roll again before "Distribute" hands them
+ * out (the "grant" action). Args: { note: path, source: the block's YAML }.
  */
 import { Modal, parseYaml } from "obsidian";
-import type { BlockInfo, CharacterRef } from "../../scripts/api";
-import { catalog, itemSheetPath, rules, stats } from "../lib/game";
+import type { CharacterRef } from "../../scripts/api";
+import { catalog, rules, stats } from "../lib/game";
 import { parseLootTable, rollLoot, type LootResult, type LootTable } from "../lib/loot";
 import { entryKey, entryName } from "../lib/items";
 import { formatAmount, parseAmount } from "../lib/money";
-import { box, dmCall, noteLink, showError, table } from "../lib/ui";
+import { dmCall } from "../lib/ui";
 
-export async function render(el: HTMLElement, source: string, info: BlockInfo) {
-  let t: LootTable;
-  try {
-    t = parseLootTable(parseYaml(source) ?? {}, rules());
-  } catch (e) {
-    return showError(el, `Loot table: ${(e as Error).message}`);
-  }
-  const cat = await catalog();
-  el.empty();
-  const { box: b } = box(el, "Loot table", `${t.draws} draw(s)${t.stat ? ` · ${t.stat}` : ""}`);
-  const total = t.entries.reduce((a, e) => a + Math.max(0, e.weight), 0);
-  const body = table(b, ["Chance", "Item", "Qty", "Needs"]);
-  for (const e of t.entries) {
-    const tr = body.createEl("tr");
-    tr.createEl("td", { text: total ? `${Math.round((e.weight / total) * 1000) / 10}%` : "-" });
-    const name = e.name ?? entryName({ ref: e.ref, qty: 1 }, cat.lookup(entryKey({ ref: e.ref, name: e.name, qty: 1 })));
-    noteLink(tr.createEl("td"), name, e.ref ? itemSheetPath(cat, { ref: e.ref }) : undefined, info.path);
-    tr.createEl("td", { text: e.qty });
-    tr.createEl("td", { text: e.threshold !== undefined ? `roll ≥ ${e.threshold}` : "" });
-  }
-  const n = hub.active().length;
-  const btn = b.createDiv({ cls: "player-hub-buttons" }).createEl("button", { cls: "mod-cta", text: `Roll for active players (${n})` });
-  btn.disabled = n === 0;
-  btn.onclick = () => new LootModal(t, info.path).open();
+export async function run(args: { note?: string; source?: string; block?: { note: string; source: string } }, player: string | null) {
+  if (player !== null) throw hub.error("Only the DM rolls loot.", 403);
+  const note = args.note ?? args.block?.note;
+  const source = args.source ?? args.block?.source;
+  if (!note || source === undefined) throw hub.error("Which loot table?");
+  if (!hub.active().length) throw hub.error("No active players. Tick them in the DM view.");
+  const t = parseLootTable(parseYaml(source) ?? {}, rules());
+  new LootModal(t, note).open();
+  return null;
 }
 
 interface Row {

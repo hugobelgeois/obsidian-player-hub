@@ -13,6 +13,7 @@ The plugin knows no game system. It is a skeleton: you choose which notes become
 - [Shown only when the DM opens it](#shown-only-when-the-dm-opens-it)
 - [Code block parts](#code-block-parts-statblocks-and-others)
 - [Parts that read an action](#parts-that-read-an-action)
+- [Code blocks in notes](#code-blocks-in-notes)
 - [Example: a character sheet tab](#example-a-character-sheet-tab)
 - [Other settings](#other-settings)
 
@@ -66,7 +67,7 @@ A tab is made of **parts**, drawn one below the other. A part has:
 
 - **Data**: what its elements read. There is no setting for it: it comes from what you put in the part.
   - *Nothing*: a new part (texts, buttons, the note's text, the tab's markdown tables as `tables`…).
-  - *A code block of the tab*: once you add a code block's fields from **Elements in this tab** (or make a **Code block part**). Its settings then show the block's language and Fantasy Statblocks layout (see [Code block parts](#code-block-parts-statblocks-and-others)).
+  - *A code block of the tab*: a **Code block part** (or a part reading nothing, once you add fields of a statblock layout). Its settings then show the block's language and Fantasy Statblocks layout (see [Code block parts](#code-block-parts-statblocks-and-others)).
   - *An action's result*: the inventory examples. Their settings show the action (see [Parts that read an action](#parts-that-read-an-action)).
 - **Only on the player's own note**: hide it on notes of other characters.
 - **Show when**: an [expression](#expressions-texts-and-styles); the part is drawn only when it is true.
@@ -80,19 +81,23 @@ Setup scripts, CSS, an action's **Arguments**, element scripts and the **Script*
 - an empty part;
 - a code block part;
 - the examples: *Text*, *Equipment*, *Bag*, *Bank, stashes and shops*;
-- a copy of any part of another tab;
-- a global part (linked).
+- a copy of any part of another tab.
+
+Parts are never global: what several tabs share is a [global element](#global-elements) (a part of each tab holds it).
 
 **Reset** (↺ on a part made from an example) puts the example back.
 
-### Global parts
+### Global elements
 
-A part used by several tabs can be **global**: select it and press **Make it global** in its settings. It is saved in **Settings → Parts** and stays in its tab, **linked**: a 🔗 icon shows on its title. Editing a linked part in any tab changes it in every tab holding it (Reset and Ctrl+Z too).
+What several parts or tabs share is a **global element**, **with everything inside it** (a group, a card, a list…): select it and press **Make it global** in its settings. It is saved in **Settings → Global elements** and stays where it is, **linked**: a 🔗 icon shows on its row. (Parts are never global. Older settings' global parts became global elements: each tab that held one has a part of its own, with the same data, setup and CSS, holding the element.)
 
-- **Global parts** (left column of the layout editor) lists them: click one to add it to the tab, linked.
-- Click the 🔗 icon (or **Unlink** in its settings) to give this tab its own copy; the global part and the other tabs are unchanged.
-- Duplicating, copying (Ctrl+C) or "Copy of…" a linked part makes a copy of its own, not linked.
-- **Settings → Parts** lists them with the tabs holding each: rename, edit (the layout editor shows only that part; its live view uses the notes of the first tab holding it), or delete (the tabs holding it keep their own copy).
+- Editing it (or anything inside it) in any part or tab changes it everywhere it is used (Ctrl+Z too).
+- **Global elements** (left column of the layout editor) lists them: click one to put it where Add puts an element, or drag it into the tree or the live view. It can be used **several times**, in the same tab too.
+- Its settings give it a name (the one listed in Settings → Global elements), **Draws code blocks in notes** (see [Code blocks in notes](#code-blocks-in-notes)) and **Unlink** (or click the 🔗 icon): a copy of its own here; the global element is unchanged. Global elements inside it stay linked.
+- In the Elements list, a linked global element is **folded** (its row says how many elements it holds): click its chevron to unfold it. It unfolds by itself when something inside it is selected. Every other element holding elements can be folded the same way (open by default).
+- Global elements can hold other global elements, but never themselves.
+- Duplicating, copying (Ctrl+C) or "Copy of…" makes copies of their own, not linked.
+- **Settings → Global elements** lists them with the tabs holding each: add one, rename, edit (the layout editor shows only that element, inside the part around it in the first tab holding it, for the live view; that part's settings aren't changed there), or delete (the places holding it keep their own copy).
 
 ### Elements or Live
 
@@ -140,6 +145,39 @@ Every element also has **Show when**, **Visibility**, **Style** and an optional 
 
 ## Expressions, texts and styles
 
+### Data passed down
+
+Elements read the data of the element around them, so you rarely write full paths:
+
+- A **group, row, grid, collapse or tabs** with a **Value** passes it down: the elements inside read its fields by name (`purse` inside a group whose value is `me`), and the value itself as `here`. Names from outside still work, unless a field hides them.
+- A **list without a Value** lists what its parent passes down. Give the group around it the value `me.items` (or `item.stored.items` in a bank), or make it read a code block (below), and the same list (a global element too) lists those.
+- Inside a list entry, the entry's fields are read by name: `{name}`, `{qty}`. `item` still works.
+
+### Data from a code block
+
+An element (usually a group, row, grid, collapse, tabs or list) can read a **code block** instead of what its parent passes down (its settings → **Data from**):
+
+- **A code block of this tab**: the first ` ```inventory ` block (give the language; several, comma-separated, for the first of any of them) of the drawn tab. Drawn for a code block in a note (see [Code blocks in notes](#code-blocks-in-notes)), it reads that block when it is of these languages. Its elements read its fields by name: `{purse}`, a list of `items`. Without such a block in the tab, the element is not drawn.
+- **A code block of this note**: the first one anywhere in the note (e.g. the ` ```bank ` block under another title).
+- **Code blocks of other notes**: one entry per block, from every note that holds one and that the player may see (optionally only in a folder). Each entry also has `note` (its path) and `title` (its name). Use it on a list: e.g. every ` ```shop `.
+- **Notes the DM picks (session switch)**: the blocks of the notes the DM picked for a session switch (its key, e.g. `merchants`), even notes the player can't browse.
+- **Read through**: optionally an action given `{ block: { lang, note, source } }`, whose result is read instead of the block's YAML. For example the kit's `inventory` (on an ```inventory block): the character's inventory with its items worked out, at the top (`purse`, `used`, `max`, `items` with `name`, `icon`…, plus `equipment`, `unit`; no `me.`); or `container-view` (inventory, bank and stash blocks of any note). **Then reads**: optionally one value of it.
+
+Fields read from such a block are not written back into the note (Editable works on a code block part's fields only).
+
+An element reading its own data (not a list) is like a list's only entry: inside it and in its own actions, `item` is that data and `parent` the entry around it. So it can be a drop place whose `target` is that data, and the lines of a list inside it reach it as `parent` (e.g. one Bank group, no list of one bank).
+
+**References.** In a block's YAML, a value that is only a `[[link]]` to a note holding a code block brings that block's fields: `ref: "[[Object/Equipment/Dara#Dague]]"` gives `ref.price`, `ref.damage`… The block is the one under the `#heading`, else the one whose `name` is the `#part` (`name: Dague`), else the note's first. `{ref}` still shows the link. Links are followed once (not the linked block's own links). On the phone, a player follows only links to notes they may see (Vault browser); in the editor and in notes, every link.
+
+### The Data list
+
+**Data** (left column of the layout editor) lists data from **code blocks and statblocks only** (not what an action returns):
+
+1. **Where the selection is** (when it reads a code block): for a **selected group, row, list…** what it gives its elements (its own code block too: set ```inventory as its data and you see `purse`, `capacity`, `items`); for **another element**, what its parent passes down; for a code block part, its block. Paths are written from there: `purse`, `items`, never `me.` or `stored.`. **Drag a field onto an element** there: it reads it. A field of a list's entries (indented under it) goes inside a list of it.
+2. **The code blocks**, by language, in this order: **in this tab**, **in this note** (elsewhere in it), **in the vault** (with how many notes hold one). Unfold one (chevron) for its fields; a reference (🔗) unfolds into the fields of the block it points to. Drag a block onto a group, row or list (the vault's: onto a list) to make it read it; drag one of its fields onto an element: the element reads that field of that block (its Data from is set).
+
+**Click** a block or a field for a new element reading it (inside the selected container, else beside the selected element; a list for a list or for the vault's blocks). Code block languages match in any case (`Inventory` finds ```inventory).
+
 **Value**, **Entries**, **Show when**, **Keep when** and **Tabs by** are JavaScript expressions, read with the part's data:
 
 | Write | Means |
@@ -147,6 +185,8 @@ Every element also has **Show when**, **Visibility**, **Style** and an optional 
 | `hp`, `stats[0]`, `learnings` | A field of the block (code block parts), or a name of the action's result (`me.purse`, `equipment`). |
 | `data` | All of the part's data. |
 | `item`, `index`, `parent` | Inside a list: the entry, its position in the whole list, and the entry of the list around this one. |
+| `name`, `qty`… (the fields of `here`) | What the element around passes down: inside a list entry, the entry's fields (`{name}` is `{item.name}`); inside a group, row, grid, collapse or tabs with a **Value**, that value's fields. |
+| `here` | That value itself (the entry, or the container's value). |
 | `part` | What the setup script returned: `part.of('shop')`, `part.tabCap(tab)`. |
 | `note`, `editable` | The note's path, and whether it is the player's own note. |
 | `tables` | The markdown tables of the tab's text, in order: `tables[0]` is the first, a list of rows keyed by header (`tables[0][1].Qty`). Cells are plain text, except `[[links]]`, kept so they can be tapped. A name of the part's data called `tables` wins over it. |
@@ -192,7 +232,7 @@ Any element can react to the player: open it in the layout editor and, under **A
 
 Turn on **Hidden at first** on an element to keep it out of sight until an action shows it. What actions show or hide stays that way when the page is drawn again.
 
-**Drag and drop**: hold the element (or drag it with the mouse) and drop it on one of the places listed in **Drop on**: elements or whole parts, of any part of the page. The places that accept it light up. **Only when** (optional) is an expression that must be true where it is dropped; with **When dropped**, it can read what it is dropped on: `target` (its list entry), `targetParent`, `targetValue`, and `targetPart` (that part's functions). *Call the part's function* then offers **Function of**: this element's part, or the part it is dropped on. An element can have several drag actions, each with its own drop places.
+**Drag and drop**: hold the element (or drag it with the mouse) and drop it on one of the places listed in **Drop on**: elements or whole parts, of any part of the page. The places that accept it light up. **Only when** (optional) is an expression that must be true where it is dropped; with **When dropped**, it can read what it is dropped on: `target` (its list entry, or the data of an element reading its own data), `targetParent`, `targetValue`, and `targetPart` (that part's functions). *Call the part's function* then offers **Function of**: this element's part, or the part it is dropped on. An element can have several drag actions, each with its own drop places.
 
 The inventory examples are made with actions only:
 - an item line's tap calls the part's `select` (its sheet); the Coins… / Withdraw… buttons call `coins`; Haggle calls `haggle`;
@@ -288,9 +328,7 @@ stats: [6, 20, 20, 16, 7]
 
 The block's fields appear on the left of the editor, each ready as the element that suits it (a table for a list, an image, a list of name and description). Without a layout, they are the keys of the block in the note drawn in the live view (and one level down: `stats.str`); pick another note to see its keys.
 
-**Elements in this tab** (left column) lists what the tab holds in the drawn note: tables, code blocks, math blocks, callouts, footnotes and horizontal rules, in order. Click or drag one into a part to show it there. A markdown **table** becomes a **Table** element reading `tables[0]`, `tables[1]`… with its headers (see below). Anything else becomes a **Note text** showing that piece, by its kind and number ("Table 2" is the second table of the tab), so each note shows its own second table.
-
-A YAML code block (the first of its language) is listed with its **fields** instead: click or drag it to add a group of its fields to a part (a part that reads nothing then reads that block), or click **+** to make a new part reading it. A statblock whose `layout:` is a Fantasy Statblocks layout comes with its fields arranged as that layout arranges them.
+To show one piece of the tab's text (its second table, a callout…), add a **Note text** element and choose the piece in its settings ("Table 2" is the second table of the tab, so each note shows its own). A markdown table can also be read as data: a **Table** element reading `tables[0]`, `tables[1]`….
 
 For a statblock, you can also choose its **Fantasy Statblocks layout** (optional): its fields are then listed as that layout names them, with headings and table headers.
 
@@ -306,7 +344,44 @@ Actions are scripts run inside Obsidian (Settings → Scripts → Actions). A pa
 
 The kit's `inventory` action returns the player's inventory, their equipment slots, and what the DM opened (bank, stashes, shops). The example parts *Equipment*, *Bag* and *Bank, stashes and shops* are built on it (the last one's tabs list their kind with `part.of('bank')`…). Copy them into a tab, or open them in the editor to see how they work: lists of `me.items`, small element scripts, and a setup script that builds the item and coin sheets.
 
+Elements can also read the code blocks themselves, read through the kit's actions (see [Data from a code block](#data-from-a-code-block)), so they write short names (`purse`, `items`, `name`, `icon`…):
+
+| Read through | Given | Gives |
+| --- | --- | --- |
+| `inventory` | the player's ```inventory block | the inventory at the top: `purse`, `used`, `usedAll`, `max`, `items` (with `name`, `icon`, `rarity`, `summary`, `inSlots`…), plus `equipment` (the slots), `unit`, `money`… |
+| `place-view` | a ```bank, ```stash or ```merchant block | the place as the *Bank, stashes and shops* setup knows it (its taps, drags and coins work on it), with `label`, `purse`, `used`, `max`, `items` (a shop's stock, with `price`), a shop's `name`, `haggle`, and `myPurse`; nothing when it isn't open to the player. |
+
+A tab built this way: the Bag's card reads *A code block of this tab* `inventory` through `inventory`; the Equipment's slot list the same, then `equipment`; the Bank group (one bank: no list) *A code block of this note* `bank` through `place-view`; the Stashes list *Notes the DM picks* `stashes` (```stash) and the Shops list `merchants` (```merchant), both through `place-view`.
+
+The items are one global **Container** list, used in the Bag, the Bank, each stash and each shop: only what it reads differs. Its actions ask the part it is in, with the place around it as `parent`: tap → `part.select(item, parent)`; drag onto the slots, the bag and the places → Only when `targetPart.accepts(target, part.carry(item, parent))`, then the target part's `dropped(target, part.carry(item, parent))`. So each setup has `select`, `carry` (what its items carry: the bag's `{ from: "bag", item }`; a place's `{ from: kind, item, place, toBag }`), `accepts`/`dropped` (the drop place's data first) and `tabCap`.
+
 To show data of your own, write an action that returns it, then make a part that reads it.
+
+### Using the same thing twice
+
+The same global element can appear several times in a tab. Each use is drawn on its own and remembers its own state (an open tab, what an action showed or hid). An action aims at the target **of its own use**: a button inside a global element that shows a detail shows the detail of that use only. A target outside it is found as before.
+
+In the editor, both uses are the same object: selecting one marks both, and editing one changes both.
+
+## Code blocks in notes
+
+A global element can draw code blocks **in your notes** (Obsidian's reading and live preview modes), looking as it does on the phone. In its settings, **Draws code blocks in notes** takes the block languages, comma-separated (`inventory, bank, stash`). Every such block in the vault is then drawn by this element, alone (in a part reading nothing):
+
+- Give it (or an element inside it) **Data from** "A code block of this tab" with these languages: it reads **the block drawn**. With **Read through** an action, the action gets the block as `block: { lang, note, source }` (the note's path and the block's text), so it can compute what to show. In expressions, `block` is the block too.
+- Its actions run as the DM: buttons can call actions (open a shop, roll loot…). After an action, the block is drawn again. [[Links]] open notes.
+- The phone's CSS and the global CSS apply inside the block, so the item lines and cards look as on the phone (put its own CSS in the global CSS).
+- **Edit** (Settings → Global elements) draws it in the live view with the blocks of your notes (when no tab holds it): pick one above the view.
+- **Add a global element** (Settings → Global elements) starts a new one, to draw a code block of your own.
+
+Blocks drawn this way are left out of the phone's page text, as before.
+
+The kit's code blocks are drawn this way, by three global elements you can change like any other:
+
+| Global element | Blocks | Read through | What it shows |
+| --- | --- | --- | --- |
+| Inventory, bank and stash block | `inventory`, `bank`, `stash` | `container-view` | Purse, capacity bar, items by category tab with their type, value and capacity (struck when equipped and free), "Not in catalog". |
+| Merchant block | `merchant` | `merchant-view` | Open or closed, **Open shop** / **Close shop** (`shop-open`), **Restock** once rolled (`restock`), stock and prices, buyback terms. |
+| Loot table block | `loot` | `loot-view` | Each entry's chance, quantity and threshold, **Roll for active players** (`loot-roll` opens the window to edit and distribute). |
 
 ## Example: a character sheet tab
 
@@ -341,11 +416,11 @@ In Text and Field elements and table cells, a link is shown by its alias (`[[Not
   - **Vault browser**: which folders and notes players can read from the ☰ button. Links to notes allowed here open there (see [Links on the phone](#links-on-the-phone)).
   - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once. It starts with the look of the inventory examples' item lines (`.ph-itembtn`, `.ph-qty`, `.ph-name`, `.ph-type-icon`, `.ph-summary`, `.ph-price`), shared by the Bag, Bank-stashes-shops and Equipment parts: keep those rules if you use them. A part changes them with a more precise selector (the Equipment's `.ph-slot .ph-summary`).
   - **Server**: its port, starting it with Obsidian, forgetting all devices.
-- **Parts**: the global parts (see [Global parts](#global-parts)).
+- **Global elements**: elements shared by parts and tabs, and those drawing code blocks in notes (see [Global elements](#global-elements)).
 - **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).
   - *Libraries*: shared code, loaded with `require("name")`. The kit's `config` holds the rules' values (currencies, capacity, slots…).
   - *Actions*: what parts call (`ctx.get("inventory")`, `ctx.call("buy", …)`). They know which player asks and refuse what isn't allowed.
-  - *Block views*: draw code blocks (`inventory`, `merchant`, `loot`…) in your notes in Obsidian.
+  - *Block views (old)*: shown only if your settings still have some. Scripts that drew code blocks in notes; global elements do this now (see [Code blocks in notes](#code-blocks-in-notes)). A global element drawing the same language wins. The kit's own block views were replaced by its block elements.
   - Examples from the kit can be added again or reset.
 - What the DM opens during a session (town, merchants, bank, stashes…) is set in the tabs' layouts: see [Shown only when the DM opens it](#shown-only-when-the-dm-opens-it).
 - Command **Player Hub: Reload scripts** runs every script again after editing their files outside Obsidian.

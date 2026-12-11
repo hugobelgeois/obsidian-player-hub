@@ -20,20 +20,23 @@ import {
   type TriggerKind,
   tableColumns,
   type ElementType,
+  type DataSource,
   type LayoutElement,
   type LayoutPart,
   type TabLayout,
 } from "../layout/model";
 import { blockFields, fieldElement, fsFields, fsToElements, type FsLayout } from "../layout/fantasy";
 import { readStatblock } from "../layout/statblock";
-import { PIECE_KINDS, pieceMarkdown, tabPieces, tabTables, type PieceKind } from "../vault/pieces";
+import { evaluate, type Scope } from "../layout/expr";
+import { findBlocks } from "../vault/markdown";
+import { PIECE_KINDS, pieceMarkdown, type PieceKind } from "../vault/pieces";
 import { PART_EXAMPLES, examplePart } from "../kit/layouts";
 import { layoutSwitches } from "../layout/switches";
 import type { SwitchButton } from "../scripts/api";
-import { renderPart, type BaseCtx } from "../web/layout/render";
+import { readSource, renderPart, type BaseCtx } from "../web/layout/render";
 import { h } from "../web/h";
 import { scopeCss } from "./scopeCss";
-import { localCopy, makeGlobal, setPartContent } from "../layout/globals";
+import { globalElementName, hasLoop, holdsElement, linkGlobalElements, localElement, makeGlobalElement } from "../layout/globals";
 import PHONE_CSS from "../web/app.css?raw";
 
 /** A note the live view draws the tab of (see Pages.previewOf). */
@@ -45,10 +48,14 @@ export interface PreviewSource {
   text: string;
   /** The tab's text with everything in it (where pieces are found: tables, code blocks…). */
   tabText: string;
+  /** The whole note's text (its code blocks outside the tab are listed in the Data list). */
+  noteText?: string;
   /** Whose actions parts call. */
   player: string | null;
   /** The note is the player's own: "own note only" parts are drawn. */
   editable: boolean;
+  /** A part drawing code blocks in notes: the block it is drawn with. */
+  block?: { lang: string; note: string; source: string };
 }
 
 export interface LayoutEditorOptions {
@@ -61,8 +68,13 @@ export interface LayoutEditorOptions {
   actions: string[];
   /** Developer mode: shows setup scripts, CSS, element scripts and Script elements. */
   developer?: boolean;
-  /** Settings → Parts: the global parts (changed in place; the layout holds these same objects). */
-  globals?: LayoutPart[];
+  /** Settings → Parts: the global elements (changed in place; layouts hold these same objects). */
+  globalElements?: LayoutElement[];
+  /**
+   * Editing one global element on its own (Settings → Parts): the layout's only part is just its
+   * frame (the part around it in a tab, for the live view); the element stays its only element.
+   */
+  globalElement?: LayoutElement;
   /** The live view: notes to draw the tab of, their data, and actions run for a player (read only). */
   preview?: {
     notes: { path: string; title: string }[];
@@ -71,7 +83,7 @@ export interface LayoutEditorOptions {
     /** Settings → General → Phone → Global CSS. */
     globalCss: string;
   };
-  /** Editing one global part on its own (Settings → Parts): no other parts can be added, none removed or unlinked. */
+  /** Editing one global element on its own (Settings → Parts): no other parts can be added or removed. */
   globalOnly?: boolean;
   /** The part selected when it opens (default: the first). */
   select?: LayoutPart;
@@ -91,7 +103,7 @@ const ELEMENT_SCRIPT_HELP =
   "Runs once the element is drawn. ctx.el (the element), ctx.value (its value), ctx.item / ctx.parent / ctx.index (in a list), ctx.data (the part's data), ctx.part (what the setup returned), ctx.tap(fn), ctx.drag(data, label), ctx.drop({ accept, drop }), ctx.set(value) (statblock fields), ctx.h, ctx.ui, ctx.get / ctx.call (actions), ctx.toast, ctx.roll, ctx.store.";
 const SETUP_HELP =
   "Runs before the elements: what it returns is ctx.part for their scripts, and `part` in their expressions (helpers, sheets, actions). ctx.data is the part's data.";
-const EXPR_HELP = "JavaScript: a statblock field (hp, stats[0]), a name of the action's result (me.purse), item.… in a list, data for all of it.";
+const EXPR_HELP = "JavaScript: a statblock field (hp, stats[0]), a name of what its parent passes down (purse, items), a field of the entry in a list (name), data for all of the part's data.";
 
 export class LayoutEditor extends Modal {
   private sel: Selection = null;
@@ -117,7 +129,7 @@ export class LayoutEditor extends Modal {
   private liveTimer: number | undefined;
   private liveCleanup: (() => void) | null = null;
   /** What is being dragged: an element of the tree, or something new from the palette. */
-  private dragging: { id: string } | { make: () => LayoutElement; block?: string } | null = null;
+  private dragging: { id: string; from?: LayoutElement[] } | { make: () => LayoutElement; block?: string; data?: string; ctx?: string; source?: string } | null = null;
 
   constructor(app: App, private o: LayoutEditorOptions) {
     super(app);
@@ -135,7 +147,7 @@ export class LayoutEditor extends Modal {
     if (!this.o.preview) this.mode = "tree";
     this.inspectorEl = main.createDiv({ cls: "phle-inspector" });
     const first = this.o.select && this.o.layout.parts.includes(this.o.select) ? this.o.select : this.o.layout.parts[0];
-    if (first) this.sel = { part: first, el: null };
+    if (first) this.sel = { part: first, el: this.o.globalElement && first.elements.includes(this.o.globalElement) ? this.o.globalElement : null };
     // On the document: clicking a row doesn't focus anything inside the modal.
     activeDocument.addEventListener("keydown", this.onKey, true);
     this.drawAll();
@@ -186,6 +198,7 @@ export class LayoutEditor extends Modal {
   }
 
   private changed(redraw: "tree" | "all" | "none" = "tree") {
+    this.keepFrame();
     this.o.onChange();
     if (redraw === "none" && this.mode === "live") this.drawTree();
     if (redraw === "all") this.drawAll();
@@ -193,6 +206,32 @@ export class LayoutEditor extends Modal {
       this.drawTree();
       this.drawPalette();
     }
+  }
+
+  /** Editing a global element on its own: it stays the frame's only element (what lands beside it goes inside it). */
+  private keepFrame() {
+    const g = this.o.globalElement;
+    const part = this.parts[0];
+    if (!g || !part || (part.elements.length === 1 && part.elements[0] === g)) return;
+    const extra = part.elements.filter((x) => x !== g);
+    if (extra.length) {
+      if (ELEMENT_TYPES[g.type].container) (g.children ??= []).push(...extra);
+      else new Notice(`Only "${globalElementName(g)}" is edited here: what is put beside it isn't kept.`);
+    }
+    part.elements.splice(0, part.elements.length, g);
+    if (this.sel && this.sel.part !== part) this.sel = { part, el: g };
+  }
+
+  /** Every element list of this layout (to find global elements in). */
+  private lists(): LayoutElement[][] {
+    return this.parts.map((p) => p.elements);
+  }
+
+  /** After putting an element somewhere: an element put inside itself (through global elements) is taken back. */
+  private looped(): boolean {
+    if (!hasLoop(this.lists())) return false;
+    new Notice("A global element can't be put inside itself.");
+    return true;
   }
 
   private drawAll() {
@@ -279,7 +318,7 @@ export class LayoutEditor extends Modal {
   /** Deletes the selected elements (with what is inside them), or the selected part. */
   private deleteSelected(): boolean {
     if (this.sel && !this.sel.el) return this.deletePart(this.sel.part);
-    const list = this.selected();
+    const list = this.selected().filter((e) => e !== this.o.globalElement);
     if (!list.length || !this.sel) return false;
     this.remember();
     const part = this.sel.part;
@@ -311,14 +350,9 @@ export class LayoutEditor extends Modal {
     const prev = from.pop();
     if (!prev) return false;
     to.push(structuredClone(this.parts));
-    // A global part comes back as itself, with its content of then (in every tab).
-    const restored = prev.map((p) => {
-      const g = p.global ? this.o.globals?.find((x) => x.global === p.global) : undefined;
-      if (!g) return p;
-      setPartContent(g, p);
-      return g;
-    });
-    this.parts.splice(0, this.parts.length, ...restored);
+    this.parts.splice(0, this.parts.length, ...prev);
+    // Global elements too (wherever they are).
+    if (this.o.globalElements) linkGlobalElements(this.lists(), this.o.globalElements, true);
     this.sel = this.parts[0] ? { part: this.parts[0], el: null } : null;
     this.picked = [];
     this.changed("all");
@@ -361,120 +395,375 @@ export class LayoutEditor extends Modal {
       const list = el.createDiv({ cls: "phle-chips" });
       for (const f of fields ?? []) this.chip(list, kindIcon(f.kind), f.label, `${f.key} (${f.kind})`, () => fieldElement(f));
     }
-    if (!this.o.globalOnly) this.drawGlobalParts(el);
-    this.drawTabBlocks(el);
+    this.drawGlobalElements(el);
+    this.drawData(el);
   }
 
-  /** Settings → Parts: click one to put it in this tab, linked (editing it changes it everywhere). */
-  private drawGlobalParts(el: HTMLElement) {
-    const globals = this.o.globals;
+  /** Settings → Parts → Global elements: click or drag one to put it here, linked. */
+  private drawGlobalElements(el: HTMLElement) {
+    const globals = this.o.globalElements;
     if (!globals) return;
-    el.createDiv({ cls: "phle-head", text: "Global parts" });
+    el.createDiv({ cls: "phle-head", text: "Global elements" });
     if (!globals.length) {
-      el.createDiv({ cls: "phle-hint", text: "None yet: select a part and use \"Make it global\" to share it between tabs." });
+      el.createDiv({ cls: "phle-hint", text: "None yet: select an element and use \"Make it global\" to share it (with what is inside it)." });
       return;
     }
-    el.createDiv({ cls: "phle-hint", text: "Click to add one to this tab, linked: editing it here changes it in every tab." });
+    el.createDiv({ cls: "phle-hint", text: "Click or drag one to put it here, linked: editing it changes it everywhere (each of its uses)." });
     const list = el.createDiv({ cls: "phle-chips is-list" });
     for (const g of globals) {
-      const here = this.parts.includes(g);
-      const chip = list.createDiv({ cls: "phle-chip" + (here ? " is-disabled" : ""), attr: { "aria-label": here ? "Already in this tab" : `Add "${g.name}" to this tab` } });
+      if (g === this.o.globalElement) continue;
+      const here = holdsElement(this.lists(), g);
+      const chip = list.createDiv({ cls: "phle-chip", attr: { draggable: "true", "aria-label": `Put "${globalElementName(g)}" here${here ? " (already used in this tab)" : ""}` } });
       setIcon(chip.createSpan({ cls: "phle-chip-icon" }), "link");
-      chip.createSpan({ text: g.name || "(unnamed)" });
+      chip.createSpan({ text: globalElementName(g) });
       chip.onclick = () => {
-        if (this.parts.includes(g)) return void new Notice(`"${g.name}" is already in this tab.`);
         this.remember();
-        this.parts.push(g);
-        this.sel = { part: g, el: null };
-        this.changed("all");
+        this.add(g);
       };
+      chip.ondragstart = (e) => {
+        this.dragging = { make: () => g };
+        e.dataTransfer?.setData("text/plain", globalElementName(g));
+      };
+      chip.ondragend = () => (this.dragging = null);
     }
   }
 
-  /** Takes a part out of its global part: this tab gets its own copy. */
-  private unlink(part: LayoutPart) {
-    const i = this.parts.indexOf(part);
-    if (i < 0) return;
+  /** Takes an element out of its global element: here, it becomes a copy of its own. */
+  private unlinkElement(part: LayoutPart, e: LayoutElement) {
+    const at = findParent(part.elements, e.id);
+    if (!at) return;
     this.remember();
-    const c = localCopy(part);
-    this.parts[i] = c;
-    this.sel = { part: c, el: null };
-    new Notice(`"${part.name}" is now this tab's own copy; the global part is unchanged.`);
+    const c = localElement(e, this.o.globalElements ?? []);
+    at.list[at.index] = c;
+    this.sel = { part, el: c };
+    new Notice(`"${globalElementName(e)}" is now a copy of its own here; the global element is unchanged.`);
     this.changed("all");
   }
 
+  /** What each part reads with the drawn note (key: part, its source, note), for the Data list. */
+  private partData = new Map<string, { ok: boolean; value: unknown }>();
+
+  private dataKey(part: LayoutPart) {
+    return JSON.stringify([part.id, part.source, part.block, part.action, part.args, this.liveNote]);
+  }
+
+  /** Reads the part's code block with the drawn note (an action's data is not listed). */
+  private async loadPartData(part: LayoutPart): Promise<void> {
+    const key = this.dataKey(part);
+    if (this.partData.has(key)) return;
+    this.partData.set(key, { ok: false, value: undefined });
+    const src = await this.liveSource();
+    let value: unknown = null;
+    try {
+      if (part.source === "block" && src) value = readStatblock(src.markdown, src.block?.lang ?? (part.block?.trim() || "statblock"));
+    } catch (e) {
+      value = { error: (e as Error).message };
+    }
+    this.partData.set(key, { ok: true, value });
+  }
+
+  /** What an element sees (see contextOf), by part, note and the elements around it. */
+  private contexts = new Map<string, DataContext | null>();
+
   /**
-   * What the tab of the drawn note holds: tables, code blocks, math blocks, callouts, footnotes,
-   * rules. Each becomes a Note text showing that piece (the same piece of every note); a YAML code
-   * block brings its fields instead (+ makes a new part reading it).
+   * What the elements inside `around` (outermost first) read, from code blocks only: a code block
+   * part's block, then each one's code block (Data from), value (its path) or list entry (a sample
+   * of the first entries). An action's data is not listed.
    */
-  private drawTabBlocks(el: HTMLElement) {
-    if (!this.o.preview || !this.liveNote) return;
-    el.createDiv({ cls: "phle-head", text: "Elements in this tab" });
-    if (!this.liveData.has(this.liveNote)) {
-      el.createDiv({ cls: "phle-hint", text: "Reading the note…" });
-      void this.liveSource().then(() => this.drawPalette());
+  private async contextOf(part: LayoutPart, around: LayoutElement[]): Promise<DataContext> {
+    const src = await this.liveSource();
+    let value: unknown = null;
+    let label = "";
+    if (part.source === "block") {
+      await this.loadPartData(part);
+      value = this.partData.get(this.dataKey(part))?.value ?? null;
+      label = `the part's \`${part.block?.trim() || "statblock"}\` block`;
+    }
+    let key = "";
+    const base = this.sourceBase(src);
+    const read = (v: unknown, path: string) => evaluate(path, { ...(v && typeof v === "object" && !Array.isArray(v) ? (v as Scope) : {}), here: v }, () => undefined);
+    for (const a of around) {
+      const name = a.label?.trim() ? `"${a.label.trim()}"` : ELEMENT_TYPES[a.type].name.toLowerCase();
+      if (!changesData(a)) continue;
+      if (a.source?.lang?.trim()) {
+        try {
+          value = await readSource(a.source, base);
+        } catch (e) {
+          value = { error: (e as Error).message };
+        }
+        label = `the \`${a.source.lang}\` block${a.source.from && a.source.from !== "tab" ? "s" : ""} (${name})`;
+        if (a.path?.trim()) value = read(value, a.path);
+      } else if (!label) continue;
+      else if (a.path?.trim()) {
+        value = read(value, a.path);
+        label = `${a.path.trim()} (${name})`;
+      }
+      if (a.type === "list") {
+        value = sampleEntry(value);
+        label = `each entry of ${name}`;
+      }
+      key = a.id;
+    }
+    return { value: label ? value : null, label, key };
+  }
+
+  /** What readSource needs, for the drawn note (actions run for its player). */
+  private sourceBase(src: PreviewSource | null | undefined) {
+    return { markdown: src?.markdown ?? "", note: src?.path ?? this.liveNote, block: src?.block, get: (n: string, a?: unknown) => this.o.preview!.get(n, a ?? {}, src?.player ?? null) };
+  }
+
+  /** Which element's data an element reads (the closest one around it changing it; "" for the part's). */
+  private contextKey(part: LayoutPart, e: LayoutElement): string {
+    const around = ancestorsOf(part.elements, e) ?? [];
+    for (let i = around.length - 1; i >= 0; i--) if (changesData(around[i])) return around[i].id;
+    return "";
+  }
+
+  /**
+   * The Data list, code block data only. First, where the selection is: what a selected container
+   * gives its elements, or what the selected element's parent passes down (paths written from there:
+   * `items`, not `me.items`). Then every code block: of this tab, of the rest of the note, of the vault.
+   */
+  private drawData(el: HTMLElement) {
+    const part = this.sel?.part;
+    if (!part || !this.o.preview) return;
+    el.createDiv({ cls: "phle-head", text: "Data" });
+    const sel = this.sel?.el ?? null;
+    const inside = !!sel && ELEMENT_TYPES[sel.type].container;
+    const around = sel ? [...(ancestorsOf(part.elements, sel) ?? []), ...(inside ? [sel] : [])] : [];
+    const ck = JSON.stringify([this.dataKey(part), around.map((a) => [a.id, a.type, a.path, a.source])]);
+    if (!this.contexts.has(ck)) {
+      el.createDiv({ cls: "phle-hint", text: "Reading the data…" });
+      this.contexts.set(ck, null);
+      void this.contextOf(part, around).then((c) => {
+        this.contexts.set(ck, c);
+        this.drawPalette();
+      });
       return;
     }
+    const got = this.contexts.get(ck);
+    if (!got) {
+      el.createDiv({ cls: "phle-hint", text: "Reading the data…" });
+      return;
+    }
+    const v = got.value;
+    if (got.label) {
+      const who = inside ? "Its elements read" : sel ? "Its parent passes down" : "The part reads";
+      if (!v || typeof v !== "object") el.createDiv({ cls: "phle-hint", text: `${who} ${got.label}: nothing with the drawn note.` });
+      else {
+        el.createDiv({ cls: "phle-hint", text: `${who} ${got.label}. Drag a field onto an element ${inside ? "inside it" : "beside it"}: it reads it. Click one for a new element.` });
+        this.dataFields(el.createDiv({ cls: "phle-data" }), v as Record<string, unknown>, "", 0, got.key);
+      }
+    }
+    this.drawBlockSources(el);
+  }
+
+  /** Code block data loaded for the Data list (by where, language and note), and the blocks unfolded there. */
+  private blockData = new Map<string, unknown>();
+  private openBlocks = new Set<string>();
+  /** The vault's code block languages (null: not read yet). */
+  private vaultLangs: { lang: string; notes: number }[] | null = null;
+
+  /**
+   * Every code block, in this order: of this tab, of the rest of the note, of the vault (by
+   * language). Unfold one for its fields ([[links]] to notes with a code block bring theirs). Drag a
+   * block onto a container (or a list, for the vault's) to make it read it; drag a field onto an
+   * element (it reads it from that block); click for a new element.
+   */
+  private drawBlockSources(el: HTMLElement) {
     const src = this.liveData.get(this.liveNote);
-    const note = this.o.preview.notes.find((n) => n.path === this.liveNote)?.title ?? "the note";
-    if (!src) {
-      el.createDiv({ cls: "phle-hint", text: `${note} has no such tab.` });
-      return;
+    const langsOf = (text: string) => [...new Set(findBlocks(text).map((b) => b.lang).filter(Boolean))];
+    const tab = langsOf(src?.markdown ?? "");
+    const note = langsOf(src?.noteText ?? "").filter((l) => !tab.includes(l));
+    if (this.vaultLangs === null) {
+      this.vaultLangs = [];
+      void Promise.resolve(this.o.preview!.get("@langs", {}, null))
+        .then((r) => (this.vaultLangs = Array.isArray(r) ? (r as { lang: string; notes: number }[]) : []))
+        .catch(() => undefined)
+        .then(() => this.drawPalette());
     }
-    const pieces = tabPieces(src.tabText);
-    if (!pieces.length) {
-      el.createDiv({ cls: "phle-hint", text: `No tables, code blocks, math, callouts, footnotes or rules in this tab of ${note}.` });
-      return;
+    const vault = this.vaultLangs.filter((x) => !tab.includes(x.lang) && !note.includes(x.lang));
+    const section = (title: string, hint: string, langs: { lang: string; notes?: number }[], from: "tab" | "note" | "notes") => {
+      if (!langs.length) return;
+      el.createDiv({ cls: "phle-subhead", text: title, attr: { "aria-label": hint } });
+      const box = el.createDiv({ cls: "phle-data" });
+      for (const { lang, notes } of langs) this.drawBlock(box, src, lang, from, notes);
+    };
+    section("In this tab", "The tab's code blocks: what Data from \"A code block of this tab\" reads.", tab.map((lang) => ({ lang })), "tab");
+    section("In this note", "Code blocks elsewhere in the note: Data from \"A code block of this note\".", note.map((lang) => ({ lang })), "note");
+    section("In the vault", "Code blocks of other notes: Data from \"Code blocks of other notes\", a list (one entry per block).", vault, "notes");
+  }
+
+  private drawBlock(box: HTMLElement, src: PreviewSource | null | undefined, lang: string, from: "tab" | "note" | "notes", notes?: number) {
+    const key = JSON.stringify([from, lang, this.liveNote]);
+    const ctx = `block:${JSON.stringify({ from, lang })}`;
+    const source = (): DataSource => (from === "tab" ? { lang } : { lang, from });
+    const make = () => (from === "notes" ? newElement("list", { source: source(), children: [newElement("text", { label: "{title}" })] }) : newElement("group", { source: source() }));
+    const open = this.openBlocks.has(key);
+    const row = box.createDiv({ cls: "phle-chip phle-data-field phle-data-block", attr: { draggable: "true", "aria-label": from === "notes" ? `\`\`\`${lang} in ${notes} note(s): drop it on a list` : `\`\`\`${lang}: drop it on a group, row or list` } });
+    const fold = row.createSpan({ cls: "phle-part-fold" });
+    setIcon(fold, open ? "chevron-down" : "chevron-right");
+    fold.onclick = (ev) => {
+      ev.stopPropagation();
+      if (open) this.openBlocks.delete(key);
+      else this.openBlocks.add(key);
+      this.drawPalette();
+    };
+    setIcon(row.createSpan({ cls: "phle-chip-icon" }), "file-code");
+    row.createSpan({ text: lang });
+    if (notes !== undefined) row.createSpan({ cls: "phle-data-sample", text: `${notes} note${notes === 1 ? "" : "s"}` });
+    row.onclick = () => this.addHere(make());
+    row.ondragstart = (ev) => {
+      this.dragging = { make, source: JSON.stringify(source()) };
+      ev.dataTransfer?.setData("text/plain", lang);
+    };
+    row.ondragend = () => (this.dragging = null);
+    if (!open) return;
+    if (!this.blockData.has(key)) {
+      this.blockData.set(key, undefined);
+      const base = this.sourceBase(src);
+      const load = from === "notes" ? Promise.resolve(base.get("@blocks", { lang, from: "notes", limit: 5 })).then(sampleEntry) : readSource(source(), base);
+      void load
+        .catch((e: Error) => ({ error: e.message }))
+        .then((v) => this.blockData.set(key, v ?? null))
+        .then(() => this.drawPalette());
     }
-    el.createDiv({ cls: "phle-hint", text: `In ${note}. Click or drag to show one in a part (the same piece of each note). A YAML code block brings its fields; + makes a part reading it.` });
-    const list = el.createDiv({ cls: "phle-chips is-list" });
-    const firstOf = new Set<string>();
-    // Tables parts can read (`tables[i]`): those of the tab's own text (not of titles shown inside it).
-    const ownTables = tabPieces(src.markdown).filter((x) => x.kind === "table");
-    const tableData = tabTables(src.markdown);
-    for (const p of pieces) {
-      const ti = p.kind === "table" ? ownTables.findIndex((x) => x.markdown === p.markdown) : -1;
-      if (ti >= 0) {
-        // A markdown table: a Table element reading it, so each note shows its own.
-        const headers = tableData[ti].headers;
-        this.chip(list, "table", `Table ${p.index} · ${p.label}`, `A Table element showing tables[${ti}] (${tableData[ti].rows.length} rows): the same table of each note.`, () =>
-          newElement("table", { path: `tables[${ti}]`, headers: headers.join(", ") }),
-        );
-        continue;
+    const v = this.blockData.get(key);
+    if (v === undefined) box.createDiv({ cls: "phle-hint", text: "Reading…" });
+    else if (!v || typeof v !== "object") box.createDiv({ cls: "phle-hint", text: "Empty, or not YAML." });
+    else this.dataFields(box, v as Record<string, unknown>, "", 1, ctx);
+  }
+
+  private dataFields(el: HTMLElement, obj: Record<string, unknown>, prefix: string, depth: number, ctx: string) {
+    // Fields of a code block of the list below: the new element reads that block itself.
+    const block = ctx.startsWith("block:") ? (JSON.parse(ctx.slice(6)) as { from: "tab" | "note" | "notes"; lang: string }) : null;
+    for (const [k, v] of Object.entries(obj)) {
+      if (!/^[A-Za-z_$][\w$]*$/.test(k) || typeof v === "function") continue;
+      const path = prefix ? `${prefix}.${k}` : k;
+      const arr = Array.isArray(v);
+      const linked = !arr && !!v && typeof v === "object" && typeof (v as Record<string, unknown>).$link === "string";
+      const obj2 = !arr && !!v && typeof v === "object";
+      const row = el.createDiv({ cls: "phle-chip phle-data-field", attr: { draggable: "true", "aria-label": linked ? `${path}: ${(v as Record<string, unknown>).$link} (its code block's fields below)` : path.replace(/\[\]/g, "[ ]") } });
+      row.style.marginLeft = `${depth * 14}px`;
+      setIcon(row.createSpan({ cls: "phle-chip-icon" }), linked ? "link" : arr ? "list" : obj2 ? "braces" : "text-cursor-input");
+      row.createSpan({ text: k });
+      row.createSpan({
+        cls: "phle-data-sample",
+        text: linked ? String((v as Record<string, unknown>).$link).replace(/^\[\[|\]\]$/g, "").slice(0, 24) : arr ? `${v.length} entr${v.length === 1 ? "y" : "ies"}` : obj2 ? "" : String(v ?? "—").slice(0, 24),
+      });
+      // A field of a list's entries: a list of it, reading the field in each entry.
+      const at = path.lastIndexOf("[]");
+      const make = () => {
+        const e = linked ? newElement("field", { label: k }) : dataElement(k, v);
+        let out = at < 0 ? Object.assign(e, { path }) : newElement("list", { path: path.slice(0, at), children: [Object.assign(e, { path: path.slice(at + 3) })] });
+        if (block?.from === "notes") out = newElement("list", { source: { lang: block.lang, from: "notes" }, children: [out] });
+        else if (block) out.source = block.from === "tab" ? { lang: block.lang } : { lang: block.lang, from: block.from };
+        return out;
+      };
+      row.onclick = () => this.addHere(make());
+      row.ondragstart = (ev) => {
+        this.dragging = { make, data: path, ctx };
+        ev.dataTransfer?.setData("text/plain", path);
+      };
+      row.ondragend = () => (this.dragging = null);
+      if (depth >= 4) continue;
+      if (obj2) this.dataFields(el, v as Record<string, unknown>, path, depth + 1, ctx);
+      // A list: the fields of its entries (as in an entry of a list reading it).
+      if (arr) {
+        const first = sampleEntry(v);
+        if (first && typeof first === "object") this.dataFields(el, first as Record<string, unknown>, `${path}[]`, depth + 1, ctx);
       }
-      const info = PIECE_KINDS[p.kind];
-      // The first YAML block of a language: its fields (parts read the first block of a language).
-      const data = p.kind === "code" && p.lang && !firstOf.has(p.lang) ? readStatblock(src.markdown, p.lang) : null;
-      if (p.lang) firstOf.add(p.lang);
-      if (data && typeof data === "object" && !Array.isArray(data)) {
-        const lang = p.lang!;
-        const layout = typeof (data as Record<string, unknown>).layout === "string" ? String((data as Record<string, unknown>).layout) : "";
-        const fs = layout ? this.fsLayouts.find((l) => l.name === layout) : undefined;
-        const fields = () => (fs ? fsToElements(fs).elements : blockFields(data).map(fieldElement));
-        const chip = this.chip(
-          list,
-          "braces",
-          `${lang}${layout ? ` · ${layout}` : ""} (fields)`,
-          `The \`${lang}\` block's fields: ${Object.keys(data).slice(0, 8).join(", ")}${fs ? ` (as the "${fs.name}" layout arranges them)` : ""}`,
-          () => newElement("group", { children: fields() }),
-          lang,
-        );
-        const plus = chip.createSpan({ cls: "phle-chip-plus", attr: { "aria-label": "As a new part reading this block" } });
-        setIcon(plus, "plus-square");
-        plus.onclick = (ev) => {
-          ev.stopPropagation();
-          const part = newPart(fs ? fs.name : lang, { source: "block", block: lang, statblock: fs?.name, elements: fields() });
-          this.remember();
-          const i = this.sel ? this.parts.indexOf(this.sel.part) : -1;
-          this.parts.splice(i >= 0 ? i + 1 : this.parts.length, 0, part);
-          this.sel = { part, el: null };
-          this.changed("all");
-        };
-        continue;
-      }
-      this.chip(list, info.icon, `${info.name} ${p.index}${p.kind === "hr" ? "" : ` · ${p.label}`}`, p.markdown.slice(0, 300), () => newElement("note", { piece: p.ref }));
     }
+  }
+
+  /** A new element inside the selected container, else beside the selected element. */
+  private addHere(e: LayoutElement) {
+    if (this.sel?.el && ELEMENT_TYPES[this.sel.el.type].container) this.addInside(e);
+    else this.addBeside(e);
+  }
+
+  /** Puts a new element after the selected one (in the same parent: it reads the same data), or at the end of the part. */
+  private addBeside(e: LayoutElement) {
+    const part = this.sel?.part ?? this.parts[this.parts.length - 1];
+    if (!part) return this.add(e);
+    this.remember();
+    const at = this.sel?.el ? findParent(part.elements, this.sel.el.id) : null;
+    if (at) at.list.splice(at.index + 1, 0, e);
+    else part.elements.push(e);
+    this.sel = { part, el: e };
+    this.changed("all");
+  }
+
+  /** Puts a new element at the end of the selected container (it reads what the container passes down). */
+  private addInside(e: LayoutElement) {
+    const part = this.sel?.part;
+    const at = this.sel?.el;
+    if (!part || !at) return this.addBeside(e);
+    this.remember();
+    (at.children ??= []).push(e);
+    this.sel = { part, el: e };
+    this.changed("all");
+  }
+
+  /** A data field (or a code block) dragged onto an element: the element reads it. */
+  private bindDropped(part: LayoutPart, e: LayoutElement): boolean {
+    const d = this.dragging;
+    if (!d || !("make" in d) || (d.data === undefined && d.source === undefined)) return false;
+    this.dragging = null;
+    this.remember();
+    if (d.source !== undefined) {
+      const src = JSON.parse(d.source) as DataSource;
+      if (src.from === "notes" ? e.type !== "list" : !PASSES.has(e.type) && e.type !== "list") {
+        new Notice(src.from === "notes" ? "The vault's blocks are a list (one entry per block): drop it on a list." : "Only groups, rows, grids, collapses, tabs and lists read a code block (their elements then read its fields).", 6000);
+        return true;
+      }
+      e.source = src;
+      delete e.path;
+    } else if (!this.bind(part, e, d.data!, d.ctx ?? "")) return true;
+    this.sel = { part, el: e };
+    this.changed("all");
+    return true;
+  }
+
+  /**
+   * Makes `e` read `path` of the data of `ctx`: a contextKey (only where that data is what it
+   * reads), or a code block of the Data list (`block:{from, lang}`: it reads that block itself).
+   */
+  private bind(part: LayoutPart, e: LayoutElement, path: string, ctx: string): boolean {
+    const at = path.lastIndexOf("[]");
+    if (ctx.startsWith("block:")) {
+      const b = JSON.parse(ctx.slice(6)) as { from: "tab" | "note" | "notes"; lang: string };
+      if (b.from === "notes" || at >= 0) {
+        new Notice(b.from === "notes" ? "Drop the block onto a list first (one entry per block), then its fields inside it." : `${path.replace(/\[\]/g, "")} is a field of each entry of ${path.slice(0, at)}: click it for a new list.`, 6000);
+        return false;
+      }
+      const src: DataSource = b.from === "tab" ? { lang: b.lang } : { lang: b.lang, from: b.from };
+      // Already inside an element reading that block (as it is): its field, by name.
+      const around = (ancestorsOf(part.elements, e) ?? []).filter(changesData);
+      const last = around[around.length - 1];
+      if (last && !last.path?.trim() && last.type !== "list" && JSON.stringify(last.source) === JSON.stringify(src)) delete e.source;
+      else e.source = src;
+      e.path = path || undefined;
+      return true;
+    }
+    const here = this.contextKey(part, e);
+    // A field of a list's entries, dropped inside a list of them.
+    const list = at >= 0 ? (ancestorsOf(part.elements, e) ?? []).slice().reverse().find((a) => a.type === "list") : undefined;
+    if (at >= 0 && list && list.id === here && this.contextKey(part, list) === ctx && (list.path?.trim() ?? "") === path.slice(0, at) && !path.slice(at + 2).includes("[]")) {
+      e.path = path.slice(at + 3) || "here";
+      return true;
+    }
+    if (here !== ctx || at >= 0) {
+      new Notice(
+        at >= 0
+          ? `${path.replace(/\[\]/g, "")} is a field of each entry of ${path.slice(0, at)}: drop it inside a list of ${path.slice(0, at)}, or click it for a new list.`
+          : "This field is not in what this element's parent passes down: select an element there to see its data.",
+        6000,
+      );
+      return false;
+    }
+    e.path = path === "" && e.type !== "list" ? "here" : path || undefined;
+    return true;
   }
 
   /** A part gets fields of a code block: a part reading nothing reads it from now on; another source is told. */
@@ -518,6 +807,11 @@ export class LayoutEditor extends Modal {
       if (p) p.list.splice(p.index + 1, 0, e);
       else part.elements.push(e);
     } else part.elements.push(e);
+    if (this.looped()) {
+      const back = findParent(part.elements, e.id);
+      if (back) back.list.splice(back.index, 1);
+      return;
+    }
     this.sel = { part, el: e };
     this.changed("all");
   }
@@ -624,11 +918,20 @@ export class LayoutEditor extends Modal {
     setIcon(reload, "refresh-cw");
     reload.onclick = () => {
       this.liveData.clear();
+      this.partData.clear();
+      this.contexts.clear();
+      this.blockData.clear();
+      this.vaultLangs = null;
       this.liveKey = "";
       this.drawLive();
       this.drawPalette();
     };
   }
+
+  /** Global elements unfolded in the Elements list (by id); linked ones are folded by default. */
+  private openEls = new Set<string>();
+  /** Other elements folded in the Elements list (by id); they are open by default. */
+  private closedEls = new Set<string>();
 
   /** Parts unfolded in the Elements list (by id); the others show only their title. */
   private openParts = new Set<string>();
@@ -658,10 +961,6 @@ export class LayoutEditor extends Modal {
       head.createSpan({ cls: "phle-row-desc", text: sourceText(part) });
       if (part.dmSwitch?.key) setIcon(head.createSpan({ cls: "phle-row-marks", attr: { "aria-label": `Toggled by the DM (${part.dmSwitch.key})` } }), "toggle-right");
       const btns = head.createSpan({ cls: "phle-row-btns" });
-      if (part.global && !this.o.globalOnly) {
-        this.iconBtn(btns, "link", "Global part: editing it changes it in every tab. Click to unlink (this tab gets its own copy).", false, () => this.unlink(part));
-        btns.lastElementChild?.addClass("phle-linked");
-      }
       this.iconBtn(btns, "arrow-up", "Move up", i === 0, () => {
         [this.parts[i - 1], this.parts[i]] = [this.parts[i], this.parts[i - 1]];
         this.changed();
@@ -678,7 +977,7 @@ export class LayoutEditor extends Modal {
         return;
       }
       const list = box.createDiv({ cls: "phle-elements" });
-      for (const e of part.elements) this.drawRow(list, part, e, 0);
+      for (const e of part.elements) this.drawRow(list, part, e, 0, part.elements);
       // Dropped below the last element: last in the part.
       const end = box.createDiv({ cls: "phle-end", text: part.elements.length ? "" : "Empty: add elements from the left." });
       this.dropZone(end, (moved) => part.elements.push(moved), part);
@@ -775,6 +1074,7 @@ export class LayoutEditor extends Modal {
         toast: (t: string) => new Notice(String(t)),
         roll: () => null,
         noActions: true,
+        block: src?.block,
         onElement: (e: LayoutElement, node: HTMLElement) => this.hookLive(part, e, node),
       };
       try {
@@ -892,6 +1192,7 @@ export class LayoutEditor extends Modal {
       ev.preventDefault();
       ev.stopPropagation();
       clear();
+      if (this.bindDropped(part, e)) return;
       const z = zone(ev);
       this.drop((moved) => {
         if (z === "inside") (e.children ??= []).push(moved);
@@ -903,7 +1204,8 @@ export class LayoutEditor extends Modal {
     });
   }
 
-  private drawRow(parent: HTMLElement, part: LayoutPart, e: LayoutElement, depth: number) {
+  /** `holder`: the list holding it (an element used twice is moved from where it was grabbed). */
+  private drawRow(parent: HTMLElement, part: LayoutPart, e: LayoutElement, depth: number, holder: LayoutElement[]) {
     const info = ELEMENT_TYPES[e.type];
     const row = parent.createDiv({ cls: "phle-row" + (this.selected().includes(e) ? " is-selected" : ""), attr: { draggable: "true" } });
     row.style.paddingLeft = `${8 + depth * 18}px`;
@@ -911,6 +1213,14 @@ export class LayoutEditor extends Modal {
     row.createSpan({ cls: "phle-row-type", text: info.name });
     row.createSpan({ cls: "phle-row-desc", text: summary(e) });
     const marks = row.createSpan({ cls: "phle-row-marks" });
+    if (e.global && e !== this.o.globalElement) {
+      const link = marks.createSpan({ cls: "phle-linked", attr: { "aria-label": `Global element "${globalElementName(e)}": editing it changes it everywhere. Click to unlink (a copy of its own here).` } });
+      setIcon(link, "link");
+      link.onclick = (ev) => {
+        ev.stopPropagation();
+        this.unlinkElement(part, e);
+      };
+    }
     if (e.dmSwitch?.key) setIcon(marks.createSpan({ attr: { "aria-label": `Toggled by the DM (${e.dmSwitch.key})` } }), "toggle-right");
     if (e.when?.trim()) setIcon(marks.createSpan({ attr: { "aria-label": `Shown when ${e.when}` } }), "eye");
     if (e.startHidden) setIcon(marks.createSpan({ attr: { "aria-label": "Hidden until an action shows it" } }), "eye-off");
@@ -927,7 +1237,7 @@ export class LayoutEditor extends Modal {
     };
     row.ondragstart = (ev) => {
       ev.stopPropagation();
-      this.dragging = { id: e.id };
+      this.dragging = { id: e.id, from: holder };
       ev.dataTransfer?.setData("text/plain", e.id);
     };
     row.ondragend = () => (this.dragging = null);
@@ -950,6 +1260,7 @@ export class LayoutEditor extends Modal {
       ev.preventDefault();
       ev.stopPropagation();
       row.removeClass("drop-before", "drop-after", "drop-inside");
+      if (this.bindDropped(part, e)) return;
       const z = zone(ev);
       this.drop((moved) => {
         if (z === "inside") (e.children ??= []).push(moved);
@@ -959,7 +1270,29 @@ export class LayoutEditor extends Modal {
         }
       }, part);
     };
-    for (const c of e.children ?? []) this.drawRow(parent, part, c, depth + 1);
+    // Every element holding others folds; a linked global element is folded unless opened. Holding the selection: open.
+    const fold = createSpan({ cls: "phle-part-fold" });
+    row.prepend(fold);
+    if (e.children?.length) {
+      const linked = !!e.global && e !== this.o.globalElement;
+      const sel = this.sel?.el;
+      const open = (!!sel && sel !== e && isInside(e, sel.id)) || (linked ? this.openEls.has(e.id) : !this.closedEls.has(e.id));
+      fold.setAttr("aria-label", open ? "Fold" : "Unfold");
+      setIcon(fold, open ? "chevron-down" : "chevron-right");
+      fold.onclick = (ev) => {
+        ev.stopPropagation();
+        const set = linked ? this.openEls : this.closedEls;
+        if (set.has(e.id)) set.delete(e.id);
+        else set.add(e.id);
+        this.drawTree();
+      };
+      if (!open) {
+        const n = [...allElements(e.children ?? [])].length;
+        marks.createSpan({ cls: "phle-part-count", text: `${n} element${n === 1 ? "" : "s"}` });
+        return;
+      }
+    }
+    for (const c of e.children ?? []) this.drawRow(parent, part, c, depth + 1, e.children!);
   }
 
   /** A place to drop on (a part's title, the end of a part). */
@@ -987,7 +1320,9 @@ export class LayoutEditor extends Modal {
     if ("make" in d) moved = d.make();
     else {
       let found: LayoutElement | null = null;
-      for (const p of this.parts) {
+      const i = d.from?.findIndex((x) => x.id === d.id) ?? -1;
+      if (d.from && i >= 0) found = d.from.splice(i, 1)[0];
+      else for (const p of this.parts) {
         const at = findParent(p.elements, d.id);
         if (at) {
           found = at.list.splice(at.index, 1)[0];
@@ -998,8 +1333,14 @@ export class LayoutEditor extends Modal {
       moved = found;
     }
     put(moved);
+    if (this.looped()) {
+      this.undoLast();
+      this.redo.pop();
+      return;
+    }
     const into = part ?? this.parts.find((p) => [...allElements(p.elements)].includes(moved))!;
     if ("make" in d) this.useBlock(into, d.block);
+    if ("make" in d && d.data !== undefined && !d.data.includes("[]") && !d.ctx?.startsWith("block:")) this.bind(into, moved, d.data, d.ctx ?? "");
     this.sel = { part: into, el: moved };
     this.changed("all");
   }
@@ -1010,9 +1351,6 @@ export class LayoutEditor extends Modal {
       d.addOption("empty", "Empty part");
       d.addOption("block", "Code block part (a YAML block of the tab: statblock…)");
       for (const [id, ex] of Object.entries(PART_EXAMPLES)) d.addOption(`example:${id}`, `Example: ${ex.name}`);
-      (this.o.globals ?? []).forEach((g, i) => {
-        if (!this.parts.includes(g)) d.addOption(`global:${i}`, `Global: ${g.name || "(unnamed)"} (linked)`);
-      });
       this.o.others.forEach((other, i) => other.layout.parts.forEach((p, j) => d.addOption(`copy:${i}:${j}`, `Copy of ${p.name || "(unnamed)"} (${other.label})`)));
       d.onChange((v) => {
         if (!v) return;
@@ -1020,7 +1358,6 @@ export class LayoutEditor extends Modal {
         if (v === "empty") part = newPart(`Part ${this.parts.length + 1}`);
         else if (v === "block") part = newPart("Block", { source: "block", block: "statblock" });
         else if (v.startsWith("example:")) part = examplePart(v.slice(8));
-        else if (v.startsWith("global:")) part = this.o.globals?.[Number(v.slice(7))] ?? null;
         else if (v.startsWith("copy:")) {
           const [, i, j] = v.split(":").map(Number);
           const src = this.o.others[i]?.layout.parts[j];
@@ -1109,6 +1446,13 @@ export class LayoutEditor extends Modal {
 
   private drawPartSettings(el: HTMLElement, part: LayoutPart) {
     el.createDiv({ cls: "phle-head", text: "Part" });
+    if (this.o.globalElement) {
+      el.createDiv({
+        cls: "phle-hint",
+        text: "Only the global element is edited here; this part is the one around it in a tab, for the live view. Change the part in that tab's layout.",
+      });
+      return;
+    }
     const i = this.parts.indexOf(part);
     new Setting(el)
       .setName("Name")
@@ -1141,12 +1485,8 @@ export class LayoutEditor extends Modal {
             const ex = part.origin ? examplePart(part.origin) : null;
             if (!ex) return;
             this.remember();
-            // A global part is reset in place (in every tab).
-            if (part.global) setPartContent(part, ex);
-            else {
-              this.parts[i] = ex;
-              this.sel = { part: ex, el: null };
-            }
+            this.parts[i] = ex;
+            this.sel = { part: ex, el: null };
             this.changed("all");
           }),
       )
@@ -1157,27 +1497,6 @@ export class LayoutEditor extends Modal {
           .setDisabled(!!this.o.globalOnly)
           .onClick(() => this.deletePart(part)),
       );
-    if (this.o.globals && !this.o.globalOnly) {
-      const g = new Setting(el).setName(part.global ? "Global part" : "Make it global");
-      if (part.global) {
-        g.setDesc("Linked: editing it here changes it in every tab holding it (Settings → Parts). Unlink to give this tab its own copy.").addButton((b) =>
-          b
-            .setIcon("unlink")
-            .setButtonText("Unlink")
-            .onClick(() => this.unlink(part)),
-        );
-      } else
-        g.setDesc("Saves it in Settings → Parts, so other tabs can hold it too. It stays here, linked: edits change it everywhere.").addButton((b) =>
-          b
-            .setIcon("link")
-            .setButtonText("Make it global")
-            .onClick(() => {
-              makeGlobal(part, this.o.globals!);
-              this.changed("all");
-            }),
-        );
-    }
-
     // What it reads is set by what is put in it (a code block's fields, an example part); its settings show here.
     if (part.source === "block") {
       new Setting(el)
@@ -1280,7 +1599,7 @@ export class LayoutEditor extends Modal {
       .addExtraButton((b) =>
         b.setIcon("copy").setTooltip("Duplicate").onClick(() => {
           const p = where();
-          if (!p) return;
+          if (!p || e === this.o.globalElement) return;
           const c = cloneElement(e);
           p.list.splice(p.index + 1, 0, c);
           this.sel = { part, el: c };
@@ -1288,22 +1607,23 @@ export class LayoutEditor extends Modal {
         }),
       )
       .addExtraButton((b) =>
-        b.setIcon("trash").setTooltip("Delete (with what is inside)").onClick(() => {
+        b.setIcon("trash").setTooltip(e === this.o.globalElement ? "Delete it in Settings → Parts" : "Delete (with what is inside)").onClick(() => {
           const p = where();
-          if (!p) return;
+          if (!p || e === this.o.globalElement) return;
           this.remember();
           p.list.splice(p.index, 1);
           this.sel = { part, el: null };
           this.changed("all");
         }),
       );
+    this.drawGlobalSetting(el, part, e);
 
     const t = e.type;
     const label: Partial<Record<ElementType, [string, string]>> = {
       group: ["Title", "Optional. May hold {expressions}."],
       list: ["Title", "Optional."],
       collapse: ["Title", "What is shown closed."],
-      text: ["Text", "With {expressions}: \"{me.purse}\", \"Level {lvl}\"."],
+      text: ["Text", "With {expressions}: \"{purse}\", \"Level {lvl}\" (names of what its parent passes down)."],
       field: ["Label", "Shown before (or above) the value."],
       button: ["Label", "May hold {expressions}."],
       row: ["Tab name", "When this is a tab of a Tabs element."],
@@ -1319,6 +1639,7 @@ export class LayoutEditor extends Modal {
       list: "Entries",
     };
     if (value[t]) this.text(el, value[t]!, EXPR_HELP, () => e.path, (v) => (e.path = v.trim() || undefined), "hp");
+    if (t !== "note" && t !== "script") this.drawSource(el, e);
 
     if (t === "field") {
       new Setting(el)
@@ -1345,7 +1666,7 @@ export class LayoutEditor extends Modal {
       this.drawColumns(el, e);
       this.text(el, "When empty", "", () => e.fallback, (v) => (e.fallback = v || undefined), "—");
     }
-    if (t === "bar") this.text(el, "Maximum", EXPR_HELP, () => e.max, (v) => (e.max = v.trim() || undefined), "me.max");
+    if (t === "bar") this.text(el, "Maximum", EXPR_HELP, () => e.max, (v) => (e.max = v.trim() || undefined), "max");
     if (t === "grid") this.number(el, "Columns", "None: as many as fit.", () => e.columns, (v) => (e.columns = v));
     if (t === "collapse") this.toggle(el, "Open at first", "", () => !!e.open, (v) => (e.open = v || undefined));
     if (t === "note") {
@@ -1407,6 +1728,124 @@ export class LayoutEditor extends Modal {
       return;
     }
     this.code(el, t === "script" ? "Script" : "Script (optional)", ELEMENT_SCRIPT_HELP, () => e.script, (v) => (e.script = v.trim() ? v : undefined), t === "script" ? 14 : 6);
+  }
+
+  /** Make it global, or (linked) its name and Unlink. */
+  /** Where a container's (or list's) data comes from: its parent, or code blocks (see DataSource). */
+  private drawSource(el: HTMLElement, e: LayoutElement) {
+    el.createDiv({ cls: "phle-head", text: "Data" });
+    const src = e.source;
+    const redraw = () => {
+      this.partData.clear();
+      this.contexts.clear();
+      this.changed("all");
+    };
+    new Setting(el)
+      .setName("Data from")
+      .setDesc(
+        "What its elements read. Its parent: what the element around it passes down. A code block: its fields (e.g. purse, items), so its elements write `items`, not a long path. Other notes: a list, one entry per code block (each with `note` and `title`).",
+      )
+      .addDropdown((d) =>
+        d
+          .addOptions({ "": "Its parent", tab: "A code block of this tab", note: "A code block of this note", notes: "Code blocks of other notes", switch: "Notes the DM picks (session switch)" })
+          .setValue(src ? (src.from ?? "tab") : "")
+          .onChange((v) => {
+            if (!v) delete e.source;
+            else e.source = { ...(e.source ?? { lang: "" }), from: v as NonNullable<DataSource["from"]> };
+            if (e.source?.from === "tab") delete e.source.from;
+            redraw();
+          }),
+      );
+    if (!src) {
+      if (PASSES.has(e.type)) this.text(el, "Reads", "Optional: one value of what its parent passes down (its elements then read inside it). Drag a field of the Data list onto it to set it.", () => e.path, (v) => (e.path = v.trim() || undefined), "items");
+      return;
+    }
+    new Setting(el)
+      .setName("Code block")
+      .setDesc("The language of the block: inventory for ```inventory.")
+      .addText((t) =>
+        t
+          .setPlaceholder("inventory")
+          .setValue(src.lang)
+          .onChange((v) => {
+            src.lang = v.trim();
+            this.changed("tree");
+          }),
+      );
+    if (src.from === "notes")
+      this.text(el, "Folder", "Only notes in this folder (empty: anywhere). Players get only the notes they may see.", () => src.folder, (v) => (src.folder = v.trim() || undefined), "Shops");
+    if (src.from === "switch") {
+      const keys = layoutSwitches([{ parts: this.parts }]).map((x) => x.key);
+      this.text(el, "Switch key", `The session switch whose picked notes are read${keys.length ? ` (in this tab: ${keys.join(", ")})` : ""}. Players get them even when they can't browse them.`, () => src.key, (v) => (src.key = v.trim() || undefined), "merchants");
+    }
+    new Setting(el)
+      .setName("Read through")
+      .setDesc("Optional: an action given { block: { lang, note, source } } whose result is read instead of the block's YAML (e.g. with item names and prices worked out).")
+      .addDropdown((d) => {
+        d.addOption("", "The block's YAML");
+        for (const a of this.o.actions) d.addOption(a, a);
+        if (src.view && !this.o.actions.includes(src.view)) d.addOption(src.view, `${src.view} (missing)`);
+        d.setValue(src.view ?? "").onChange((v) => {
+          src.view = v || undefined;
+          redraw();
+        });
+      });
+    if (PASSES.has(e.type) || e.type === "list") this.text(el, "Then reads", "Optional: one value of it (its elements read inside that).", () => e.path, (v) => (e.path = v.trim() || undefined), "items");
+  }
+
+  private drawGlobalSetting(el: HTMLElement, part: LayoutPart, e: LayoutElement) {
+    const globals = this.o.globalElements;
+    if (!globals) return;
+    if (e.global) {
+      const g = new Setting(el)
+        .setName("Global element")
+        .setDesc(
+          e === this.o.globalElement
+            ? "Its name in Settings → Parts. Editing it here changes it in every tab holding it."
+            : "Linked: editing it (or what is inside it) here changes it in every tab holding it. Unlink to make it a copy of its own here.",
+        )
+        .addText((t) =>
+          t.setPlaceholder(globalElementName({ ...e, globalName: undefined })).setValue(e.globalName ?? "").onChange((v) => {
+            e.globalName = v.trim() || undefined;
+            this.changed("none");
+            this.drawPalette();
+          }),
+        );
+      if (e !== this.o.globalElement)
+        g.addButton((b) =>
+          b
+            .setIcon("unlink")
+            .setButtonText("Unlink")
+            .onClick(() => this.unlinkElement(part, e)),
+        );
+      new Setting(el)
+        .setName("Draws code blocks in notes")
+        .setDesc(
+          "Languages, comma-separated (inventory, bank, stash): such code blocks in your notes are drawn by this element, as on the phone. Give it (or an element in it) Data from a code block of these languages: it reads the block drawn. Actions run as the DM.",
+        )
+        .addText((t) =>
+          t
+            .setPlaceholder("inventory, bank")
+            .setValue(e.vaultBlocks ?? "")
+            .onChange((v) => {
+              e.vaultBlocks = v.trim() || undefined;
+              this.changed("none");
+            }),
+        );
+      return;
+    }
+    new Setting(el)
+      .setName("Make it global")
+      .setDesc("Saves it, with what is inside it, in Settings → Parts, so other parts and tabs can hold it too. It stays here, linked: edits change it everywhere.")
+      .addButton((b) =>
+        b
+          .setIcon("link")
+          .setButtonText("Make it global")
+          .onClick(() => {
+            makeGlobalElement(e, globals);
+            this.changed("all");
+          }),
+      );
   }
 
   /**
@@ -1937,3 +2376,48 @@ function newSwitchKey(parts: LayoutPart[], name?: string): string {
   for (let i = 2; used.has(key); i++) key = `${base}${i}`;
   return key;
 }
+
+
+/** Containers whose value their elements read (see render.ts, INHERIT). */
+const PASSES = new Set(["group", "row", "grid", "collapse", "tabs"]);
+
+/** The elements around `e`, outermost first (null: not in the list). */
+function ancestorsOf(list: LayoutElement[], e: LayoutElement, path: LayoutElement[] = []): LayoutElement[] | null {
+  for (const x of list) {
+    if (x === e) return path;
+    const r = x.children ? ancestorsOf(x.children, e, [...path, x]) : null;
+    if (r) return r;
+  }
+  return null;
+}
+
+/** One entry of a list as the Data list shows it: the first entries' fields together. */
+function sampleEntry(v: unknown): unknown {
+  if (!Array.isArray(v)) return undefined;
+  const first = v.slice(0, 5).filter((x) => x && typeof x === "object" && !Array.isArray(x)) as object[];
+  return first.length ? Object.assign({}, ...first.reverse()) : v[0];
+}
+
+/** Whether an element changes what the elements inside it read (see render.ts). */
+function changesData(a: LayoutElement): boolean {
+  return !!a.source?.lang?.trim() || a.type === "list" || (PASSES.has(a.type) && !!a.path?.trim());
+}
+
+/** What elements somewhere read: a value, said as `label`; `key`: the element it comes from ("" for the part). */
+interface DataContext {
+  value: unknown;
+  label: string;
+  key: string;
+}
+
+/** A new element reading a data field: a list for a list, a group for an object, else a field. */
+function dataElement(key: string, v: unknown): LayoutElement {
+  if (Array.isArray(v)) {
+    const first = v.find((x) => x && typeof x === "object") as Record<string, unknown> | undefined;
+    const label = first && "name" in first ? "{name}" : "{here}";
+    return newElement("list", { label: key, children: [newElement("text", { label })] });
+  }
+  if (v && typeof v === "object") return newElement("group", { label: key });
+  return newElement("field", { label: key });
+}
+

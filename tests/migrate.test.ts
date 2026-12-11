@@ -1,3 +1,5 @@
+import { elementBlockLangs } from "../src/render/vaultBlock";
+import type { OldGlobalPart } from "../src/layout/globals";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { mockApp } from "./mocks/obsidian";
@@ -8,7 +10,7 @@ import { loadSettings, tapAction, upgradeCode, upgradeDrags, upgradePlaces, upgr
 import { newTemplate, type LayoutPart } from "../src/settings";
 import { defaultTabLayout, examplePart } from "../src/kit/layouts";
 import { layoutSwitches } from "../src/layout/switches";
-import { newElement } from "../src/layout/model";
+import { newElement, newPart } from "../src/layout/model";
 
 const fixture = (name: string) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 /** The script of a part made of one Script element. */
@@ -71,7 +73,7 @@ function start(saved: unknown) {
   const settings = loadSettings(saved);
   const hub = new Hub(app as never, settings, async () => {});
   const scripts = new Scripts(hub, { refresh: () => {} });
-  return { app, settings, hub, scripts, pages: new Pages(hub, () => scripts.defs("blocks").flatMap(langsOf)) };
+  return { app, settings, hub, scripts, pages: new Pages(hub, () => [...elementBlockLangs(settings.globalElements), ...scripts.defs("blocks").flatMap(langsOf)]) };
 }
 
 type Inv = { money: boolean; me: { purse: string; max: number | null }; bank: { purse: string } | null; bankFee: number; categoryTabs: string[] };
@@ -82,7 +84,9 @@ describe("settings of the version with modules", () => {
     const s = loadSettings(null);
     expect(s.scripts.libs.map((d) => d.name)).toContain("config");
     expect(s.scripts.actions.map((d) => d.name)).toEqual(expect.arrayContaining(["inventory", "move", "pay", "buy", "sell", "grant"]));
-    expect(s.scripts.blocks.flatMap(langsOf)).toEqual(expect.arrayContaining(["inventory", "bank", "stash", "merchant", "loot"]));
+    // Its code blocks are drawn in notes by global elements, not block view scripts.
+    expect(s.scripts.blocks).toEqual([]);
+    expect(elementBlockLangs(s.globalElements)).toEqual(expect.arrayContaining(["inventory", "bank", "stash", "merchant", "loot"]));
     expect("switches" in s).toBe(false);
   });
   it("the example parts make the session switches", () => {
@@ -301,7 +305,7 @@ describe("layouts of before actions and the global CSS", () => {
     expect(p.css).toBe(".mine { color: red; }");
     expect(s.globalCss).toContain(".ph-itembtn");
     expect(s.globalCss).toContain(".x { color: blue; }");
-    expect(s.layoutsVersion).toBe(3);
+    expect(s.layoutsVersion).toBe(5);
     const again = loadSettings(JSON.parse(JSON.stringify(s)));
     expect(again.globalCss).toBe(s.globalCss);
     const up = [...(function* walk(l: typeof p.elements): Generator<(typeof p.elements)[number]> { for (const e of l) { yield e; yield* walk(e.children ?? []); } })(p.elements)].find((e) => e.style === "ph-itembtn")!;
@@ -346,13 +350,45 @@ it("puts the Bank, Stashes and Shops parts into one global part with a tab each,
   });
   const bagLine = newElement("row", { actions: [{ id: "d", trigger: "drag", dropOn: ["slot-1", "b1", "s1", "sh1"], effect: "part", fn: "dropped" }] });
   const layout: { parts: LayoutPart[] } = { parts: [{ id: "bag", name: "Bag", source: "none" as const, elements: [bagLine] }, place("bank", "b1", "my-bag"), place("stashes", "s1", "my-bag"), place("shops", "sh1", "my-bag")] };
-  const globals: LayoutPart[] = [];
+  const globals: OldGlobalPart[] = [];
   upgradePlaces(layout, globals);
   expect(layout.parts.map((p) => p.origin ?? p.name)).toEqual(["Bag", "places"]);
   expect(globals).toEqual([layout.parts[1]]);
-  expect(layout.parts[1].global).toBeTruthy();
+  expect((layout.parts[1] as OldGlobalPart).global).toBeTruthy();
   expect(bagLine.actions![0].dropOn).toEqual(["slot-1", "bank-place", "stashes-place", "shops-place"]);
   // Its items drag onto the bag the old ones did.
   const toBag = JSON.stringify(layout.parts[1]).match(/"dropOn":\["my-bag"\]/g);
   expect(toBag).toHaveLength(3);
+});
+
+describe("layouts v4: block views became global parts", () => {
+  it("drops the kit's block view scripts, keeps custom ones, and adds the kit's block parts once", () => {
+    const own = { ...newPart("Mine"), global: "mine", vaultBlocks: "loot" };
+    const saved = {
+      templates: [],
+      layoutsVersion: 3,
+      globalParts: [own],
+      scripts: {
+        libs: [],
+        actions: [],
+        blocks: [
+          { id: "container", name: "inventory, bank, stash", code: "", origin: "container" },
+          { id: "loot", name: "loot", code: "", origin: "loot" },
+          { id: "x", name: "dice", code: "export function render() {}" },
+        ],
+      },
+    };
+    const s = loadSettings(JSON.parse(JSON.stringify(saved)));
+    expect(s.scripts.blocks.map((b) => b.id)).toEqual(["x"]);
+    // A global part already draws loot blocks: the kit's loot part isn't added (all became global elements, v5).
+    expect(s.globalElements.map((e) => [e.global, e.vaultBlocks])).toEqual([
+      ["mine", "loot"],
+      ["inventory-block", "inventory, bank, stash"],
+      ["merchant-block", "merchant"],
+    ]);
+    expect(s.layoutsVersion).toBe(5);
+    // Loaded again: nothing changes (a deleted kit element stays deleted).
+    const again = loadSettings(JSON.parse(JSON.stringify({ ...s, globalElements: s.globalElements.slice(0, 2) })));
+    expect(again.globalElements.map((e) => e.global)).toEqual(["mine", "inventory-block"]);
+  });
 });

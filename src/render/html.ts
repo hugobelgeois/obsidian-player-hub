@@ -310,9 +310,28 @@ function requiredClasses(sel: string): string[] | null {
 class CssIndex {
   private rules: IndexedRule[] | null = null;
   private fonts: string[] = [];
+  /** The style sheets the index was built from (their number and rules): built again when they change. */
+  private builtFrom = "";
 
   invalidate() {
     this.rules = null;
+  }
+
+  /**
+   * What the loaded style sheets are now. Plugins add styles while running: Fantasy Statblocks'
+   * Svelte components put theirs in <head> when the first statblock is drawn, which may be after
+   * the index was built (then statblocks reached the phone without their look).
+   */
+  private signature(): string {
+    let n = 0;
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        n += sheet.cssRules.length;
+      } catch {
+        /* cross-origin sheet */
+      }
+    }
+    return `${document.styleSheets.length}:${n}`;
   }
 
   private build() {
@@ -346,11 +365,12 @@ class CssIndex {
     }
     this.rules = rules;
     this.fonts = fonts;
+    this.builtFrom = this.signature();
     return rules;
   }
 
   cssFor(classes: Set<string>): string {
-    const rules = this.rules ?? this.build();
+    const rules = this.rules && this.builtFrom === this.signature() ? this.rules : this.build();
     const theme = document.body.classList.contains("theme-dark") ? "theme-dark" : "theme-light";
     const has = (c: string) => classes.has(c) || c === theme;
     const out: string[] = [];

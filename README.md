@@ -268,7 +268,7 @@ A script on an element runs once the element is drawn, and only concerns that el
 | `set(value)` | Writes the element's field into the note's code block (code block parts). |
 | `get(action, args)` | What an action returns (cached, shared by the parts on screen). |
 | `call(action, args)` | Runs an action for this player; its `{ message }` is shown. |
-| `ui.sheet({...})` | A panel over the page: title, text, fields, inputs, buttons. |
+| `ui.sheet({...})` | A panel over the page: title, text, fields, list, inputs, buttons. `list: [{ label, text?, group?, dim?, indent?, run? }]` shows lines with an explanation: `group` puts a title above, `dim` fades a line (something not owned yet), `indent` sets it in under the line above, `run` makes it tappable. `icons: [{ icon, label, badge?, run }]` puts small buttons right of the title (`icon`: SVG markup). |
 | `ui.pickPlayer({...})` | Asks which player. |
 | `ui.text(el, html)` | Shows HTML like a note. Without `html`: the tab's text as Obsidian draws it (also in `ctx.html`). Obsidian draws it only when a part has a Note text showing the whole text, or a script that mentions `html` or calls `text(`; otherwise it is empty. |
 | `ui.style(css)` | Adds CSS. |

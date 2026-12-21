@@ -73,8 +73,10 @@ export function makeUi(deps: UiDeps) {
       return track(() => void unmount(app));
     },
     /**
-     * A panel over the page: { title, text?, page?, fields?, pageFields?, inputs?, actions?, notes? }.
+     * A panel over the page: { title, icons?, text?, page?, fields?, pageFields?, list?, inputs?, actions?, notes? }.
      * page: () => Promise<{ html, css }> loads HTML to show (e.g. a note, through an action).
+     * icons: [{ icon, label, badge?, run }]: small buttons right of the title (icon: SVG markup).
+     * list: [{ label, text?, group?, dim?, indent?, run? }]: lines with an explanation; run makes a line tappable, group puts a title above.
      * inputs: [{ key, label?, type?: "number" | "text", value?, min?, max?, stepper? }].
      * actions: [{ label, cta?, ready?(values), run(values) }]; the sheet closes when run ends.
      */

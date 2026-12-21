@@ -22,9 +22,38 @@ export interface SheetAction {
   run: (values: SheetValues) => unknown;
 }
 
+/** A line of a sheet's list. */
+export interface SheetItem {
+  label: string;
+  /** Lines under the label. */
+  text?: string;
+  /** A title above the first line of each group (lines of a group follow each other). */
+  group?: string;
+  /** Faded, with a dashed border (something not owned, not available yet...). */
+  dim?: boolean;
+  /** Set in, as belonging to the line above. */
+  indent?: boolean;
+  /** Tapping the line; the sheet closes when this ends, and stays open if it throws. */
+  run?: (values: SheetValues) => unknown;
+}
+
+/** A small button beside a sheet's title. */
+export interface SheetIcon {
+  /** SVG markup (or a character). */
+  icon: string;
+  /** What it does, for screen readers and as a tooltip. */
+  label: string;
+  /** A short mark after the icon (a count...). */
+  badge?: string | number;
+  /** The sheet closes when this ends (open another one to change what is shown). */
+  run: (values: SheetValues) => unknown;
+}
+
 /** `ctx.ui.sheet(...)`: a panel over the page. */
 export interface SheetOptions {
   title: string;
+  /** Small buttons right of the title. */
+  icons?: SheetIcon[];
   /** A line under the title. */
   text?: string;
   /** Loads HTML to show (e.g. a note): { html, css }. When it fails, the fields are shown instead. */
@@ -33,6 +62,8 @@ export interface SheetOptions {
   fields?: [string, unknown][];
   /** With a page, only these fields are shown, on one line. */
   pageFields?: string[];
+  /** Lines with an explanation, that can be tapped. */
+  list?: SheetItem[];
   inputs?: SheetInput[];
   actions?: SheetAction[];
   /** Small lines under the buttons. */

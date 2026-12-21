@@ -257,9 +257,38 @@ class SheetModal extends Modal {
     const o = this.o;
     this.titleEl.setText(o.title ?? "");
     const el = this.contentEl;
+    const go = async (run: (v: SheetValues) => unknown) => {
+      try {
+        await run(values);
+        this.close();
+      } catch (e) {
+        new Notice((e as Error).message);
+      }
+    };
+    if (o.icons?.length) {
+      const row = new Setting(el);
+      for (const i of o.icons)
+        row.addButton((b) => {
+          b.setTooltip(i.label).onClick(() => go(i.run));
+          b.buttonEl.innerHTML = i.icon;
+          if (i.badge) b.buttonEl.createSpan({ text: ` ${i.badge}` });
+        });
+    }
     if (o.text) el.createDiv({ cls: "setting-item-description", text: o.text });
     for (const [label, v] of o.fields ?? []) if (v !== undefined && v !== null && v !== "") new Setting(el).setName(label).setDesc(String(v));
     const values: SheetValues = {};
+    let group: string | undefined;
+    for (const i of o.list ?? []) {
+      if (i.group && i.group !== group) new Setting(el).setName(i.group).setHeading();
+      group = i.group;
+      const line = new Setting(el).setName(i.label);
+      if (i.text) line.setDesc(i.text);
+      line.descEl.style.whiteSpace = "pre-line";
+      if (i.dim) line.settingEl.style.opacity = "0.7";
+      if (i.indent) line.settingEl.style.marginLeft = "22px";
+      const run = i.run;
+      if (run) line.addExtraButton((b) => b.setIcon("chevron-right").onClick(() => go(run)));
+    }
     for (const i of o.inputs ?? []) {
       values[i.key] = i.value ?? null;
       new Setting(el).setName(i.label ?? "").addText((t) => {
@@ -276,14 +305,7 @@ class SheetModal extends Modal {
     const buttons: { a: NonNullable<SheetOptions["actions"]>[number]; b: HTMLButtonElement }[] = [];
     for (const a of o.actions ?? [])
       row.addButton((b) => {
-        b.setButtonText(a.label).onClick(async () => {
-          try {
-            await a.run(values);
-            this.close();
-          } catch (e) {
-            new Notice((e as Error).message);
-          }
-        });
+        b.setButtonText(a.label).onClick(() => go(a.run));
         if (a.cta) b.setCta();
         buttons.push({ a, b: b.buttonEl });
       });

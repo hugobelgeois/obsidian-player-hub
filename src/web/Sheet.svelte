@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import HtmlPage from "./HtmlPage.svelte";
-  import type { SheetOptions, SheetValues, SheetAction } from "./types";
+  import type { SheetOptions, SheetValues, SheetAction, SheetIcon, SheetItem } from "./types";
 
   let { opts, onClose }: { opts: SheetOptions; onClose: () => void } = $props();
 
@@ -48,7 +48,8 @@
 
   const ready = (a: SheetAction) => !a.ready || a.ready(current());
 
-  async function run(a: SheetAction) {
+  async function run(a: SheetAction | SheetItem | SheetIcon) {
+    if (!a.run) return;
     busy = true;
     try {
       await a.run(current());
@@ -65,6 +66,11 @@
   <div class="ph-sheet" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1" onkeydown={() => {}}>
     <div class="ph-row">
       <h2>{opts.title}</h2>
+      {#each opts.icons ?? [] as i}
+        <button class="ph-btn ph-sheet-icon" disabled={busy} onclick={() => run(i)} aria-label={i.badge ? `${i.label} (${i.badge})` : i.label} title={i.label}>
+          {@html i.icon}{#if i.badge}<span>{i.badge}</span>{/if}
+        </button>
+      {/each}
       <span class="ph-spacer"></span>
       <button class="ph-btn ghost" onclick={onClose} aria-label="Close">✕</button>
     </div>
@@ -85,6 +91,18 @@
           <dd>{v}</dd>
         {/each}
       </dl>
+    {/if}
+
+    {#if opts.list?.length}
+      <div class="ph-sheet-list">
+        {#each opts.list as i, n}
+          {#if i.group && i.group !== opts.list[n - 1]?.group}<h3>{i.group}</h3>{/if}
+          <svelte:element this={i.run ? "button" : "div"} class="ph-sheet-item" class:dim={i.dim} class:indent={i.indent} disabled={i.run ? busy : undefined} onclick={i.run ? () => run(i) : undefined} role={i.run ? "button" : undefined}>
+            <strong>{i.label}</strong>
+            {#if i.text}<span>{i.text}</span>{/if}
+          </svelte:element>
+        {/each}
+      </div>
     {/if}
 
     {#if inputs.length}

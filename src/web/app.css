@@ -728,6 +728,65 @@ body.ph-dragging * {
 .ph-sheet-page {
   margin: 8px 0 10px;
 }
+.ph-sheet-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+}
+.ph-sheet-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.ph-sheet-icon span {
+  font-size: 0.85em;
+  color: var(--text-accent);
+}
+.ph-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+.ph-sheet-list h3 {
+  margin: 8px 0 0;
+  font-size: 0.95em;
+  color: var(--text-muted);
+}
+.ph-sheet-item {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 8px 12px;
+  text-align: left;
+  white-space: normal;
+  font: inherit;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+}
+button.ph-sheet-item {
+  cursor: pointer;
+}
+.ph-sheet-item span {
+  display: block;
+  font-size: 0.9em;
+  color: var(--text-muted);
+  white-space: pre-line;
+}
+.ph-sheet-item.indent {
+  width: auto;
+  margin-left: 22px;
+}
+.ph-sheet-item.dim {
+  background: transparent;
+  border-style: dashed;
+}
+.ph-sheet-item.dim strong {
+  color: var(--text-muted);
+}
 .ph-hidden {
   display: none !important;
 }

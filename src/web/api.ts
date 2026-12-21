@@ -63,18 +63,19 @@ export async function hello(name: string): Promise<Me> {
 }
 
 export const getMe = () => call<Me>("GET", "/api/me");
-export const getPage = (path: string, tab: string | null) =>
-  call<PageView>("GET", `/api/page?path=${encodeURIComponent(path)}${tab ? `&tab=${encodeURIComponent(tab)}` : ""}`);
+/** `template`: the page it is open in (several can hold the same note). */
+export const getPage = (path: string, tab: string | null, template: string) =>
+  call<PageView>("GET", `/api/page?path=${encodeURIComponent(path)}&template=${encodeURIComponent(template)}${tab ? `&tab=${encodeURIComponent(tab)}` : ""}`);
 
 /** Saves a script tab's text. `keepalive` lets it finish while the page closes. */
-export function saveTabText(body: { path: string; tab: string; base: string; text: string }, keepalive = false) {
+export function saveTabText(body: { path: string; template: string; tab: string; base: string; text: string }, keepalive = false) {
   return call<{ ok: true }>("POST", "/api/save", body, keepalive);
 }
 
 export const getTree = () => call<TreeNode[]>("GET", "/api/tree");
 export const getNote = (path: string) => call<NoteView>("GET", `/api/note?path=${encodeURIComponent(path)}`);
 /** The page after the interaction: the whole view when the note was saved, else just the HTML. */
-export const interact = (i: Interaction & { path: string; tab: string | null }) =>
+export const interact = (i: Interaction & { path: string; template: string; tab: string | null }) =>
   call<{ html: string; css: string } | { view: PageView }>("POST", "/api/interact", i);
 /** Runs an action of the settings (Settings → Scripts → Actions) for this player. */
 export const callAction = (name: string, args?: unknown) => call<CallResult>("POST", "/api/call", { name, args: args ?? {} });

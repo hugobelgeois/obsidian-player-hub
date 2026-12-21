@@ -18,15 +18,24 @@ export interface Merchant {
   purse: number | null;
   /** Only buys these categories (empty = everything). */
   buys: string[];
+  /** rarity -> how much of its lines a stock roll keeps: 0 (none) to 1 (all, also for a rarity left out). */
+  rarity: Record<string, number>;
   stock: MerchantStockLine[];
   /** Raw qty strings were already rolled into numbers. */
   rolled: boolean;
+}
+
+/** A rarity's ratio, from 0 to 1 (a percentage works too). */
+export function parseRatio(v: unknown): number {
+  return Math.min(1, Math.max(0, parsePercent(v, 1)));
 }
 
 export function parseMerchant(raw: unknown, rules: Ruleset, fallbackName: string): Merchant {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const market: Record<string, string> = {};
   for (const [k, v] of Object.entries((r.market as object) ?? {})) market[k] = String(v);
+  const rarity: Record<string, number> = {};
+  for (const [k, v] of Object.entries((r.rarity as object) ?? {})) rarity[k] = parseRatio(v);
   const stock = (Array.isArray(r.stock) ? r.stock : []).map((s) => {
     const o = { ...(s as Record<string, unknown>) };
     return o as MerchantStockLine;
@@ -38,17 +47,54 @@ export function parseMerchant(raw: unknown, rules: Ruleset, fallbackName: string
     market,
     purse: r.purse === undefined || r.purse === null || r.purse === "" ? null : parseAmount(rules, r.purse),
     buys: Array.isArray(r.buys) ? r.buys.map(String) : r.buys ? [String(r.buys)] : [],
+    rarity,
     stock,
     rolled: stock.every((s) => typeof s.qty === "number"),
   };
 }
 
-/** Rolls dice quantities ("2d4") in the stock. Returns a new merchant with numeric qty. */
-export function rollStock(m: Merchant, rng: Rng): Merchant {
+/** A line's rarity: its own, else its catalog item's. */
+export function rarityOf(line: StackEntry, lookup: ItemLookup): string | undefined {
+  const own = line.rarity as string | undefined;
+  return own ? String(own) : lookup(entryKey(line))?.rarity;
+}
+
+export function rarityRatio(m: Merchant, rarity: string | undefined): number {
+  const key = rarity?.trim().toLowerCase();
+  if (!key) return 1;
+  return Object.entries(m.rarity).find(([k]) => k.trim().toLowerCase() === key)?.[1] ?? 1;
+}
+
+/**
+ * Keeps each line's share of its quantity for its rarity (the merchant's `rarity`). What is left of
+ * a unit is its chance to be there: 2 × 0.3 is one 60% of the time. Lines left with none go.
+ */
+export function thinStock<T extends StackEntry>(m: Merchant, lines: T[], lookup: ItemLookup, rng: Rng): T[] {
+  return lines.flatMap((line) => {
+    const ratio = rarityRatio(m, rarityOf(line, lookup));
+    if (ratio === 1) return [line];
+    // (rounded first: 10 × 0.3 is 3, not 3.0000000000000004)
+    const share = Math.round(line.qty * ratio * 1e6) / 1e6;
+    const whole = Math.floor(share);
+    const qty = whole + (share > whole && rng() < share - whole ? 1 : 0);
+    return qty > 0 ? [{ ...line, qty }] : [];
+  });
+}
+
+/**
+ * Rolls dice quantities ("2d4") in the stock, then keeps the share of each rarity (`lookup` finds
+ * the lines' items). Returns a new merchant with numeric qty.
+ */
+export function rollStock(m: Merchant, rng: Rng, lookup: ItemLookup = () => undefined): Merchant {
   return {
     ...m,
     rolled: true,
-    stock: m.stock.map((s) => ({ ...s, qty: Math.max(0, Math.round(evaluate(s.qty as unknown as string, { rng }))) })),
+    stock: thinStock(
+      m,
+      m.stock.map((s) => ({ ...s, qty: Math.max(0, Math.round(evaluate(s.qty as unknown as string, { rng }))) })),
+      lookup,
+      rng,
+    ),
   };
 }
 

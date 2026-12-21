@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { findDice, roll } from "../src/web/dice";
+import { findDice, roll, rollShown } from "../src/web/dice";
 import { seededRng } from "../src/kit/lib/expr";
 
 const f = (t: string) => findDice(t).map((d) => [t.slice(d.start, d.end), d.formula]);
 
 describe("dice text", () => {
+  it("shows dice already rolled", () => {
+    for (let v = 1; v <= 20; v++) expect(rollShown("1d20+3", [v])).toMatchObject({ total: v + 3, detail: `[${v}] + 3` });
+    expect(rollShown("2d6 - 1d4", [6, 1, 4]).dice.map((d) => d.value)).toEqual([6, 1, 4]);
+  });
   it("finds dice with modifiers", () => {
     expect(f("Hit: 1d8+5 damage")).toEqual([["1d8+5", "1d8+5"]]);
     expect(f("Axe (1d6) +3")).toEqual([["(1d6) +3", "1d6+3"]]);

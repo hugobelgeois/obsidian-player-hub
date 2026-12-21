@@ -207,6 +207,11 @@ export class Catalog {
     return own && !own.block && inNote(own) ? own : undefined;
   };
 
+  /** The rarities of the items, in the order they are found. */
+  rarities(): string[] {
+    return [...new Set([...this.items.values()].flatMap((it) => it.rarity ?? []))];
+  }
+
   /** A "note#name" key whose note holds items, but none of this name. */
   missing(key: string): boolean {
     const link = this.linked.get(normalizeKey(key));

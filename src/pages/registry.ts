@@ -46,10 +46,15 @@ export class Pages {
       .filter((t) => t.notes.length > 0);
   }
 
-  /** The template through which this player may open a note as a page, if any. */
-  templateOf(path: string, characterPath: string): PageTemplate | undefined {
+  /**
+   * The template through which this player may open a note as a page, if any. Several templates can
+   * hold the same note: `id` says which one is open (the first that fits when it doesn't).
+   */
+  templateOf(path: string, characterPath: string, id?: string | null): PageTemplate | undefined {
     if (!(this.hub.app.vault.getAbstractFileByPath(path) instanceof TFile)) return undefined;
-    return this.hub.settings.templates.find((t) => (t.visibility !== "own" || path === characterPath) && this.inTemplate(t, path));
+    const fits = (t: PageTemplate) => (t.visibility !== "own" || path === characterPath) && this.inTemplate(t, path);
+    const all = this.hub.settings.templates;
+    return (id ? all.find((t) => t.id === id && fits(t)) : undefined) ?? all.find(fits);
   }
 
   /** Tab titles found in a template's notes (for the settings). */
@@ -84,8 +89,8 @@ export class Pages {
    * A note as a page. Only the player's own note is rendered live (its controls drive the
    * block scripts) and may be changed by its parts; other notes are read-only.
    */
-  async page(path: string, tabId: string | null, characterPath: string, fileUrl: (p: string) => string, resolveLink: LinkResolver, liveKey?: string): Promise<PageView> {
-    const t = this.templateOf(path, characterPath);
+  async page(path: string, tabId: string | null, characterPath: string, fileUrl: (p: string) => string, resolveLink: LinkResolver, liveKey?: string, templateId?: string | null): Promise<PageView> {
+    const t = this.templateOf(path, characterPath, templateId);
     if (!t) throw new Error("This page is not shared.");
     const { text, tabs } = await this.tabsOf(path, t);
     const own = path === characterPath;
@@ -163,9 +168,9 @@ export class Pages {
    * Saves a script tab's text into the player's own note. `base` is the text the phone started
    * from: if the tab changed in the vault since, nothing is written (SaveConflict).
    */
-  async saveTab(path: string, tabId: string, base: string, next: string, characterPath: string): Promise<void> {
+  async saveTab(path: string, tabId: string, base: string, next: string, characterPath: string, templateId?: string | null): Promise<void> {
     if (path !== characterPath) throw new Error("You can only change your own note.");
-    const t = this.templateOf(path, characterPath);
+    const t = this.templateOf(path, characterPath, templateId);
     if (!t) throw new Error("This page is not shared.");
     let conflict = false;
     await this.hub.app.vault.process(this.hub.file(path), (text) => {

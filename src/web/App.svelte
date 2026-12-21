@@ -189,12 +189,13 @@
     if (!pagePath) return;
     const path = pagePath;
     const wantTab = tab;
+    const page = tpl?.id ?? "";
     if (!quiet) loading = true;
     try {
-      const data = await getPage(path, wantTab);
+      const data = await getPage(path, wantTab, page);
       const text = JSON.stringify(data);
       // Only redraw when something changed: the page stays exactly as it is otherwise.
-      if (pagePath === path && tab === wantTab && (text !== lastView || !view)) {
+      if (pagePath === path && tab === wantTab && (tpl?.id ?? "") === page && (text !== lastView || !view)) {
         lastView = text;
         view = data;
         if (data.tab !== tab) {
@@ -215,7 +216,7 @@
     const at = view;
     if (!pagePath) return;
     try {
-      const out = await interact({ ...i, path: pagePath, tab: view?.tab ?? tab });
+      const out = await interact({ ...i, path: pagePath, template: view?.template ?? "", tab: view?.tab ?? tab });
       if (view !== at || !view) return;
       if ("view" in out) {
         lastView = JSON.stringify(out.view);
@@ -248,7 +249,8 @@
   function openPage(path: string, keepTab = false) {
     menuOpen = false;
     closeNote();
-    if (pagePath === path && view) return;
+    // (several pages can hold the same note: another page of it is loaded)
+    if (pagePath === path && view && view.template === tpl?.id) return;
     const reopenTab = keepTab ? tab : null;
     pagePath = path;
     view = null;
@@ -493,8 +495,8 @@
   {:else if view?.content.kind === "html"}
     <HtmlPage html={view.content.html} css={view.content.css} onInteract={interactPage} />
   {:else if view?.content.kind === "layout"}
-    {#key `${view.path}|${view.tab}`}
-      <LayoutPage content={view.content} path={view.path} tab={view.tab} reload={() => loadPage(true)} onInteract={interactPage} />
+    {#key `${view.template}|${view.path}|${view.tab}`}
+      <LayoutPage content={view.content} path={view.path} template={view.template} tab={view.tab} reload={() => loadPage(true)} onInteract={interactPage} />
     {/key}
   {/if}
 </main>

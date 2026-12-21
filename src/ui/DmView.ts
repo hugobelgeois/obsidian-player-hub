@@ -272,6 +272,19 @@ export class DmView extends ItemView {
         iconButtons(s.controlEl, sw.buttons);
         return;
       }
+      if (sw.kind === "choice") {
+        const picked = String(values[sw.key] ?? "");
+        const list = sw.choices ?? [];
+        const s = new Setting(parent.createDiv({ cls: nested ? "player-hub-sub" : "player-hub-mode" })).setName(sw.label).setDesc(sw.desc ?? "");
+        iconButtons(s.controlEl, sw.buttons);
+        s.addDropdown((d) =>
+          d
+            .addOptions(Object.fromEntries(list.map((c) => [c, c])))
+            .setValue(list.includes(picked) ? picked : (list[0] ?? ""))
+            .onChange((v) => void set(sw.key, v)),
+        );
+        return;
+      }
       const on = values[sw.key] === true;
       if (nested) {
         const row = parent.createDiv({ cls: "player-hub-sub" });

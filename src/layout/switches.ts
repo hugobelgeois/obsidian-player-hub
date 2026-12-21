@@ -13,6 +13,12 @@ export function layoutSwitches(layouts: (TabLayout | undefined)[]): SwitchDef[] 
   const add = (sw: DmSwitch | undefined, name: string, parent: string | undefined): string | undefined => {
     const key = sw?.key?.trim();
     if (!sw || !key) return parent;
+    if (sw.choices?.length) {
+      // A pick, not a gate: what is inside is not under it.
+      if (!seen.has(key)) out.push({ key, label: sw.label?.trim() || name, desc: sw.desc, kind: "choice", choices: sw.choices, parent, buttons: sw.buttons });
+      seen.add(key);
+      return parent;
+    }
     if (!seen.has(key)) {
       seen.add(key);
       out.push({ key, label: sw.label?.trim() || name, desc: sw.desc, kind: "toggle", parent, buttons: sw.buttons });
@@ -34,8 +40,8 @@ export function layoutSwitches(layouts: (TabLayout | undefined)[]): SwitchDef[] 
   return out;
 }
 
-/** A switch is on: its toggle (values as scripts read them, so a switch under one that is off is off). */
-const isOn = (sw: DmSwitch | undefined, values: Record<string, unknown>) => !sw?.key?.trim() || values[sw.key.trim()] === true;
+/** A switch is on: its toggle (values as scripts read them, so a switch under one that is off is off). A choice hides nothing. */
+const isOn = (sw: DmSwitch | undefined, values: Record<string, unknown>) => !sw?.key?.trim() || !!sw.choices?.length || values[sw.key.trim()] === true;
 
 /** The parts as a phone gets them: those (and the elements) whose switch is off are left out. */
 export function partsShown(parts: LayoutPart[], values: Record<string, unknown>): LayoutPart[] {
@@ -54,7 +60,11 @@ export function sessionValues(switches: SwitchDef[], raw: Record<string, unknown
   const out: Record<string, unknown> = { ...raw };
   for (const { s, gates } of gatesOf(switches)) {
     const shown = gates.every((k) => raw[k] === true);
-    out[s.key] = shown && raw[s.key] !== undefined ? raw[s.key] : offValue(s.kind);
+    if (s.kind === "choice") {
+      // (a choice taken out of the list: the first one)
+      const picked = String(raw[s.key] ?? "");
+      out[s.key] = !shown ? "" : s.choices!.includes(picked) ? picked : s.choices![0];
+    } else out[s.key] = shown && raw[s.key] !== undefined ? raw[s.key] : offValue(s.kind);
   }
   return out;
 }

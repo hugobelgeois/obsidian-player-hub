@@ -31,7 +31,8 @@
    *   ctx.store.get(k) / .set(k, v)   values kept on this phone, per part and note
    *   ctx.redraw()      runs the part again
    *   ctx.setMarkdown(text)  changes the tab's text; saved to the note within 15 s; ctx.save() saves now
-   *   ctx.roll("1d20+3")     throws dice on screen, returns { total, dice, detail }
+   *   ctx.roll("1d20+3")     throws dice on screen, returns { total, dice, detail };
+   *                     ctx.roll("1d20+3", [12]) shows dice an action already rolled
    *   ctx.toast(text)
    * Element scripts also get ctx.value, ctx.item, ctx.parent, ctx.index, ctx.part (what setup
    * returned), ctx.tap(fn), ctx.drag(data, label), ctx.drop({ accept, drop }), ctx.set(value).
@@ -48,10 +49,11 @@
   let {
     content,
     path,
+    template,
     tab,
     reload,
     onInteract,
-  }: { content: PartContent; path: string; tab: string; reload: () => void; onInteract?: (i: Interaction) => Promise<void> } = $props();
+  }: { content: PartContent; path: string; template: string; tab: string; reload: () => void; onInteract?: (i: Interaction) => Promise<void> } = $props();
 
   const SYNC_MS = 15000;
 
@@ -80,7 +82,7 @@
     const text = local;
     saving = (async () => {
       try {
-        await saveTabText({ path, tab, base, text }, keepalive);
+        await saveTabText({ path, template, tab, base, text }, keepalive);
         base = text;
       } catch (e) {
         toast((e as Error).message, true);
@@ -144,7 +146,7 @@
         local = String(text);
       },
       save: () => flush(),
-      roll: (formula: string) => throwDice(formula),
+      roll: (formula: string, faces?: number[]) => throwDice(formula, faces),
       toast: (text: string) => toast(String(text)),
     };
     try {

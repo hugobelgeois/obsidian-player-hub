@@ -4,7 +4,7 @@
  */
 import { parseYaml } from "obsidian";
 import { findBlocks } from "../../vault/markdown";
-import { loadLinks, rules } from "./game";
+import { catalog, loadLinks, rules } from "./game";
 import { parseMerchant, rollStock, type Merchant } from "./trade";
 
 /** Stock and purse of each open shop, by merchant note. */
@@ -51,7 +51,10 @@ export async function shop(path: string): Promise<Merchant> {
   const m = await readMerchant(path);
   let state = shopStates()[path];
   if (!state) {
-    const rolled = rollStock(m, Math.random);
+    const cat = await catalog();
+    // (their rarities are read from their notes)
+    await loadLinks(m.stock);
+    const rolled = rollStock(m, Math.random, cat.lookup);
     state = { stock: rolled.stock as unknown as Record<string, unknown>[], purse: m.purse };
     await saveShop(path, state);
   }

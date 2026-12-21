@@ -75,6 +75,18 @@ export function roll(formula: string, rng: () => number = random): RollResult {
   return { formula, dice, flat, total, detail: parts.join("") };
 }
 
+/** The result of a formula whose dice are known (those missing are rolled). */
+export function rollShown(formula: string, faces: number[]): RollResult {
+  const left = [...faces];
+  const sides = roll(formula, () => 0).dice.map((d) => d.sides);
+  return roll(formula, () => {
+    const max = sides.shift() ?? 1;
+    const face = left.shift();
+    // (the middle of the face's range: rounding never moves it to another face)
+    return face === undefined ? random() : (Math.min(max, Math.max(1, Math.floor(face))) - 0.5) / max;
+  });
+}
+
 function random(): number {
   const a = new Uint32Array(1);
   crypto.getRandomValues(a);

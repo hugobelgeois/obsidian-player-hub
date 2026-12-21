@@ -6,10 +6,11 @@
   let {
     content,
     path,
+    template,
     tab,
     reload,
     onInteract,
-  }: { content: LayoutPayload; path: string; tab: string; reload: () => void; onInteract?: (i: Interaction) => Promise<void> } = $props();
+  }: { content: LayoutPayload; path: string; template: string; tab: string; reload: () => void; onInteract?: (i: Interaction) => Promise<void> } = $props();
 </script>
 
 {#each content.parts as part, i (i + ":" + part.id)}
@@ -23,6 +24,7 @@
         css: content.text?.css ?? "",
       }}
       {path}
+      {template}
       {tab}
       {reload}
       {onInteract}

@@ -1236,6 +1236,11 @@
                                 "block": "merchant",
                                 "buttons": [
                                   {
+                                    "icon": "sliders-horizontal",
+                                    "tip": "Rarities",
+                                    "action": "shop-rarity"
+                                  },
+                                  {
                                     "icon": "refresh-cw",
                                     "tip": "Restock",
                                     "action": "restock"
@@ -1478,9 +1483,686 @@
               }
             ]
           }
+        },
+        {
+          "match": "Crafting",
+          "display": "hidden"
         }
       ],
       "player": true
+    },
+    {
+      "id": "crafting",
+      "name": "Crafting",
+      "folder": "Jeu/Archives/Sessions du Masque/Joueurs",
+      "subfolders": false,
+      "visibility": "own",
+      "icon": "hammer",
+      "inBar": true,
+      "tabLevel": 2,
+      "rules": [
+        {
+          "match": "",
+          "display": "tab",
+          "layout": {
+            "parts": [
+              {
+                "id": "crafting",
+                "name": "Crafting",
+                "source": "none",
+                "ownOnly": true,
+                "setup": "// Crafting page: the character's trades, works in progress, recipes, and a new recipe from the bag's ingredients.\n// Every number comes from the \"crafting\" action (which reads the rules notes). What is chosen here\n// (trade, helpers, ingredients of the new recipe) stays on the phone; the DM picks the place.\nconst store = ctx.store;\nconst helpers = store.get(\"helpers\") || {};\nconst picked = store.get(\"items\") || {};\nconst chosen = store.get(\"trade\");\nconst ask = (t) => ctx.get(\"crafting\", { helpers, draft: t ? { trade: t.name, category: t.category, items: picked } : null });\n\nlet data = await ask(chosen);\nlet trade = data.trades.find((t) => chosen && t.id === chosen.id);\n// First time (or the trade is gone): the first one.\nif (!trade && data.trades.length) {\n  trade = data.trades[0];\n  data = await ask(trade);\n}\nconst composing = !!store.get(\"composing\");\nconst here = data.places.find((p) => p.name === data.place);\nconst later = (fn) => setTimeout(fn, 1100); // after the dice land\nconst signed = (n) => (n >= 0 ? \"+\" : \"\") + n;\nconst keep = (k, v) => {\n  store.set(k, v);\n  ctx.redraw();\n};\nconst call = (op, more) => ctx.call(\"crafting\", { op, helpers, ...more });\nconst sameTrade = (x) => trade && x.trade === trade.name && x.category === trade.category;\nconst about = (c) => \"Difficulté \" + c.difficulty + \" · Échec sous \" + c.rate + \" (\" + c.fail + \" %) · +\" + c.xp + \" xp\";\nconst guess = (c) => \"≈ \" + c.rolls + \" jet\" + (c.rolls > 1 ? \"s\" : \"\") + \", \" + c.hours + \" h\";\n\nreturn {\n  ...data,\n  trade,\n  composing,\n  about,\n  guess,\n  signed,\n  trades: data.trades.map((t) => ({ ...t, on: !!trade && t.id === trade.id })),\n  recipes: data.recipes.filter(sameTrade),\n  otherRecipes: data.recipes.filter((r) => !sameTrade(r)).length,\n  ingredients: data.ingredients.map((i) => ({ ...i, n: Math.min(i.qty, picked[i.key] || 0) })),\n\n  pickTrade: (t) => keep(\"trade\", { id: t.id, name: t.name, category: t.category }),\n\n  /** First trade: its category comes with it. */\n  choose(t) {\n    ctx.ui.sheet({\n      title: t.name + \" · \" + t.category,\n      text: t.info,\n      page: () => ctx.get(\"crafting\", { op: \"rules\", trade: t.name, category: t.category }),\n      actions: [{ label: \"Choisir ce métier\", cta: true, run: () => call(\"choose\", { trade: t.name, category: t.category }) }],\n      notes: [\"Choix définitif : ce sera ton métier d'affinité, et \" + t.category + \" ta catégorie.\", t.others && \"Tu pourras aussi pratiquer, avec une difficulté de +50 % : \" + t.others + \".\"],\n    });\n  },\n\n  compose: () => keep(\"composing\", !composing),\n  add(i, n) {\n    const next = Math.max(0, Math.min(i.qty, i.n + n));\n    const items = { ...picked, [i.key]: next };\n    if (!next) delete items[i.key];\n    keep(\"items\", items);\n  },\n\n  /** Tap on the place: every place and what it changes (the DM says where the characters are). */\n  placeInfo() {\n    ctx.ui.sheet({\n      title: \"Lieu : \" + data.place,\n      text: \"Le MJ choisit où vous êtes.\",\n      list: data.places.map((p) => ({ label: (p === here ? \"📍 \" : \"\") + p.name, text: (p.dice || p.divide > 1 ? p.effect : \"Jet normal\") + \"\\nIngrédients jusqu'à \" + p.maxText + (p.divide > 1 ? \"\\nPas besoin d'ustensiles\" : \"\"), dim: p !== here })),\n    });\n  },\n\n  harvestMenu() {\n    ctx.ui.sheet({\n      title: \"Récolter\",\n      text: \"Une fois par jour de voyage.\",\n      fields: data.harvest.map((h) => [h.name, h.from + \" à \" + h.to + \" · \" + h.dice]),\n      actions: [\n        {\n          label: \"🎲 Lancer 1d100\",\n          cta: true,\n          run: async () => {\n            const r = await call(\"harvest\");\n            ctx.roll(\"1d100\", [r.roll]);\n            later(() => ctx.toast(r.text));\n          },\n        },\n      ],\n    });\n  },\n\n  tradeRules(t) {\n    ctx.ui.sheet({ title: t.name + \" · \" + t.category, text: t.info, page: () => ctx.get(\"crafting\", { op: \"rules\", trade: t.name, category: t.category }) });\n  },\n\n  /** Who helps with this trade (half their level on each roll). */\n  helper(p) {\n    const pick = (path) => keep(\"helpers\", { ...helpers, [p.trade]: path });\n    ctx.ui.sheet({\n      title: \"Qui t'aide ?\",\n      text: \"Une seule personne, avec le même métier.\",\n      actions: [\n        ...p.helpers.map((h) => ({ label: h.name + \" (niveau \" + h.level + \", \" + signed(h.bonus) + \")\", cta: helpers[p.trade] === h.path, run: () => pick(h.path) })),\n        { label: \"Personne\", run: () => pick(null) },\n      ],\n    });\n  },\n\n  propose() {\n    if (!data.draft || !data.draft.count) return ctx.toast(\"Choisis au moins un ingrédient.\");\n    ctx.ui.sheet({\n      title: \"Nouvelle recette · \" + trade.name,\n      text: data.draft.text,\n      inputs: [\n        { key: \"name\", label: \"Nom\", type: \"text\" },\n        { key: \"result\", label: \"Résultat espéré\", type: \"text\" },\n        { key: \"steps\", label: \"Procédés utilisés\", type: \"text\" },\n      ],\n      actions: [\n        {\n          label: \"Proposer au MJ\",\n          cta: true,\n          ready: (v) => String(v.name || \"\").trim(),\n          run: async (v) => {\n            await call(\"propose\", { trade: trade.name, category: trade.category, items: picked, name: v.name, result: v.result, steps: v.steps });\n            store.set(\"items\", null);\n            keep(\"composing\", null);\n          },\n        },\n      ],\n      notes: [\"Le MJ valide la recette, ou change ce qu'elle donne. Les ingrédients ne sont utilisés qu'au début de la fabrication.\"],\n    });\n  },\n\n  /** Tap on a recipe: its details. */\n  recipe(r) {\n    const c = r.calc;\n    ctx.ui.sheet({\n      title: r.name,\n      text: r.statusText,\n      fields: [\n        [\"Résultat\", (r.qty > 1 ? r.qty + \" × \" : \"\") + (r.result || r.name)],\n        [\"Ingrédients\", r.text],\n        [\"Procédés\", r.steps],\n        [\"Difficulté\", c && c.difficulty],\n        [\"Taux d'échec\", c && c.rate + \" (\" + c.fail + \" %)\"],\n        [\"Expérience\", c && \"+\" + c.xp],\n        [\"Estimation\", c && guess(c)],\n        [\"Sans dés\", r.usedText],\n      ],\n      actions: r.status === \"ok\" ? [] : [{ label: \"Retirer la recette\", run: () => call(\"forget\", { name: r.name }) }],\n    });\n  },\n\n  start(r) {\n    const c = r.calc;\n    ctx.ui.sheet({\n      title: \"Fabriquer \" + r.name + \" ?\",\n      text: \"Ingrédients utilisés tout de suite : \" + r.text,\n      fields: [[\"Lieu\", data.place], [\"Difficulté\", c.difficulty], [\"Taux d'échec\", c.rate + \" (\" + c.fail + \" %)\"], [\"Estimation\", guess(c)]],\n      actions: [{ label: \"Commencer\", cta: true, run: () => call(\"start\", { name: r.name }) }],\n      notes: [\n        !trade.pause && \"Ce travail ne peut pas être interrompu.\",\n        trade.crystals && \"1 crystal brut par heure (tu en as \" + data.crystals + \").\",\n      ],\n    });\n  },\n\n  repeat(r) {\n    ctx.ui.sheet({\n      title: \"Refaire \" + r.name + \" ?\",\n      text: \"Sans dés : \" + r.usedText,\n      actions: [{ label: \"Refaire\", cta: true, run: () => call(\"repeat\", { name: r.name }) }],\n    });\n  },\n\n  async roll(p) {\n    const r = await call(\"roll\", { id: p.id });\n    if (!r || !r.roll) return;\n    // The dice the action rolled.\n    ctx.roll(\"1d20\" + (r.roll.bonus ? signed(r.roll.bonus) : \"\"), [r.roll.die]);\n    later(() => ctx.toast((r.roll.dice.length > 1 ? \"Dés : \" + r.roll.dice.join(\" et \") + \". \" : \"\") + r.text));\n  },\n\n  catalyst(p) {\n    ctx.ui.sheet({\n      title: \"Rattraper \" + p.recipe,\n      text: (p.catalysts.length ? \"\" : \"Aucun ingrédient ne convient dans ton inventaire. \") + p.needText,\n      actions: p.catalysts.map((i) => ({ label: i.name + \" (\" + i.rarity + \", difficulté +\" + i.difficulty + \") · \" + i.qty, run: () => call(\"catalyst\", { id: p.id, key: i.key }) })),\n    });\n  },\n\n  abandon(p) {\n    ctx.ui.sheet({\n      title: \"Abandonner \" + p.recipe + \" ?\",\n      text: \"Les ingrédients utilisés sont perdus.\",\n      actions: [{ label: \"Abandonner\", run: () => call(\"abandon\", { id: p.id }) }],\n    });\n  },\n};\n",
+                "css": "/* Same look as the Character and Inventaire tabs: cards, slots, small uppercase labels. */\n.cr-slot { border: 1px solid var(--background-modifier-border); border-radius: 10px; padding: 8px 6px; gap: 2px; text-align: center; align-items: center; background: var(--background-secondary); transition: transform 0.1s; user-select: none; -webkit-user-select: none; }\n.cr-slot:active { transform: scale(0.96); }\n.cr-slot.on { border-color: var(--interactive-accent); box-shadow: inset 0 0 0 1px var(--interactive-accent); }\n.cr-slot.far { border-style: dashed; }\n.cr-slot.far:not(.on) { opacity: 0.65; }\n.cr-slot.locked { border-style: dashed; opacity: 0.6; }\n.cr-slot .ph-meter { width: 100%; margin-top: 4px; }\n.cr-name { font-weight: 700; overflow-wrap: anywhere; }\n.cr-label { font-size: 11px; color: var(--text-faint); }\n.cr-level { font-weight: 700; font-size: 13px; color: var(--text-accent); font-variant-numeric: tabular-nums; }\n.cr-entry { gap: 6px; border-top: 1px solid var(--background-modifier-border); padding-top: 8px; }\n.cr-head { justify-content: space-between; flex-wrap: nowrap; }\n.cr-num { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }\n.cr-bar.ph-meter { height: 12px; border-radius: 6px; }\n.cr-bar.ph-meter > div { transition: width 0.4s ease; }\n.cr-place { padding: 4px 12px; border: 1px solid var(--background-modifier-border); border-radius: 999px; background: var(--background-secondary); font-size: 0.9em; font-weight: 700; }\n.cr-warn { color: var(--text-error); font-size: 0.9em; }\n.cr-count { min-width: 1.6em; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }\n.cr-line { flex-wrap: nowrap; }\n.cr-line .ph-btn { min-width: 38px; flex: none; }\n.cr-grow { flex: 1; min-width: 0; gap: 0; }\n",
+                "elements": [
+                  {
+                    "id": "cr-row-5",
+                    "type": "row",
+                    "style": "cr-head",
+                    "children": [
+                      {
+                        "id": "cr-text-2",
+                        "type": "text",
+                        "label": "📍 {part.place}",
+                        "style": "cr-place",
+                        "actions": [
+                          {
+                            "id": "cr-a-1",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "placeInfo"
+                          }
+                        ],
+                        "dmSwitch": {
+                          "key": "craftingPlace",
+                          "label": "Lieu",
+                          "desc": "Où sont les joueurs, pour l'artisanat.",
+                          "choices": [
+                            "Zone sauvage",
+                            "Campement",
+                            "Lieu sécurisé",
+                            "Lieu conçu pour"
+                          ]
+                        }
+                      },
+                      {
+                        "id": "cr-button-4",
+                        "type": "button",
+                        "label": "🌿 Récolter",
+                        "when": "part.trade && part.harvest.length",
+                        "actions": [
+                          {
+                            "id": "cr-a-3",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "harvestMenu"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cr-list-13",
+                    "type": "list",
+                    "label": "Métiers",
+                    "style": "card",
+                    "path": "part.trades",
+                    "layout": "grid",
+                    "columns": 3,
+                    "empty": "",
+                    "when": "part.trades.length",
+                    "children": [
+                      {
+                        "id": "cr-group-12",
+                        "type": "group",
+                        "style": "cr-slot{on ? ' on' : ''}{affinity ? '' : ' far'}",
+                        "actions": [
+                          {
+                            "id": "cr-a-6",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "pickTrade",
+                            "args": "[item]"
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "cr-text-7",
+                            "type": "text",
+                            "label": "{name}",
+                            "style": "cr-name"
+                          },
+                          {
+                            "id": "cr-text-8",
+                            "type": "text",
+                            "label": "{category}",
+                            "style": "cr-label"
+                          },
+                          {
+                            "id": "cr-text-9",
+                            "type": "text",
+                            "label": "Niv. {level}{affinity ? '' : ' · difficulté +50 %'}",
+                            "style": "cr-level"
+                          },
+                          {
+                            "id": "cr-bar-10",
+                            "type": "bar",
+                            "path": "xp",
+                            "max": "next"
+                          },
+                          {
+                            "id": "cr-text-11",
+                            "type": "text",
+                            "label": "{xp} / {next} xp",
+                            "style": "cr-label"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cr-group-22",
+                    "type": "group",
+                    "label": "Choisis ton métier",
+                    "style": "card",
+                    "when": "part.choices.length",
+                    "children": [
+                      {
+                        "id": "cr-text-14",
+                        "type": "text",
+                        "label": "Tu n'as pas encore de métier. Choisis une catégorie, et dans celle-ci le métier avec lequel tu as des affinités.",
+                        "style": "muted"
+                      },
+                      {
+                        "id": "cr-list-21",
+                        "type": "list",
+                        "path": "part.choices",
+                        "layout": "stack",
+                        "empty": "",
+                        "children": [
+                          {
+                            "id": "cr-text-15",
+                            "type": "text",
+                            "label": "{name}",
+                            "style": "cr-name"
+                          },
+                          {
+                            "id": "cr-list-20",
+                            "type": "list",
+                            "path": "trades",
+                            "layout": "grid",
+                            "columns": 2,
+                            "empty": "",
+                            "children": [
+                              {
+                                "id": "cr-group-19",
+                                "type": "group",
+                                "style": "cr-slot locked",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-16",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "choose",
+                                    "args": "[item]"
+                                  }
+                                ],
+                                "children": [
+                                  {
+                                    "id": "cr-text-17",
+                                    "type": "text",
+                                    "label": "🔒 {name}",
+                                    "style": "cr-name"
+                                  },
+                                  {
+                                    "id": "cr-text-18",
+                                    "type": "text",
+                                    "label": "{info}",
+                                    "style": "cr-label"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cr-group-30",
+                    "type": "group",
+                    "style": "card",
+                    "when": "part.trade",
+                    "children": [
+                      {
+                        "id": "cr-row-26",
+                        "type": "row",
+                        "style": "cr-head",
+                        "children": [
+                          {
+                            "id": "cr-text-23",
+                            "type": "text",
+                            "label": "{part.trade.name}",
+                            "style": "h3"
+                          },
+                          {
+                            "id": "cr-button-25",
+                            "type": "button",
+                            "label": "Règles",
+                            "style": "end",
+                            "actions": [
+                              {
+                                "id": "cr-a-24",
+                                "trigger": "tap",
+                                "effect": "part",
+                                "fn": "tradeRules",
+                                "args": "[part.trade]"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "cr-text-27",
+                        "type": "text",
+                        "label": "{part.trade.info}",
+                        "style": "muted"
+                      },
+                      {
+                        "id": "cr-text-28",
+                        "type": "text",
+                        "label": "1 jet = {part.trade.hours} h{part.trade.pause ? '' : ' · ne peut pas être interrompu'}{part.trade.crystals ? ' · ' + part.crystals + ' crystal brut en stock' : ''}",
+                        "style": "muted small"
+                      },
+                      {
+                        "id": "cr-text-29",
+                        "type": "text",
+                        "label": "🔒 {part.trade.noTools}",
+                        "style": "cr-warn",
+                        "when": "part.trade.noTools"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cr-list-50",
+                    "type": "list",
+                    "label": "En cours",
+                    "style": "card",
+                    "path": "part.projects",
+                    "layout": "stack",
+                    "empty": "",
+                    "when": "part.projects.length",
+                    "children": [
+                      {
+                        "id": "cr-group-49",
+                        "type": "group",
+                        "style": "cr-entry",
+                        "children": [
+                          {
+                            "id": "cr-row-33",
+                            "type": "row",
+                            "style": "cr-head",
+                            "children": [
+                              {
+                                "id": "cr-text-31",
+                                "type": "text",
+                                "label": "{recipe}",
+                                "style": "cr-name"
+                              },
+                              {
+                                "id": "cr-text-32",
+                                "type": "text",
+                                "label": "{progress} / {difficulty}",
+                                "style": "cr-num"
+                              }
+                            ]
+                          },
+                          {
+                            "id": "cr-bar-34",
+                            "type": "bar",
+                            "path": "progress",
+                            "max": "difficulty",
+                            "style": "cr-bar"
+                          },
+                          {
+                            "id": "cr-text-35",
+                            "type": "text",
+                            "label": "{trade} · {rolls} jet{rolls > 1 ? 's' : ''}, {hours} h · Échec sous {rate} ({fail} %) · +{xp} xp",
+                            "style": "muted small",
+                            "when": "difficulty"
+                          },
+                          {
+                            "id": "cr-text-36",
+                            "type": "text",
+                            "label": "{text}",
+                            "style": "muted small"
+                          },
+                          {
+                            "id": "cr-text-37",
+                            "type": "text",
+                            "label": "L'objet aura un effet négatif.",
+                            "style": "cr-warn",
+                            "when": "item.bad"
+                          },
+                          {
+                            "id": "cr-text-38",
+                            "type": "text",
+                            "label": "{needText}",
+                            "style": "cr-warn",
+                            "when": "needText"
+                          },
+                          {
+                            "id": "cr-text-39",
+                            "type": "text",
+                            "label": "{blocked}",
+                            "style": "cr-warn",
+                            "when": "blocked"
+                          },
+                          {
+                            "id": "cr-row-48",
+                            "type": "row",
+                            "children": [
+                              {
+                                "id": "cr-button-41",
+                                "type": "button",
+                                "label": "🎲 Travailler (1d20{bonus ? part.signed(bonus) : ''})",
+                                "style": "cta",
+                                "when": "canRoll",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-40",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "roll",
+                                    "args": "[item]"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "cr-button-43",
+                                "type": "button",
+                                "label": "Ajouter un ingrédient",
+                                "style": "cta",
+                                "when": "item.canFix",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-42",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "catalyst",
+                                    "args": "[item]"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "cr-button-45",
+                                "type": "button",
+                                "label": "{helper ? 'Aide : ' + helper.name + ' ' + part.signed(helper.bonus) : 'Aide…'}",
+                                "when": "item.helpers && item.helpers.length",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-44",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "helper",
+                                    "args": "[item]"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "cr-button-47",
+                                "type": "button",
+                                "label": "Abandonner",
+                                "style": "ghost",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-46",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "abandon",
+                                    "args": "[item]"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cr-group-70",
+                    "type": "group",
+                    "style": "card",
+                    "when": "part.trade && part.trade.ready",
+                    "children": [
+                      {
+                        "id": "cr-list-66",
+                        "type": "list",
+                        "label": "Recettes · {part.trade.name}",
+                        "path": "part.recipes",
+                        "layout": "stack",
+                        "empty": "Aucune recette pour ce métier.",
+                        "children": [
+                          {
+                            "id": "cr-group-65",
+                            "type": "group",
+                            "style": "cr-entry",
+                            "children": [
+                              {
+                                "id": "cr-group-59",
+                                "type": "group",
+                                "style": "cr-grow",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-51",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "recipe",
+                                    "args": "[item]"
+                                  }
+                                ],
+                                "children": [
+                                  {
+                                    "id": "cr-row-54",
+                                    "type": "row",
+                                    "style": "cr-head",
+                                    "children": [
+                                      {
+                                        "id": "cr-text-52",
+                                        "type": "text",
+                                        "label": "{name}",
+                                        "style": "cr-name"
+                                      },
+                                      {
+                                        "id": "cr-text-53",
+                                        "type": "text",
+                                        "label": "{statusText}",
+                                        "style": "tag",
+                                        "when": "statusText"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "cr-text-55",
+                                    "type": "text",
+                                    "label": "{text}",
+                                    "style": "muted small"
+                                  },
+                                  {
+                                    "id": "cr-text-56",
+                                    "type": "text",
+                                    "label": "{part.about(calc)}",
+                                    "style": "muted small",
+                                    "when": "calc"
+                                  },
+                                  {
+                                    "id": "cr-text-57",
+                                    "type": "text",
+                                    "label": "{blocked}",
+                                    "style": "cr-warn",
+                                    "when": "status === 'ok' && blocked"
+                                  },
+                                  {
+                                    "id": "cr-text-58",
+                                    "type": "text",
+                                    "label": "{missing}",
+                                    "style": "cr-warn",
+                                    "when": "status === 'ok' && !blocked && missing"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "cr-row-64",
+                                "type": "row",
+                                "when": "canStart || canRepeat",
+                                "children": [
+                                  {
+                                    "id": "cr-button-61",
+                                    "type": "button",
+                                    "label": "Fabriquer",
+                                    "style": "cta",
+                                    "when": "canStart",
+                                    "actions": [
+                                      {
+                                        "id": "cr-a-60",
+                                        "trigger": "tap",
+                                        "effect": "part",
+                                        "fn": "start",
+                                        "args": "[item]"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "cr-button-63",
+                                    "type": "button",
+                                    "label": "Refaire sans dés ({used.hours} h)",
+                                    "when": "canRepeat",
+                                    "actions": [
+                                      {
+                                        "id": "cr-a-62",
+                                        "trigger": "tap",
+                                        "effect": "part",
+                                        "fn": "repeat",
+                                        "args": "[item]"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "cr-text-67",
+                        "type": "text",
+                        "label": "{part.otherRecipes} recette{part.otherRecipes > 1 ? 's' : ''} dans tes autres métiers.",
+                        "style": "muted small",
+                        "when": "part.otherRecipes"
+                      },
+                      {
+                        "id": "cr-button-69",
+                        "type": "button",
+                        "label": "{part.composing ? 'Fermer' : '+ Nouvelle recette'}",
+                        "actions": [
+                          {
+                            "id": "cr-a-68",
+                            "trigger": "tap",
+                            "effect": "part",
+                            "fn": "compose"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cr-group-87",
+                    "type": "group",
+                    "label": "Nouvelle recette",
+                    "style": "card",
+                    "when": "part.trade && part.trade.ready && part.composing",
+                    "children": [
+                      {
+                        "id": "cr-list-80",
+                        "type": "list",
+                        "path": "part.ingredients",
+                        "layout": "lines",
+                        "empty": "Aucun ingrédient dans ton inventaire.",
+                        "children": [
+                          {
+                            "id": "cr-row-79",
+                            "type": "row",
+                            "style": "cr-line",
+                            "children": [
+                              {
+                                "id": "cr-group-73",
+                                "type": "group",
+                                "style": "cr-grow",
+                                "children": [
+                                  {
+                                    "id": "cr-text-71",
+                                    "type": "text",
+                                    "label": "{name}",
+                                    "style": "cr-name"
+                                  },
+                                  {
+                                    "id": "cr-text-72",
+                                    "type": "text",
+                                    "label": "{rarity} · difficulté {difficulty} · {qty} en stock",
+                                    "style": "cr-label"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "cr-button-75",
+                                "type": "button",
+                                "label": "−",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-74",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "add",
+                                    "args": "[item, -1]"
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "cr-text-76",
+                                "type": "text",
+                                "label": "{n}",
+                                "style": "cr-count"
+                              },
+                              {
+                                "id": "cr-button-78",
+                                "type": "button",
+                                "label": "+",
+                                "actions": [
+                                  {
+                                    "id": "cr-a-77",
+                                    "trigger": "tap",
+                                    "effect": "part",
+                                    "fn": "add",
+                                    "args": "[item, 1]"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "cr-group-86",
+                        "type": "group",
+                        "when": "part.draft && part.draft.count",
+                        "children": [
+                          {
+                            "id": "cr-text-81",
+                            "type": "text",
+                            "label": "{part.about(part.draft)}",
+                            "style": "cr-name"
+                          },
+                          {
+                            "id": "cr-text-82",
+                            "type": "text",
+                            "label": "{part.guess(part.draft)} de travail",
+                            "style": "muted small"
+                          },
+                          {
+                            "id": "cr-text-83",
+                            "type": "text",
+                            "label": "{part.draft.tooRare}",
+                            "style": "cr-warn",
+                            "when": "part.draft.tooRare"
+                          },
+                          {
+                            "id": "cr-button-85",
+                            "type": "button",
+                            "label": "Proposer au MJ",
+                            "style": "cta",
+                            "actions": [
+                              {
+                                "id": "cr-a-84",
+                                "trigger": "tap",
+                                "effect": "part",
+                                "fn": "propose"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "match": "/./",
+          "display": "hidden"
+        }
+      ]
     }
   ],
   "scripts": {
@@ -1524,7 +2206,7 @@
         "id": "shops",
         "name": "shops",
         "desc": "Merchants' stock and purse during the session, haggle results.",
-        "code": "/**\n * Merchants: a note's `merchant` block, and its stock for the session (rolled when the shop is first\n * opened, then changed by what players buy and sell). Kept in the plugin's script state.\n */\nconst { parseYaml } = require(\"obsidian\");\nconst { findBlocks } = require(\"markdown\");\nconst { loadLinks, rules } = require(\"game\");\nconst { parseMerchant, rollStock } = require(\"trade\");\nfunction shopStates() {\n    return hub.state.get(\"shops\") ?? {};\n}\nasync function saveShop(path, state) {\n    const all = { ...shopStates() };\n    if (state)\n        all[path] = state;\n    else\n        delete all[path];\n    await hub.state.set(\"shops\", all);\n}\n/** Haggle results: \"character|merchant\" -> success. */\nfunction haggled() {\n    return hub.state.get(\"haggled\") ?? {};\n}\nasync function setHaggled(key, ok) {\n    await hub.state.set(\"haggled\", { ...haggled(), [key]: ok });\n}\n/** The merchant block of a note, as written. */\nasync function readMerchant(path) {\n    const block = findBlocks(await hub.read(path), \"merchant\")[0];\n    if (!block)\n        throw hub.error(`No merchant block in ${path}.`, 404);\n    let raw;\n    try {\n        raw = parseYaml(block.body);\n    }\n    catch (e) {\n        throw hub.error(`Invalid YAML in the merchant block: ${e.message}`);\n    }\n    return parseMerchant(raw, rules(), hub.name(path));\n}\n/** The merchant with its session stock (rolled when the shop is first opened). */\nasync function shop(path) {\n    const m = await readMerchant(path);\n    let state = shopStates()[path];\n    if (!state) {\n        const rolled = rollStock(m, Math.random);\n        state = { stock: rolled.stock, purse: m.purse };\n        await saveShop(path, state);\n    }\n    await loadLinks(state.stock);\n    return { ...m, stock: state.stock, purse: state.purse, rolled: true };\n}\n/** Forgets the shop's stock: it is rolled again from its note. */\nasync function restock(path) {\n    await saveShop(path, null);\n    await shop(path);\n}\n\nObject.assign(exports, { shopStates, saveShop, haggled, setHaggled, readMerchant, shop, restock });\n",
+        "code": "/**\n * Merchants: a note's `merchant` block, and its stock for the session (rolled when the shop is first\n * opened, then changed by what players buy and sell). Kept in the plugin's script state.\n */\nconst { parseYaml } = require(\"obsidian\");\nconst { findBlocks } = require(\"markdown\");\nconst { catalog, loadLinks, rules } = require(\"game\");\nconst { parseMerchant, rollStock } = require(\"trade\");\nfunction shopStates() {\n    return hub.state.get(\"shops\") ?? {};\n}\nasync function saveShop(path, state) {\n    const all = { ...shopStates() };\n    if (state)\n        all[path] = state;\n    else\n        delete all[path];\n    await hub.state.set(\"shops\", all);\n}\n/** Haggle results: \"character|merchant\" -> success. */\nfunction haggled() {\n    return hub.state.get(\"haggled\") ?? {};\n}\nasync function setHaggled(key, ok) {\n    await hub.state.set(\"haggled\", { ...haggled(), [key]: ok });\n}\n/** The merchant block of a note, as written. */\nasync function readMerchant(path) {\n    const block = findBlocks(await hub.read(path), \"merchant\")[0];\n    if (!block)\n        throw hub.error(`No merchant block in ${path}.`, 404);\n    let raw;\n    try {\n        raw = parseYaml(block.body);\n    }\n    catch (e) {\n        throw hub.error(`Invalid YAML in the merchant block: ${e.message}`);\n    }\n    return parseMerchant(raw, rules(), hub.name(path));\n}\n/** The merchant with its session stock (rolled when the shop is first opened). */\nasync function shop(path) {\n    const m = await readMerchant(path);\n    let state = shopStates()[path];\n    if (!state) {\n        const cat = await catalog();\n        // (their rarities are read from their notes)\n        await loadLinks(m.stock);\n        const rolled = rollStock(m, Math.random, cat.lookup);\n        state = { stock: rolled.stock, purse: m.purse };\n        await saveShop(path, state);\n    }\n    await loadLinks(state.stock);\n    return { ...m, stock: state.stock, purse: state.purse, rolled: true };\n}\n/** Forgets the shop's stock: it is rolled again from its note. */\nasync function restock(path) {\n    await saveShop(path, null);\n    await shop(path);\n}\n\nObject.assign(exports, { shopStates, saveShop, haggled, setHaggled, readMerchant, shop, restock });\n",
         "origin": "shops"
       },
       {
@@ -1573,7 +2255,7 @@
         "id": "catalog",
         "name": "catalog",
         "desc": "The item catalog: markdown tables and item notes of the object folder.",
-        "code": "const { parseLooseYaml } = require(\"yaml\");\nconst { findBlocks, headings, normHeading, parseTables } = require(\"markdown\");\nconst { blockKey, normalizeKey } = require(\"items\");\nconst { parseAmount } = require(\"money\");\n/** Column / frontmatter names recognised for each field (case-insensitive). */\nconst FIELDS = {\n    name: [\"name\", \"item\"],\n    price: [\"price\", \"cost\", \"value\"],\n    rarity: [\"rarity\"],\n    size: [\"size\"],\n    category: [\"category\", \"type\"],\n    capacity: [\"capacity\", \"slots\"],\n    weight: [\"weight\"],\n    holds: [\"holds\"],\n};\nfunction fieldOf(header) {\n    const h = header.trim().toLowerCase();\n    return Object.keys(FIELDS).find((f) => FIELDS[f].includes(h));\n}\n/** Sets a field unless it was already set by its exact name (e.g. \"category\" wins over \"type\"). */\nfunction setField(fields, exact, key, f, v) {\n    const isExact = key.trim().toLowerCase() === f;\n    if (exact.has(f) && !isExact)\n        return;\n    fields[f] = v;\n    if (isExact)\n        exact.add(f);\n}\nfunction num(v) {\n    if (v === undefined || v === null || String(v).trim() === \"\")\n        return undefined;\n    const n = parseFloat(String(v).replace(\",\", \".\"));\n    return isNaN(n) ? undefined : n;\n}\nfunction stripLink(s) {\n    const m = /^\\[\\[([^\\]|#]+)(?:#[^\\]|]*)?(?:\\|([^\\]]*))?\\]\\]$/.exec(s.trim());\n    return m ? (m[2] ?? m[1].split(\"/\").pop()).trim() : s.trim();\n}\nfunction build(rules, fields, details, notePath, nameFallback) {\n    const name = stripLink(String(fields.name ?? nameFallback ?? \"\")).trim();\n    if (!name)\n        return null;\n    let price;\n    if (fields.price !== undefined && String(fields.price).trim() !== \"\") {\n        try {\n            price = parseAmount(rules, fields.price);\n        }\n        catch {\n            details[\"Price\"] = String(fields.price);\n        }\n    }\n    return {\n        key: normalizeKey(name),\n        name,\n        price,\n        rarity: fields.rarity ? String(fields.rarity) : undefined,\n        size: fields.size ? String(fields.size) : undefined,\n        category: fields.category ? String(fields.category) : undefined,\n        capacity: num(fields.capacity),\n        weight: num(fields.weight),\n        holds: num(fields.holds),\n        notePath,\n        details,\n    };\n}\n/** Items from every markdown table that has a Name column. */\nfunction itemsFromTables(text, rules, notePath) {\n    const out = [];\n    for (const t of parseTables(text)) {\n        if (!t.headers.some((h) => fieldOf(h) === \"name\"))\n            continue;\n        for (const row of t.rows) {\n            const fields = {};\n            const details = {};\n            const exact = new Set();\n            for (const [h, v] of Object.entries(row)) {\n                const f = fieldOf(h);\n                if (f)\n                    setField(fields, exact, h, f, v);\n                else if (v)\n                    details[h] = v;\n            }\n            const item = build(rules, fields, details, undefined);\n            if (item) {\n                item.details[\"Catalog\"] = notePath;\n                out.push(item);\n            }\n        }\n    }\n    return out;\n}\n/** An item that has its own note: fields come from the frontmatter, name from the file name. */\nfunction itemFromNote(basename, frontmatter, rules, notePath) {\n    const fields = {};\n    const details = {};\n    const exact = new Set();\n    for (const [k, v] of Object.entries(frontmatter ?? {})) {\n        if ([\"tags\", \"aliases\", \"cssclasses\", \"position\"].includes(k))\n            continue;\n        const f = fieldOf(k);\n        if (f)\n            setField(fields, exact, k, f, v);\n        else if (v !== null && v !== undefined && typeof v !== \"object\")\n            details[k] = String(v);\n    }\n    return build(rules, fields, details, notePath, basename);\n}\n/**\n * An item written as a data block (e.g. a statblock) in a note, which can hold several. Its name and\n * fields come from the block; the note's frontmatter gives defaults.\n */\nfunction itemFromBlock(data, frontmatter, rules, notePath) {\n    if (data.name === undefined || data.name === null || String(data.name).trim() === \"\")\n        return null;\n    const it = itemFromNote(String(data.name), frontmatter, rules, notePath);\n    if (!it)\n        return null;\n    const fields = {};\n    const exact = new Set();\n    for (const [k, v] of Object.entries(data)) {\n        const f = fieldOf(k);\n        if (f && f !== \"name\" && v !== null && v !== undefined && typeof v !== \"object\")\n            setField(fields, exact, k, f, v);\n    }\n    const fromBlock = build(rules, { ...fields, name: String(data.name) }, {}, notePath);\n    if (!fromBlock)\n        return it;\n    // Block values win over the frontmatter's.\n    for (const [k, v] of Object.entries(fromBlock))\n        if (v !== undefined && k !== \"details\")\n            it[k] = v;\n    Object.assign(it.details, fromBlock.details);\n    it.block = String(data.name).trim();\n    return it;\n}\nconst ITEM_FIELDS = [\"price\", \"cost\", \"value\", \"rarity\", \"size\", \"category\", \"type\", \"weight\", \"capacity\", \"slots\", \"holds\"];\n/** The title an item block is under: the closest above it, or the one above that when it is the item's own name. */\nfunction titleAbove(all, at, name) {\n    let level = 7;\n    for (let i = all.length - 1; i >= 0; i--) {\n        const h = all[i];\n        if (h.start > at || h.level >= level)\n            continue;\n        const text = stripLink(h.text);\n        if (text && normHeading(text) !== normHeading(name))\n            return text;\n        level = h.level;\n    }\n    return undefined;\n}\n/**\n * The items written as named data blocks (`lang`, e.g. statblock) in a note's text. One without a\n * category takes the title it is under.\n */\nfunction blockItems(text, fm, rules, path, lang) {\n    const out = [];\n    const titles = headings(text);\n    for (const b of findBlocks(text, lang)) {\n        let data;\n        try {\n            data = parseLooseYaml(b.body);\n        }\n        catch {\n            continue;\n        }\n        if (!data || typeof data !== \"object\" || Array.isArray(data))\n            continue;\n        const it = itemFromBlock(data, fm, rules, path);\n        if (!it)\n            continue;\n        it.category ??= titleAbove(titles, b.start, it.name);\n        out.push(it);\n    }\n    return out;\n}\n/**\n * Index of every item under the object folder: rows of markdown tables + notes with item frontmatter.\n * Items linked as \"[[note#item]]\" may be in any note: `linked` holds them, by key.\n */\nclass Catalog {\n    app;\n    linked;\n    items = new Map();\n    constructor(app, linked = new Map()) {\n        this.app = app;\n        this.linked = linked;\n    }\n    /** An item by key. \"note#name\" is only ever an item of that note: never one of another note with this name. */\n    lookup = (key) => {\n        const k = normalizeKey(key);\n        const link = this.linked.get(k);\n        if (link?.info)\n            return link.info;\n        const hash = k.indexOf(\"#\");\n        if (hash < 0)\n            return this.items.get(k);\n        const base = k.slice(0, hash).split(\"/\").pop();\n        const inNote = (it) => {\n            const path = it?.notePath ?? it?.details[\"Catalog\"] ?? \"\";\n            return link ? path === link.path : normalizeKey(path.split(\"/\").pop().replace(/\\.md$/i, \"\")) === base;\n        };\n        const item = this.items.get(`${base}#${k.slice(hash + 1)}`);\n        if (item && inNote(item))\n            return item;\n        // A heading of an item's own note (\"[[Sword#History]]\").\n        const own = this.items.get(base);\n        return own && !own.block && inNote(own) ? own : undefined;\n    };\n    /** A \"note#name\" key whose note holds items, but none of this name. */\n    missing(key) {\n        const link = this.linked.get(normalizeKey(key));\n        return !!link && link.blocks && !this.lookup(key);\n    }\n    inFolder(path, folder) {\n        const f = folder.replace(/\\/+$/, \"\");\n        return f === \"\" || path === f || path.startsWith(f + \"/\");\n    }\n    /** `itemBlock`: the language of item data blocks (e.g. statblock); a note can hold several. */\n    async rebuild(folder, rules, itemBlock = \"\") {\n        const items = new Map();\n        const files = this.app.vault.getMarkdownFiles().filter((f) => this.inFolder(f.path, folder));\n        const fromNotes = [];\n        const aliases = [];\n        for (const f of files) {\n            const text = await this.app.vault.cachedRead(f);\n            const rows = itemsFromTables(text, rules, f.path);\n            for (const it of rows)\n                for (const k of [it.key, blockKey(f.path, it.name)])\n                    if (!items.has(k))\n                        items.set(k, it);\n            const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;\n            // Each named data block is an item. A note with a single one is also found by its file name.\n            const blocks = itemBlock ? blockItems(text, fm, rules, f.path, itemBlock) : [];\n            if (blocks.length) {\n                fromNotes.push(...blocks);\n                if (blocks.length === 1 && normalizeKey(f.basename) !== blocks[0].key)\n                    aliases.push([normalizeKey(f.basename), blocks[0]]);\n                continue;\n            }\n            // A note is an item when it has no catalog table, or when its frontmatter has item fields.\n            const hasItemFields = !!fm && Object.keys(fm).some((k) => ITEM_FIELDS.includes(k.toLowerCase()));\n            if (rows.length === 0 || hasItemFields) {\n                const it = itemFromNote(f.basename, fm, rules, f.path);\n                if (it)\n                    fromNotes.push(it);\n            }\n        }\n        // Item notes win over table rows with the same name; among notes, the first one keeps the name.\n        // A block item is also always found as \"note#name\".\n        const claimed = new Set();\n        for (const it of fromNotes) {\n            const keys = it.block ? [blockKey(it.notePath, it.block)] : [];\n            if (!claimed.has(it.key))\n                keys.push(it.key);\n            for (const k of keys) {\n                claimed.add(k);\n                items.set(k, it);\n            }\n        }\n        for (const [k, it] of aliases)\n            if (!items.has(k))\n                items.set(k, it);\n        this.items = items;\n    }\n}\n\nObject.assign(exports, { itemsFromTables, itemFromNote, itemFromBlock, blockItems, Catalog });\n",
+        "code": "const { parseLooseYaml } = require(\"yaml\");\nconst { findBlocks, headings, normHeading, parseTables } = require(\"markdown\");\nconst { blockKey, normalizeKey } = require(\"items\");\nconst { parseAmount } = require(\"money\");\n/** Column / frontmatter names recognised for each field (case-insensitive). */\nconst FIELDS = {\n    name: [\"name\", \"item\"],\n    price: [\"price\", \"cost\", \"value\"],\n    rarity: [\"rarity\"],\n    size: [\"size\"],\n    category: [\"category\", \"type\"],\n    capacity: [\"capacity\", \"slots\"],\n    weight: [\"weight\"],\n    holds: [\"holds\"],\n};\nfunction fieldOf(header) {\n    const h = header.trim().toLowerCase();\n    return Object.keys(FIELDS).find((f) => FIELDS[f].includes(h));\n}\n/** Sets a field unless it was already set by its exact name (e.g. \"category\" wins over \"type\"). */\nfunction setField(fields, exact, key, f, v) {\n    const isExact = key.trim().toLowerCase() === f;\n    if (exact.has(f) && !isExact)\n        return;\n    fields[f] = v;\n    if (isExact)\n        exact.add(f);\n}\nfunction num(v) {\n    if (v === undefined || v === null || String(v).trim() === \"\")\n        return undefined;\n    const n = parseFloat(String(v).replace(\",\", \".\"));\n    return isNaN(n) ? undefined : n;\n}\nfunction stripLink(s) {\n    const m = /^\\[\\[([^\\]|#]+)(?:#[^\\]|]*)?(?:\\|([^\\]]*))?\\]\\]$/.exec(s.trim());\n    return m ? (m[2] ?? m[1].split(\"/\").pop()).trim() : s.trim();\n}\nfunction build(rules, fields, details, notePath, nameFallback) {\n    const name = stripLink(String(fields.name ?? nameFallback ?? \"\")).trim();\n    if (!name)\n        return null;\n    let price;\n    if (fields.price !== undefined && String(fields.price).trim() !== \"\") {\n        try {\n            price = parseAmount(rules, fields.price);\n        }\n        catch {\n            details[\"Price\"] = String(fields.price);\n        }\n    }\n    return {\n        key: normalizeKey(name),\n        name,\n        price,\n        rarity: fields.rarity ? String(fields.rarity) : undefined,\n        size: fields.size ? String(fields.size) : undefined,\n        category: fields.category ? String(fields.category) : undefined,\n        capacity: num(fields.capacity),\n        weight: num(fields.weight),\n        holds: num(fields.holds),\n        notePath,\n        details,\n    };\n}\n/** Items from every markdown table that has a Name column. */\nfunction itemsFromTables(text, rules, notePath) {\n    const out = [];\n    for (const t of parseTables(text)) {\n        if (!t.headers.some((h) => fieldOf(h) === \"name\"))\n            continue;\n        for (const row of t.rows) {\n            const fields = {};\n            const details = {};\n            const exact = new Set();\n            for (const [h, v] of Object.entries(row)) {\n                const f = fieldOf(h);\n                if (f)\n                    setField(fields, exact, h, f, v);\n                else if (v)\n                    details[h] = v;\n            }\n            const item = build(rules, fields, details, undefined);\n            if (item) {\n                item.details[\"Catalog\"] = notePath;\n                out.push(item);\n            }\n        }\n    }\n    return out;\n}\n/** An item that has its own note: fields come from the frontmatter, name from the file name. */\nfunction itemFromNote(basename, frontmatter, rules, notePath) {\n    const fields = {};\n    const details = {};\n    const exact = new Set();\n    for (const [k, v] of Object.entries(frontmatter ?? {})) {\n        if ([\"tags\", \"aliases\", \"cssclasses\", \"position\"].includes(k))\n            continue;\n        const f = fieldOf(k);\n        if (f)\n            setField(fields, exact, k, f, v);\n        else if (v !== null && v !== undefined && typeof v !== \"object\")\n            details[k] = String(v);\n    }\n    return build(rules, fields, details, notePath, basename);\n}\n/**\n * An item written as a data block (e.g. a statblock) in a note, which can hold several. Its name and\n * fields come from the block; the note's frontmatter gives defaults.\n */\nfunction itemFromBlock(data, frontmatter, rules, notePath) {\n    if (data.name === undefined || data.name === null || String(data.name).trim() === \"\")\n        return null;\n    const it = itemFromNote(String(data.name), frontmatter, rules, notePath);\n    if (!it)\n        return null;\n    const fields = {};\n    const exact = new Set();\n    for (const [k, v] of Object.entries(data)) {\n        const f = fieldOf(k);\n        if (f && f !== \"name\" && v !== null && v !== undefined && typeof v !== \"object\")\n            setField(fields, exact, k, f, v);\n    }\n    const fromBlock = build(rules, { ...fields, name: String(data.name) }, {}, notePath);\n    if (!fromBlock)\n        return it;\n    // Block values win over the frontmatter's.\n    for (const [k, v] of Object.entries(fromBlock))\n        if (v !== undefined && k !== \"details\")\n            it[k] = v;\n    Object.assign(it.details, fromBlock.details);\n    it.block = String(data.name).trim();\n    return it;\n}\nconst ITEM_FIELDS = [\"price\", \"cost\", \"value\", \"rarity\", \"size\", \"category\", \"type\", \"weight\", \"capacity\", \"slots\", \"holds\"];\n/** The title an item block is under: the closest above it, or the one above that when it is the item's own name. */\nfunction titleAbove(all, at, name) {\n    let level = 7;\n    for (let i = all.length - 1; i >= 0; i--) {\n        const h = all[i];\n        if (h.start > at || h.level >= level)\n            continue;\n        const text = stripLink(h.text);\n        if (text && normHeading(text) !== normHeading(name))\n            return text;\n        level = h.level;\n    }\n    return undefined;\n}\n/**\n * The items written as named data blocks (`lang`, e.g. statblock) in a note's text. One without a\n * category takes the title it is under.\n */\nfunction blockItems(text, fm, rules, path, lang) {\n    const out = [];\n    const titles = headings(text);\n    for (const b of findBlocks(text, lang)) {\n        let data;\n        try {\n            data = parseLooseYaml(b.body);\n        }\n        catch {\n            continue;\n        }\n        if (!data || typeof data !== \"object\" || Array.isArray(data))\n            continue;\n        const it = itemFromBlock(data, fm, rules, path);\n        if (!it)\n            continue;\n        it.category ??= titleAbove(titles, b.start, it.name);\n        out.push(it);\n    }\n    return out;\n}\n/**\n * Index of every item under the object folder: rows of markdown tables + notes with item frontmatter.\n * Items linked as \"[[note#item]]\" may be in any note: `linked` holds them, by key.\n */\nclass Catalog {\n    app;\n    linked;\n    items = new Map();\n    constructor(app, linked = new Map()) {\n        this.app = app;\n        this.linked = linked;\n    }\n    /** An item by key. \"note#name\" is only ever an item of that note: never one of another note with this name. */\n    lookup = (key) => {\n        const k = normalizeKey(key);\n        const link = this.linked.get(k);\n        if (link?.info)\n            return link.info;\n        const hash = k.indexOf(\"#\");\n        if (hash < 0)\n            return this.items.get(k);\n        const base = k.slice(0, hash).split(\"/\").pop();\n        const inNote = (it) => {\n            const path = it?.notePath ?? it?.details[\"Catalog\"] ?? \"\";\n            return link ? path === link.path : normalizeKey(path.split(\"/\").pop().replace(/\\.md$/i, \"\")) === base;\n        };\n        const item = this.items.get(`${base}#${k.slice(hash + 1)}`);\n        if (item && inNote(item))\n            return item;\n        // A heading of an item's own note (\"[[Sword#History]]\").\n        const own = this.items.get(base);\n        return own && !own.block && inNote(own) ? own : undefined;\n    };\n    /** The rarities of the items, in the order they are found. */\n    rarities() {\n        return [...new Set([...this.items.values()].flatMap((it) => it.rarity ?? []))];\n    }\n    /** A \"note#name\" key whose note holds items, but none of this name. */\n    missing(key) {\n        const link = this.linked.get(normalizeKey(key));\n        return !!link && link.blocks && !this.lookup(key);\n    }\n    inFolder(path, folder) {\n        const f = folder.replace(/\\/+$/, \"\");\n        return f === \"\" || path === f || path.startsWith(f + \"/\");\n    }\n    /** `itemBlock`: the language of item data blocks (e.g. statblock); a note can hold several. */\n    async rebuild(folder, rules, itemBlock = \"\") {\n        const items = new Map();\n        const files = this.app.vault.getMarkdownFiles().filter((f) => this.inFolder(f.path, folder));\n        const fromNotes = [];\n        const aliases = [];\n        for (const f of files) {\n            const text = await this.app.vault.cachedRead(f);\n            const rows = itemsFromTables(text, rules, f.path);\n            for (const it of rows)\n                for (const k of [it.key, blockKey(f.path, it.name)])\n                    if (!items.has(k))\n                        items.set(k, it);\n            const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;\n            // Each named data block is an item. A note with a single one is also found by its file name.\n            const blocks = itemBlock ? blockItems(text, fm, rules, f.path, itemBlock) : [];\n            if (blocks.length) {\n                fromNotes.push(...blocks);\n                if (blocks.length === 1 && normalizeKey(f.basename) !== blocks[0].key)\n                    aliases.push([normalizeKey(f.basename), blocks[0]]);\n                continue;\n            }\n            // A note is an item when it has no catalog table, or when its frontmatter has item fields.\n            const hasItemFields = !!fm && Object.keys(fm).some((k) => ITEM_FIELDS.includes(k.toLowerCase()));\n            if (rows.length === 0 || hasItemFields) {\n                const it = itemFromNote(f.basename, fm, rules, f.path);\n                if (it)\n                    fromNotes.push(it);\n            }\n        }\n        // Item notes win over table rows with the same name; among notes, the first one keeps the name.\n        // A block item is also always found as \"note#name\".\n        const claimed = new Set();\n        for (const it of fromNotes) {\n            const keys = it.block ? [blockKey(it.notePath, it.block)] : [];\n            if (!claimed.has(it.key))\n                keys.push(it.key);\n            for (const k of keys) {\n                claimed.add(k);\n                items.set(k, it);\n            }\n        }\n        for (const [k, it] of aliases)\n            if (!items.has(k))\n                items.set(k, it);\n        this.items = items;\n    }\n}\n\nObject.assign(exports, { itemsFromTables, itemFromNote, itemFromBlock, blockItems, Catalog });\n",
         "origin": "catalog"
       },
       {
@@ -1608,7 +2290,7 @@
         "id": "trade",
         "name": "trade",
         "desc": "Merchant blocks, stock rolls, buy and sell prices.",
-        "code": "const { evaluate, parsePercent } = require(\"expr\");\nconst { entryKey } = require(\"items\");\nconst { parseAmount } = require(\"money\");\nfunction parseMerchant(raw, rules, fallbackName) {\n    const r = (raw && typeof raw === \"object\" ? raw : {});\n    const market = {};\n    for (const [k, v] of Object.entries(r.market ?? {}))\n        market[k] = String(v);\n    const stock = (Array.isArray(r.stock) ? r.stock : []).map((s) => {\n        const o = { ...s };\n        return o;\n    });\n    return {\n        name: String(r.name ?? fallbackName),\n        buyback: parsePercent(r.buyback, rules.trade.buyback),\n        tax: parsePercent(r.tax, rules.trade.tax),\n        market,\n        purse: r.purse === undefined || r.purse === null || r.purse === \"\" ? null : parseAmount(rules, r.purse),\n        buys: Array.isArray(r.buys) ? r.buys.map(String) : r.buys ? [String(r.buys)] : [],\n        stock,\n        rolled: stock.every((s) => typeof s.qty === \"number\"),\n    };\n}\n/** Rolls dice quantities (\"2d4\") in the stock. Returns a new merchant with numeric qty. */\nfunction rollStock(m, rng) {\n    return {\n        ...m,\n        rolled: true,\n        stock: m.stock.map((s) => ({ ...s, qty: Math.max(0, Math.round(evaluate(s.qty, { rng }))) })),\n    };\n}\nfunction marketMultiplier(rules, m, category) {\n    if (!category)\n        return 1;\n    const state = Object.entries(m.market).find(([k]) => k.toLowerCase() === category.toLowerCase())?.[1];\n    if (!state)\n        return 1;\n    const mult = Object.entries(rules.trade.market).find(([k]) => k.toLowerCase() === state.toLowerCase())?.[1];\n    return mult ?? 1;\n}\nfunction basePrice(rules, line, info) {\n    if (line.price !== undefined && line.price !== \"\")\n        return parseAmount(rules, line.price);\n    return info?.price;\n}\n/** Price a player pays for one unit. */\nfunction buyPrice(rules, m, line, lookup) {\n    const info = lookup(entryKey(line));\n    const p = basePrice(rules, line, info);\n    if (p === undefined)\n        return undefined;\n    const cat = line.category ?? info?.category;\n    return Math.round(p * marketMultiplier(rules, m, cat));\n}\n/** Money a player receives for one unit (buyback rate, market state, then sales tax). */\nfunction sellPrice(rules, m, line, lookup, haggled = false) {\n    const info = lookup(entryKey(line));\n    const cat = line.category ?? info?.category;\n    if (m.buys.length && !m.buys.some((b) => b.toLowerCase() === (cat ?? \"\").toLowerCase()))\n        return undefined;\n    const p = basePrice(rules, line, info);\n    if (p === undefined)\n        return undefined;\n    let rate = m.buyback;\n    if (haggled && rules.trade.haggle)\n        rate = Math.min(1, rate + rules.trade.haggle.bonus);\n    return Math.floor(p * rate * marketMultiplier(rules, m, cat) * (1 - m.tax));\n}\n\nObject.assign(exports, { parseMerchant, rollStock, marketMultiplier, buyPrice, sellPrice });\n",
+        "code": "const { evaluate, parsePercent } = require(\"expr\");\nconst { entryKey } = require(\"items\");\nconst { parseAmount } = require(\"money\");\n/** A rarity's ratio, from 0 to 1 (a percentage works too). */\nfunction parseRatio(v) {\n    return Math.min(1, Math.max(0, parsePercent(v, 1)));\n}\nfunction parseMerchant(raw, rules, fallbackName) {\n    const r = (raw && typeof raw === \"object\" ? raw : {});\n    const market = {};\n    for (const [k, v] of Object.entries(r.market ?? {}))\n        market[k] = String(v);\n    const rarity = {};\n    for (const [k, v] of Object.entries(r.rarity ?? {}))\n        rarity[k] = parseRatio(v);\n    const stock = (Array.isArray(r.stock) ? r.stock : []).map((s) => {\n        const o = { ...s };\n        return o;\n    });\n    return {\n        name: String(r.name ?? fallbackName),\n        buyback: parsePercent(r.buyback, rules.trade.buyback),\n        tax: parsePercent(r.tax, rules.trade.tax),\n        market,\n        purse: r.purse === undefined || r.purse === null || r.purse === \"\" ? null : parseAmount(rules, r.purse),\n        buys: Array.isArray(r.buys) ? r.buys.map(String) : r.buys ? [String(r.buys)] : [],\n        rarity,\n        stock,\n        rolled: stock.every((s) => typeof s.qty === \"number\"),\n    };\n}\n/** A line's rarity: its own, else its catalog item's. */\nfunction rarityOf(line, lookup) {\n    const own = line.rarity;\n    return own ? String(own) : lookup(entryKey(line))?.rarity;\n}\nfunction rarityRatio(m, rarity) {\n    const key = rarity?.trim().toLowerCase();\n    if (!key)\n        return 1;\n    return Object.entries(m.rarity).find(([k]) => k.trim().toLowerCase() === key)?.[1] ?? 1;\n}\n/**\n * Keeps each line's share of its quantity for its rarity (the merchant's `rarity`). What is left of\n * a unit is its chance to be there: 2 × 0.3 is one 60% of the time. Lines left with none go.\n */\nfunction thinStock(m, lines, lookup, rng) {\n    return lines.flatMap((line) => {\n        const ratio = rarityRatio(m, rarityOf(line, lookup));\n        if (ratio === 1)\n            return [line];\n        // (rounded first: 10 × 0.3 is 3, not 3.0000000000000004)\n        const share = Math.round(line.qty * ratio * 1e6) / 1e6;\n        const whole = Math.floor(share);\n        const qty = whole + (share > whole && rng() < share - whole ? 1 : 0);\n        return qty > 0 ? [{ ...line, qty }] : [];\n    });\n}\n/**\n * Rolls dice quantities (\"2d4\") in the stock, then keeps the share of each rarity (`lookup` finds\n * the lines' items). Returns a new merchant with numeric qty.\n */\nfunction rollStock(m, rng, lookup = () => undefined) {\n    return {\n        ...m,\n        rolled: true,\n        stock: thinStock(m, m.stock.map((s) => ({ ...s, qty: Math.max(0, Math.round(evaluate(s.qty, { rng }))) })), lookup, rng),\n    };\n}\nfunction marketMultiplier(rules, m, category) {\n    if (!category)\n        return 1;\n    const state = Object.entries(m.market).find(([k]) => k.toLowerCase() === category.toLowerCase())?.[1];\n    if (!state)\n        return 1;\n    const mult = Object.entries(rules.trade.market).find(([k]) => k.toLowerCase() === state.toLowerCase())?.[1];\n    return mult ?? 1;\n}\nfunction basePrice(rules, line, info) {\n    if (line.price !== undefined && line.price !== \"\")\n        return parseAmount(rules, line.price);\n    return info?.price;\n}\n/** Price a player pays for one unit. */\nfunction buyPrice(rules, m, line, lookup) {\n    const info = lookup(entryKey(line));\n    const p = basePrice(rules, line, info);\n    if (p === undefined)\n        return undefined;\n    const cat = line.category ?? info?.category;\n    return Math.round(p * marketMultiplier(rules, m, cat));\n}\n/** Money a player receives for one unit (buyback rate, market state, then sales tax). */\nfunction sellPrice(rules, m, line, lookup, haggled = false) {\n    const info = lookup(entryKey(line));\n    const cat = line.category ?? info?.category;\n    if (m.buys.length && !m.buys.some((b) => b.toLowerCase() === (cat ?? \"\").toLowerCase()))\n        return undefined;\n    const p = basePrice(rules, line, info);\n    if (p === undefined)\n        return undefined;\n    let rate = m.buyback;\n    if (haggled && rules.trade.haggle)\n        rate = Math.min(1, rate + rules.trade.haggle.bonus);\n    return Math.floor(p * rate * marketMultiplier(rules, m, cat) * (1 - m.tax));\n}\n\nObject.assign(exports, { parseRatio, parseMerchant, rarityOf, rarityRatio, thinStock, rollStock, marketMultiplier, buyPrice, sellPrice });\n",
         "origin": "trade"
       },
       {
@@ -1729,7 +2411,7 @@
         "id": "merchant-view",
         "name": "merchant-view",
         "desc": "What the merchant block part shows in notes.",
-        "code": "/**\n * Action \"merchant-view\": what the \"Merchant block\" part shows in the vault (a `merchant` code\n * block): open or closed, the stock with its prices (the rolled stock once the shop was opened),\n * the purse and the buyback terms. Args: { block: { lang, note, source } }.\n */\nconst { parseYaml } = require(\"obsidian\");\nconst { catalog, isMissing, itemSheetPath, loadLinks, openMerchants, rules } = require(\"game\");\nconst { shopStates } = require(\"shops\");\nconst { buyPrice, parseMerchant } = require(\"trade\");\nconst { entryKey, entryName } = require(\"items\");\nconst { formatAmount } = require(\"money\");\nasync function run(args) {\n    const b = args.block;\n    if (!b)\n        throw hub.error(\"This part draws merchant code blocks in notes.\");\n    const r = rules();\n    const path = b.note;\n    const m = parseMerchant(parseYaml(b.source) ?? {}, r, hub.name(path));\n    const cat = await catalog();\n    const state = shopStates()[path];\n    const shown = state ? { ...m, stock: state.stock, purse: state.purse } : m;\n    await loadLinks(shown.stock);\n    const terms = [`Buys back at ${Math.round(m.buyback * 100)}%`];\n    if (m.tax)\n        terms.push(`tax ${Math.round(m.tax * 100)}%`);\n    if (m.buys.length)\n        terms.push(`buys only: ${m.buys.join(\", \")}`);\n    return {\n        name: m.name,\n        note: path,\n        open: openMerchants().includes(path),\n        stocked: !!state,\n        purse: shown.purse === null ? null : formatAmount(r, shown.purse),\n        terms: terms.join(\" · \"),\n        stock: shown.stock.map((line) => {\n            const name = entryName(line, cat.lookup(entryKey(line)));\n            const sheet = itemSheetPath(cat, line);\n            let price;\n            try {\n                const p = buyPrice(r, shown, line, cat.lookup);\n                price = isMissing(cat, line) ? \"not found\" : p === undefined ? \"no price\" : formatAmount(r, p);\n            }\n            catch (e) {\n                price = e.message;\n            }\n            return { key: entryKey(line), qty: line.qty, name, link: sheet ? `[[${sheet}|${name}]]` : name, price };\n        }),\n    };\n}\n\nObject.assign(exports, { run });\n",
+        "code": "/**\n * Action \"merchant-view\": what the \"Merchant block\" part shows in the vault (a `merchant` code\n * block): open or closed, the stock with its prices (the rolled stock once the shop was opened),\n * the purse and the buyback terms. Args: { block: { lang, note, source } }.\n */\nconst { parseYaml } = require(\"obsidian\");\nconst { catalog, isMissing, itemSheetPath, loadLinks, openMerchants, rules } = require(\"game\");\nconst { shopStates } = require(\"shops\");\nconst { buyPrice, parseMerchant } = require(\"trade\");\nconst { entryKey, entryName } = require(\"items\");\nconst { formatAmount } = require(\"money\");\nasync function run(args) {\n    const b = args.block;\n    if (!b)\n        throw hub.error(\"This part draws merchant code blocks in notes.\");\n    const r = rules();\n    const path = b.note;\n    const m = parseMerchant(parseYaml(b.source) ?? {}, r, hub.name(path));\n    const cat = await catalog();\n    const state = shopStates()[path];\n    const shown = state ? { ...m, stock: state.stock, purse: state.purse } : m;\n    await loadLinks(shown.stock);\n    const terms = [`Buys back at ${Math.round(m.buyback * 100)}%`];\n    if (m.tax)\n        terms.push(`tax ${Math.round(m.tax * 100)}%`);\n    if (m.buys.length)\n        terms.push(`buys only: ${m.buys.join(\", \")}`);\n    const kept = Object.entries(m.rarity).filter(([, n]) => n !== 1);\n    if (kept.length)\n        terms.push(`rarities: ${kept.map(([k, n]) => (n ? `${k} × ${n}` : `no ${k}`)).join(\", \")}`);\n    return {\n        name: m.name,\n        note: path,\n        open: openMerchants().includes(path),\n        stocked: !!state,\n        purse: shown.purse === null ? null : formatAmount(r, shown.purse),\n        terms: terms.join(\" · \"),\n        stock: shown.stock.map((line) => {\n            const name = entryName(line, cat.lookup(entryKey(line)));\n            const sheet = itemSheetPath(cat, line);\n            let price;\n            try {\n                const p = buyPrice(r, shown, line, cat.lookup);\n                price = isMissing(cat, line) ? \"not found\" : p === undefined ? \"no price\" : formatAmount(r, p);\n            }\n            catch (e) {\n                price = e.message;\n            }\n            return { key: entryKey(line), qty: line.qty, name, link: sheet ? `[[${sheet}|${name}]]` : name, price };\n        }),\n    };\n}\n\nObject.assign(exports, { run });\n",
         "origin": "merchant-view"
       },
       {
@@ -1764,7 +2446,7 @@
         "id": "items-import",
         "name": "items-import",
         "desc": "The DM adds a note's items (its named statblocks) to an inventory, bank, stash or merchant block (the block's button).",
-        "code": "/**\n * Action \"items-import\": the DM adds the items of a note to an inventory, bank, stash or merchant\n * block: one line `{ ref: \"[[path/to/note#Item]]\", qty: 1 }` per named item block (statblock) of the\n * note. Items the block already has are left alone, so a note can be imported again.\n * Args: { block: { lang, note, source }, from? }. Without `from`, a window asks which note.\n */\nconst { FuzzySuggestModal } = require(\"obsidian\");\nconst { findBlocks } = require(\"markdown\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { EQUIPMENT } = require(\"config\");\nconst { isCharacter } = require(\"game\");\nconst { sheetBlock } = require(\"equip\");\nconst { blockArg, editLines } = require(\"block-lines\");\nconst { saveShop, shopStates } = require(\"shops\");\nconst { linkedItem, linkName, normalizeKey } = require(\"items\");\nconst { done } = require(\"access\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM can import items.\", 403);\n    const block = blockArg(args.block);\n    if (!args.from) {\n        const notes = hub.notesWith(EQUIPMENT.itemBlock).sort((a, b) => a.localeCompare(b));\n        if (!notes.length)\n            throw hub.error(`No note has a ${EQUIPMENT.itemBlock} code block.`);\n        new NoteModal(notes, (from) => void dmCall(\"items-import\", { block, from })).open();\n        return null;\n    }\n    const from = args.from;\n    const { names, skipped } = await itemNames(from);\n    if (!names.length)\n        throw hub.error(`${hub.name(from)} has no named item.`);\n    let added = [];\n    const missingFrom = (lines) => {\n        const have = new Set(lines.filter((e) => linkedItem(e?.ref) && hub.resolve(e.ref) === from).map((e) => normalizeKey(linkedItem(e.ref))));\n        return names.filter((n) => !have.has(normalizeKey(n))).map((n) => ({ ref: `[[${from.replace(/\\.md$/i, \"\")}#${n}]]`, qty: 1 }));\n    };\n    await editLines(block, (lines) => {\n        added = missingFrom(lines);\n        return added.length ? [...lines, ...added] : lines;\n    });\n    // An open shop sells its session stock: it gets them too.\n    const state = block.lang === \"merchant\" ? shopStates()[block.note] : undefined;\n    if (state)\n        await saveShop(block.note, { ...state, stock: [...state.stock, ...missingFrom(state.stock)] });\n    const rest = skipped ? ` ${skipped} block(s) without a name, or that can't be read, were left out.` : \"\";\n    if (!added.length)\n        return { message: `Nothing new in ${hub.name(from)}.${rest}` };\n    const { message } = await done(player, `imported ${added.length} item(s) from ${hub.name(from)} into ${hub.name(block.note)} (${block.lang})`);\n    if (state)\n        hub.refresh();\n    return { message: `${message}.${rest}` };\n}\n/** The items of a note, as links name them (a character's own sheet is not one). */\nasync function itemNames(path) {\n    const text = await hub.read(path);\n    const sheet = isCharacter(path) ? sheetBlock(text)?.start : undefined;\n    const names = new Map();\n    let skipped = 0;\n    for (const b of findBlocks(text, EQUIPMENT.itemBlock)) {\n        if (b.start === sheet)\n            continue;\n        let name = \"\";\n        try {\n            name = linkName(String(parseLooseYaml(b.body)?.name ?? \"\"));\n        }\n        catch {\n            /* not YAML */\n        }\n        if (!name)\n            skipped++;\n        else if (!names.has(normalizeKey(name)))\n            names.set(normalizeKey(name), name);\n    }\n    return { names: [...names.values()], skipped };\n}\n/** Picks the note to import. */\nclass NoteModal extends FuzzySuggestModal {\n    notes;\n    pick;\n    constructor(notes, pick) {\n        super(hub.app);\n        this.notes = notes;\n        this.pick = pick;\n        this.setPlaceholder(\"Import the items of which note?\");\n    }\n    getItems() {\n        return this.notes;\n    }\n    getItemText(path) {\n        return path.replace(/\\.md$/i, \"\");\n    }\n    onChooseItem(path) {\n        this.pick(path);\n    }\n}\n\nObject.assign(exports, { run });\n",
+        "code": "/**\n * Action \"items-import\": the DM adds the items of a note to an inventory, bank, stash or merchant\n * block: one line `{ ref: \"[[path/to/note#Item]]\", qty: 1 }` per named item block (statblock) of the\n * note. Items the block already has are left alone, so a note can be imported again.\n * Args: { block: { lang, note, source }, from? }. Without `from`, a window asks which note.\n */\nconst { FuzzySuggestModal } = require(\"obsidian\");\nconst { findBlocks } = require(\"markdown\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { EQUIPMENT } = require(\"config\");\nconst { catalog, isCharacter, loadLinks } = require(\"game\");\nconst { sheetBlock } = require(\"equip\");\nconst { blockArg, editLines } = require(\"block-lines\");\nconst { readMerchant, saveShop, shopStates } = require(\"shops\");\nconst { entryKey, linkedItem, linkName, normalizeKey } = require(\"items\");\nconst { thinStock } = require(\"trade\");\nconst { done } = require(\"access\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM can import items.\", 403);\n    const block = blockArg(args.block);\n    if (!args.from) {\n        const notes = hub.notesWith(EQUIPMENT.itemBlock).sort((a, b) => a.localeCompare(b));\n        if (!notes.length)\n            throw hub.error(`No note has a ${EQUIPMENT.itemBlock} code block.`);\n        new NoteModal(notes, (from) => void dmCall(\"items-import\", { block, from })).open();\n        return null;\n    }\n    const from = args.from;\n    const { names, skipped } = await itemNames(from);\n    if (!names.length)\n        throw hub.error(`${hub.name(from)} has no named item.`);\n    let added = [];\n    const missingFrom = (lines) => {\n        const have = new Set(lines.filter((e) => linkedItem(e?.ref) && hub.resolve(e.ref) === from).map((e) => normalizeKey(linkedItem(e.ref))));\n        return names.filter((n) => !have.has(normalizeKey(n))).map((n) => ({ ref: `[[${from.replace(/\\.md$/i, \"\")}#${n}]]`, qty: 1 }));\n    };\n    await editLines(block, (lines) => {\n        added = missingFrom(lines);\n        return added.length ? [...lines, ...added] : lines;\n    });\n    // An open shop sells its session stock: it gets them too (the share of their rarity).\n    const state = block.lang === \"merchant\" ? shopStates()[block.note] : undefined;\n    if (state && added.length) {\n        const has = new Set(state.stock.map(entryKey));\n        const cat = await catalog();\n        await loadLinks(added);\n        const kept = thinStock(await readMerchant(block.note), added.filter((e) => !has.has(entryKey(e))), cat.lookup, Math.random);\n        await saveShop(block.note, { ...state, stock: [...state.stock, ...kept] });\n    }\n    const rest = skipped ? ` ${skipped} block(s) without a name, or that can't be read, were left out.` : \"\";\n    if (!added.length)\n        return { message: `Nothing new in ${hub.name(from)}.${rest}` };\n    const { message } = await done(player, `imported ${added.length} item(s) from ${hub.name(from)} into ${hub.name(block.note)} (${block.lang})`);\n    if (state)\n        hub.refresh();\n    return { message: `${message}.${rest}` };\n}\n/** The items of a note, as links name them (a character's own sheet is not one). */\nasync function itemNames(path) {\n    const text = await hub.read(path);\n    const sheet = isCharacter(path) ? sheetBlock(text)?.start : undefined;\n    const names = new Map();\n    let skipped = 0;\n    for (const b of findBlocks(text, EQUIPMENT.itemBlock)) {\n        if (b.start === sheet)\n            continue;\n        let name = \"\";\n        try {\n            name = linkName(String(parseLooseYaml(b.body)?.name ?? \"\"));\n        }\n        catch {\n            /* not YAML */\n        }\n        if (!name)\n            skipped++;\n        else if (!names.has(normalizeKey(name)))\n            names.set(normalizeKey(name), name);\n    }\n    return { names: [...names.values()], skipped };\n}\n/** Picks the note to import. */\nclass NoteModal extends FuzzySuggestModal {\n    notes;\n    pick;\n    constructor(notes, pick) {\n        super(hub.app);\n        this.notes = notes;\n        this.pick = pick;\n        this.setPlaceholder(\"Import the items of which note?\");\n    }\n    getItems() {\n        return this.notes;\n    }\n    getItemText(path) {\n        return path.replace(/\\.md$/i, \"\");\n    }\n    onChooseItem(path) {\n        this.pick(path);\n    }\n}\n\nObject.assign(exports, { run });\n",
         "origin": "items-import"
       },
       {
@@ -1779,6 +2461,19 @@
         "name": "skills",
         "desc": "The character's skills: rolls, and what the rules let the player unlock.",
         "code": "/**\n * Action \"skills\": the skills of a character, read from the \"Compétences\" table of its note and from\n * the rules note each column links to ([[Force]], or [[Force - Old]] for the previous rules).\n *   - {}: what the character has, how each skill rolls, and what can be unlocked;\n *   - { op: \"unlock\", kind: \"main\" | \"secondary\" | \"final\" | \"cancel\", stat, name, of? }: unlocks it\n *     (written in the table), when the rules allow it;\n *   - { op: \"raise\", stat, n, lose? }: spends attribute points (written in the statblock). When the attribute goes above\n *     the highest one, the finals of that one are lost (taken out of the table): refused unless `lose` is true.\n * The numbers (one main skill every 5 points…) come from the text of the rules notes; the attribute\n * points and the finals of each version are in `plan` below.\n */\nconst { findHeadingSection, normHeading, parseTables, replaceBlockBody } = require(\"markdown\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { sheetBlock } = require(\"equip\");\nconst { setTopLevelKeys } = require(\"sheet\");\n\nconst STATS = [\"Force\", \"Dextérité\", \"Mental\", \"Perception\", \"Charisme\"];\n/** Under a final's name in the table: \"+ -\", or \"+\" alone once its penalty is removed. */\nconst WITH_PENALTY = \"+ -\";\nconst NO_PENALTY = \"+\";\nconst isMark = (l) => /^(\\+(\\s*-)?|sans malus)$/i.test(plain(l));\nconst isFree = (l) => /^(\\+|sans malus)$/i.test(plain(l));\n\nconst norm = (s) => normHeading(String(s ?? \"\"));\nconst plain = (s) => String(s ?? \"\").replace(/\\*/g, \"\").trim();\nconst linesOf = (cell) => String(cell ?? \"\").split(/<br\\s*\\/?>/i).map((x) => x.trim()).filter(Boolean);\n/** Same skill: same name, or (Intimidateur / Intimidant) the same first 7 letters. */\nconst alike = (a, b) => norm(a) === norm(b) || (norm(a).length > 7 && norm(a).slice(0, 7) === norm(b).slice(0, 7));\n\n// ---------- the rules of an attribute ----------\n\nasync function readRules(link, from) {\n  const path = link && hub.resolve(link, from);\n  if (!path) return null;\n  const text = await hub.read(path);\n  const part = (title) => {\n    const s = findHeadingSection(text, [title]);\n    return s ? text.slice(s.bodyStart, s.end) : \"\";\n  };\n  const every = (t) => Number((/tous les (\\d+) points d'attribut/.exec(t) || [])[1]) || 0;\n  const mainText = part(\"Principales\");\n  const secondText = part(\"Secondaires\");\n  const rows = (t, col) => parseTables(t).filter((x) => x.headers.some((h) => plain(h) === col)).flatMap((x) => x.rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [plain(k), v]))));\n  const mains = rows(mainText, \"Compétence\").map((r) => ({ name: plain(r[\"Compétence\"]), info: r[\"Situation\"], secondaries: [] })).filter((m) => m.name);\n  let of = null;\n  for (const r of rows(secondText, \"Secondaire\")) {\n    const p = plain(r[\"Principale\"]);\n    if (p) of = mains.find((m) => norm(m.name) === norm(p)) ?? mains.find((m) => alike(m.name, p)) ?? null;\n    const name = plain(r[\"Secondaire\"]);\n    if (of && name) of.secondaries.push({ name, type: r[\"Type\"], info: r[\"Description\"] });\n  }\n  const finals = rows(part(\"Finales\"), \"Compétence\").map((r) => ({ name: plain(r[\"Compétence\"]), info: r[\"Description\"] })).filter((f) => f.name);\n  return {\n    mains,\n    finals,\n    mainEvery: every(mainText) || 5,\n    /** 0: one per point of modifier (previous rules). */\n    secondEvery: every(secondText),\n    /** Previous rules: a main skill doubles the modifier. */\n    old: /double le modificateur/i.test(mainText),\n  };\n}\n\n// ---------- the character ----------\n\n/** What a column of the table holds: main skills with their secondaries, finals. */\nfunction readColumn(cells) {\n  const mains = [];\n  const finals = [];\n  cells.forEach((cell, row) => {\n    const [first, ...rest] = linesOf(cell);\n    if (!first) return;\n    const name = plain(first);\n    if (/^\\*\\*/.test(first)) return finals.push({ row, name, free: rest.some(isFree) });\n    const secondaries = rest.map(plain).filter((l) => l.startsWith(\"-\")).map((l) => l.slice(1).replace(/\\(.*$/, \"\").trim()).filter(Boolean);\n    mains.push({ row, name, base: name.split(\":\")[0].trim(), secondaries });\n  });\n  return { mains, finals };\n}\n\nfunction findTable(text) {\n  const t = parseTables(text).find((x) => STATS.filter((s) => x.headers.some((h) => norm(plain(h).replace(/[[\\]]/g, \"\")).startsWith(norm(s)))).length >= 3);\n  if (!t) return null;\n  const cols = STATS.map((s) => t.headers.findIndex((h) => norm(plain(h).replace(/[[\\]]/g, \"\").split(\"/\").pop()).startsWith(norm(s))));\n  return { ...t, cols };\n}\n\nconst num = (v) => (String(v ?? \"\").match(/[+-]?\\s*\\d+(\\.\\d+)?/g) || []).reduce((s, x) => s + parseFloat(x.replace(/\\s/g, \"\")), 0);\nconst baseOf = (raw) => parseFloat((/^\\s*\\d+(\\.\\d+)?/.exec(String(raw ?? \"\")) || [\"0\"])[0]);\n\nasync function readCharacter(note) {\n  const text = await hub.read(note);\n  const block = sheetBlock(text);\n  if (!block) throw hub.error(\"Cette note n'a pas de fiche de personnage.\");\n  const data = parseLooseYaml(block.body) || {};\n  const table = findTable(text);\n  const raw = STATS.map((_, i) => (Array.isArray(data.stats) ? data.stats[i] : 0) ?? 0);\n  const stats = [];\n  for (let i = 0; i < STATS.length; i++) {\n    const col = table ? table.cols[i] : -1;\n    const base = baseOf(raw[i]);\n    // Over 20, only what is added to the base score raises the modifier (30 at most).\n    const mod = Math.floor((Math.min(Math.min(base, 20) + num(raw[i]) - base, 30) - 10) / 2);\n    const link = col >= 0 ? (/\\[\\[[^\\]]+\\]\\]/.exec(table.headers[col]) || [])[0] : null;\n    const owned = col >= 0 ? readColumn(table.cells.map((r) => r[col])) : { mains: [], finals: [] };\n    stats.push({ i, name: STATS[i], col, base, mod, rules: await readRules(link, note), ...owned });\n  }\n  return { text, block, raw, table, lvl: Math.max(1, num(data.lvl) || 1), stats };\n}\n\n// ---------- what the rules allow ----------\n\nfunction plan(c) {\n  const old = c.stats.some((s) => s.rules && s.rules.old);\n  const sum = c.stats.reduce((a, s) => a + s.base, 0);\n  // Attribute points: 50, then 1 per level and 1 more at 5, 10, 15 and 20 (previous rules: 55, then 1 per level).\n  const points = Math.max(0, (old ? 55 + c.lvl - 1 : 50 + c.lvl - 1 + Math.floor(Math.min(c.lvl, 20) / 5)) - sum);\n  const top = Math.max(...c.stats.map((s) => s.base));\n  const used = (s) => s.finals.length + s.finals.filter((f) => f.free).length;\n  const secondsOwned = (s) => s.mains.reduce((a, m) => a + m.secondaries.length, 0);\n  /** Every secondary of the attribute (those made with the DM count for 3): one more final. */\n  const full = (s) => !old && !!s.rules && s.mains.length >= s.rules.mains.length && secondsOwned(s) >= s.rules.mains.reduce((a, m) => a + (m.secondaries.length || 3), 0);\n  // Finals of the highest attribute: one (from level 10; at once in the previous rules), then, once the attribute\n  // is at 20, a choice: a second one, or a penalty removed.\n  const byScore = top >= 20 ? 2 : 1;\n  const byLevel = c.lvl >= 10 ? byScore : 0;\n  const levelUsed = c.stats.reduce((a, s) => a + used(s) - (full(s) ? Math.min(1, used(s)) : 0), 0);\n\n  /** The finals lost when `s` goes above the highest attribute: those of the attributes that were the highest (the one of a full tree stays). */\n  const losesAbove = (s) => c.stats.filter((x) => x !== s && x.base === top).flatMap((x) => x.finals.slice(full(x) ? 1 : 0).map((f) => ({ stat: x.name, name: f.name, row: f.row, col: x.col })));\n\n  const stats = c.stats.map((s) => {\n    const r = s.rules;\n    const out = {\n      name: s.name,\n      base: s.base,\n      mod: s.mod,\n      max: Math.max(0, Math.min(points, (old ? 20 : c.lvl <= 1 ? 14 : 37) - s.base)),\n      skills: s.mains.map((m) => {\n        const rule = r && r.mains.find((x) => alike(x.name, m.base));\n        return {\n          name: m.name,\n          info: (rule && rule.info) || \"\",\n          secondaries: m.secondaries,\n          // Previous rules: twice the modifier. Now: +2, and +1 for each secondary (+5 at most).\n          bonus: r && r.old ? Math.max(0, s.mod * 2) : s.mod + Math.min(5, 2 + m.secondaries.length),\n        };\n      }),\n      finals: s.finals.map((f) => f.name),\n      loses: losesAbove(s),\n      /** Everything unlocked, with its explanation. */\n      owned: [\n        ...s.mains.map((m) => ({ kind: \"main\", name: m.name, info: ((r && r.mains.find((x) => alike(x.name, m.base))) || {}).info })),\n        ...s.mains.flatMap((m) => {\n          const rule = r && r.mains.find((x) => alike(x.name, m.base));\n          return m.secondaries.map((name) => {\n            const x = (rule && rule.secondaries.find((y) => alike(y.name, name))) || {};\n            return { kind: \"secondary\", name, of: m.name, type: x.type, info: x.info };\n          });\n        }),\n        ...s.finals.map((f) => ({ kind: \"final\", name: f.name, free: f.free, info: ((r && r.finals.find((x) => norm(x.name) === norm(f.name))) || {}).info })),\n      ],\n      /** Everything of the rules not unlocked yet. */\n      locked: { main: [], secondary: [], final: [] },\n      open: { main: [], secondary: [], final: [], cancel: [] },\n      left: { main: 0, secondary: 0, final: 0 },\n    };\n    if (!r) return { ...out, pending: 0 };\n    const mine = (m) => s.mains.find((x) => alike(x.base, m.name));\n    out.locked.main = r.mains.filter((m) => !mine(m)).map((m) => ({ name: m.name, info: m.info }));\n    out.locked.secondary = r.mains.flatMap((m) => {\n      const own = mine(m);\n      return m.secondaries.filter((x) => !own || !own.secondaries.some((y) => alike(y, x.name))).map((x) => ({ name: x.name, of: own ? own.name : m.name, type: x.type, info: x.info }));\n    });\n    out.locked.final = r.finals.filter((f) => !s.finals.some((x) => norm(x.name) === norm(f.name))).map((f) => ({ name: f.name, info: f.info }));\n    const has = (list, name) => list.some((x) => norm(x) === norm(name));\n    const mainLeft = Math.min(r.mains.length, Math.floor(s.base / r.mainEvery)) - s.mains.length;\n    if (mainLeft > 0) out.open.main = r.mains.filter((m) => !s.mains.some((x) => alike(x.base, m.name))).map((m) => ({ name: m.name, info: m.info }));\n    const secondLeft = (r.secondEvery ? Math.floor(Math.min(s.base, 36) / r.secondEvery) : Math.max(0, s.mod)) - secondsOwned(s);\n    if (secondLeft > 0)\n      for (const m of s.mains) {\n        const rule = r.mains.find((x) => alike(x.name, m.base));\n        if (!rule) continue;\n        // (a skill without secondaries in the rules, like Métier: they are made with the DM)\n        if (!rule.secondaries.length) m.secondaries.length < 3 && out.open.secondary.push({ name: \"\", of: m.name, custom: true });\n        else for (const x of rule.secondaries) if (!has(m.secondaries, x.name)) out.open.secondary.push({ name: x.name, of: m.name, type: x.type, info: x.info });\n      }\n    const highest = s.base > 0 && s.base === top;\n    const finalLeft = old ? (highest ? byScore - used(s) : 0) : (highest ? Math.max(0, byLevel - levelUsed) : 0) + (full(s) && !used(s) ? 1 : 0);\n    if (finalLeft > 0) {\n      out.open.final = r.finals.filter((f) => !s.finals.some((x) => norm(x.name) === norm(f.name))).map((f) => ({ name: f.name, info: f.info }));\n      for (const f of s.finals) {\n        const rule = r.finals.find((x) => norm(x.name) === norm(f.name));\n        const bad = rule && linesOf(rule.info).filter((l) => l.startsWith(\"-\"));\n        if (bad && bad.length && !f.free) out.open.cancel.push({ name: f.name, info: bad.join(\"<br>\") });\n      }\n    }\n    const some = (left, n) => Math.max(0, Math.min(left, n));\n    // (secondaries made with the DM: up to 3 for one line)\n    const seconds = out.open.secondary.reduce((a, x) => a + (x.custom ? 3 : 1), 0);\n    out.left = { main: some(mainLeft, out.open.main.length), secondary: some(secondLeft, seconds), final: some(finalLeft, out.open.final.length + out.open.cancel.length) };\n    return { ...out, pending: out.left.main + out.left.secondary + out.left.final };\n  });\n  return { old, lvl: c.lvl, top, points, stats, pending: stats.reduce((a, s) => a + s.pending, 0) };\n}\n\n// ---------- writing ----------\n\n/** The cells of a table line as written (escaped pipes and links kept). */\nfunction rawCells(line) {\n  const s = line.trim().replace(/^\\|/, \"\").replace(/(^|[^\\\\])\\|$/, \"$1\");\n  const out = [\"\"];\n  let depth = 0;\n  for (let i = 0; i < s.length; i++) {\n    if (s[i] === \"\\\\\" && i + 1 < s.length) {\n      out[out.length - 1] += s[i] + s[++i];\n      continue;\n    }\n    if (s.startsWith(\"[[\", i)) depth++;\n    else if (s.startsWith(\"]]\", i)) depth = Math.max(0, depth - 1);\n    if (s[i] === \"|\" && !depth) out.push(\"\");\n    else out[out.length - 1] += s[i];\n  }\n  return out;\n}\n\n/** The note's text with the cell of a row (null: a new row) changed. */\nfunction editCell(text, table, row, col, fn) {\n  const lines = text.split(\"\\n\");\n  const first = text.slice(0, table.start).split(\"\\n\").length + 1;\n  const end = lines[first - 1].endsWith(\"\\r\") ? \"\\r\" : \"\";\n  const write = (cells) => \"| \" + cells.map((c) => c.trim()).join(\" | \") + \" |\" + end;\n  const at = row === null ? first + table.cells.length : first + row;\n  const cells = row === null ? table.headers.map(() => \"\") : rawCells(lines[at]);\n  while (cells.length < table.headers.length) cells.push(\"\");\n  cells[col] = fn(cells[col].trim());\n  if (row === null) {\n    // (the note may end at the table's last line)\n    lines.splice(at, 0, write(cells));\n  } else lines[at] = write(cells);\n  return lines.join(\"\\n\");\n}\n\n/** Reads the note again, checks, and writes: `edit(character, plan)` returns the new text. */\nasync function change(note, edit) {\n  const c = await readCharacter(note);\n  const next = edit(c, plan(c));\n  await hub.process(note, (text) => {\n    if (text !== c.text) throw hub.error(\"La fiche a changé entre-temps, réessaie.\", 409);\n    return next;\n  });\n}\n\nfunction unlock(c, p, a) {\n  const i = STATS.indexOf(a.stat);\n  if (i < 0) throw hub.error(\"Quel attribut ?\");\n  const s = c.stats[i];\n  const o = p.stats[i];\n  const no = () => {\n    throw hub.error(\"Les règles ne permettent pas de débloquer cette compétence.\", 403);\n  };\n  if (!c.table || s.col < 0) throw hub.error(\"Cette note n'a pas de tableau de compétences.\");\n  if (a.kind === \"main\" || a.kind === \"final\") {\n    const hit = o.open[a.kind].find((x) => x.name === a.name);\n    if (!hit || !o.left[a.kind]) no();\n    const free = c.table.cells.findIndex((r) => !String(r[s.col] ?? \"\").trim());\n    return editCell(c.text, c.table, free < 0 ? null : free, s.col, () => (a.kind === \"final\" ? `**${hit.name}**<br>${WITH_PENALTY}` : hit.name));\n  }\n  if (a.kind === \"secondary\") {\n    const main = s.mains.find((m) => m.name === a.of);\n    const hit = o.open.secondary.find((x) => x.of === a.of && (x.custom || x.name === a.name));\n    if (!main || !hit || !o.left.secondary) no();\n    const name = hit.custom ? String(a.name ?? \"\").replace(/[|<>*[\\]()\\\\\\s]+/g, \" \").replace(/^[\\s-]+/, \"\").trim().slice(0, 60) : hit.name;\n    if (!name) throw hub.error(\"Donne un nom à cette compétence.\");\n    if (main.secondaries.some((x) => norm(x) === norm(name))) throw hub.error(\"Tu possèdes déjà cette compétence.\");\n    return editCell(c.text, c.table, main.row, s.col, (cell) => `${cell}<br>*- ${name}*`);\n  }\n  if (a.kind === \"cancel\") {\n    const f = s.finals.find((x) => x.name === a.name);\n    if (!f || !o.left.final || !o.open.cancel.some((x) => x.name === a.name)) no();\n    return editCell(c.text, c.table, f.row, s.col, (cell) => {\n      const [name, ...rest] = linesOf(cell);\n      return [name, NO_PENALTY, ...rest.filter((l) => !isMark(l))].join(\"<br>\");\n    });\n  }\n  return no();\n}\n\nfunction raise(c, p, a) {\n  const i = STATS.indexOf(a.stat);\n  const n = Math.floor(Number(a.n));\n  if (i < 0) throw hub.error(\"Quel attribut ?\");\n  if (!(n > 0) || n > p.stats[i].max) throw hub.error(\"Pas assez de points, ou attribut au maximum.\");\n  const lost = c.stats[i].base + n > p.top ? p.stats[i].loses : [];\n  if (lost.length && a.lose !== true) throw hub.error(`Finale perdue : ${lost.map((f) => f.name).join(\", \")}. Il faut le confirmer.`, 409);\n  const raw = c.raw.map((v, k) => (k === i ? String(v ?? \"\").replace(/^\\s*(\\d+(\\.\\d+)?)?/, String(c.stats[i].base + n)) : String(v ?? 0)));\n  const text = replaceBlockBody(c.text, c.block, setTopLevelKeys(c.block.body, { stats: raw }, (key) => `${key}: [${raw.join(\", \")}]`));\n  // (the table is found again each time: the text before it changed)\n  return lost.reduce((t, f) => editCell(t, findTable(t), f.row, f.col, () => \"\"), text);\n}\n\nasync function run(args, player) {\n  const note = player ?? args.note;\n  if (!note) throw hub.error(\"Quel personnage ?\");\n  if (!args.op) return plan(await readCharacter(note));\n  if (args.op !== \"unlock\" && args.op !== \"raise\") throw hub.error(\"Action inconnue.\");\n  await change(note, (c, p) => (args.op === \"raise\" ? raise(c, p, args) : unlock(c, p, args)));\n  const what = args.op === \"raise\" ? `${args.stat} +${Math.floor(Number(args.n))}` : args.kind === \"cancel\" ? `${args.name} : malus retiré` : `${args.name} (${args.stat})`;\n  await hub.log(`${hub.name(note)} : ${what}`);\n  return { message: args.op === \"raise\" ? `${what} !` : `Débloqué : ${what}` };\n}\n\nObject.assign(exports, { run });\n"
+      },
+      {
+        "id": "crafting",
+        "name": "crafting",
+        "desc": "Crafting: the character's trades, recipes and works in progress, by the rules notes.",
+        "code": "/**\n * Action \"crafting\": the trades of a character (the \"learnings\" of its statblock), its recipes and\n * what it is making. The rules' numbers (difficulty, experience and failure rate by rarity, places,\n * time of a roll, crystals) are read from the rules notes: change them there.\n * Recipes and works in progress are kept in the note's ```crafting block (under \"## Crafting\").\n * Working takes tools in the bag (\"Ustensiles\", or \"Ustensiles d'alchimie\" for one category), or a place made for it.\n * The place is the one the DM picked in the session (hub.values.craftingPlace), by its name in the rules.\n *   - { helpers, draft }: what the Crafting page shows.\n *     helpers: { trade: note of the character who helps }; draft: { trade, category, items: { key: qty } };\n *   - { op: \"choose\", trade, category }: the first trade of a character who has none (its affinity);\n *   - { op: \"propose\", trade, category, items, name, result?, steps? }: a recipe for the DM to approve;\n *   - { op: \"forget\", name }: takes out a recipe that is not approved;\n *   - { op: \"start\", name }: takes the ingredients and starts working (dice);\n *   - { op: \"repeat\", name }: makes a known recipe again: same resources, same time, no dice;\n *   - { op: \"roll\", id, helpers }: one period of work;\n *   - { op: \"catalyst\", id, key }: the ingredient that makes up for a failure;\n *   - { op: \"abandon\", id }: stops for good (the ingredients are lost);\n *   - { op: \"harvest\" }: 1d100 on the rules' \"Récolte\" table; what is found goes into the bag;\n *   - { op: \"rules\", trade, category }: the rules of a trade, as a page;\n *   - { op: \"review\", note, name, ok } (DM): approves or refuses a proposed recipe.\n */\nconst { parseYaml, stringifyYaml } = require(\"obsidian\");\nconst { findAnySection, findBlocks, findHeadingSection, headings, normHeading, parseTables, replaceBlockBody, upsertBlock } = require(\"markdown\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { catalog, headingsFor, loadLinks, parseBlock, rules } = require(\"game\");\nconst { addItem, entryKey, normalizeKey, removeItem } = require(\"items\");\nconst { serializeContainerBlock } = require(\"blocks\");\nconst { itemView } = require(\"views\");\nconst { sheetBlock } = require(\"equip\");\nconst { setTopLevelKeys } = require(\"sheet\");\n\n// ---------- settings ----------\n\nconst RULES_NOTE = \"Jeu/Règles/Apprentissages/Apprentissages.md\";\n/** Difficulty of the trades of the character's category without affinity (+50% in the rules). */\nconst NO_AFFINITY = 1.5;\n/** A roll fails when it is under the failure rate: the whole roll (die + level + help), or the die alone (false). */\nconst FAIL_ON_TOTAL = true;\n/** A failed roll also adds to the progress. */\nconst FAIL_PROGRESS = false;\n/** After a failure: an ingredient this many qualities under the rarest one. */\nconst CATALYST_BELOW = 2;\n/** After a failure, 1d20 under this: a negative effect. */\nconst BAD_EFFECT_UNDER = 5;\n/** Inventory lines that are ingredients, by category; crystals are the fuel of some trades, not ingredients. */\nconst INGREDIENT = /ingr[ée]dient|mat[ée]ri|ressource|resource|composant|component/i;\nconst CRYSTAL = /raw crystal|cr[iy]stal\\w*\\s+bruts?/i;\nconst TOOLS = /ustensile|outil|\\btools?\\b/i;\n/** What a trade makes, as inventory lines (an item of the catalog keeps its own values). */\nconst PRODUCTS = {\n  cuisinier: { category: \"Consumable\", capacity: 0.2 },\n  potionniste: { category: \"Consumable\", capacity: 0.2 },\n};\n/** What is harvested (by rank), as the item catalog names it: \"Ingrédient commun\" (its values are used when it is there). */\nconst HARVESTED = (rank) => ({ name: `Ingrédient ${RARITIES[rank].toLowerCase()}`, rarity: CATALOG_RARITIES[rank], category: \"Ingredient\", capacity: 0.05 });\nconst HEADING = \"Crafting\";\n/** Session choice of the DM: where the characters are. */\nconst PLACE_KEY = \"craftingPlace\";\n\n// ---------- rarities ----------\n\nconst RARITIES = [\"Déchet\", \"Commun\", \"Peu commun\", \"Rare\", \"Légendaire\"];\n/** As the item catalog writes them. */\nconst CATALOG_RARITIES = [\"Waste\", \"Common\", \"Uncommon\", \"Rare\", \"Legendary\"];\nconst RARITY_WORDS = [[\"dechet\", \"waste\", \"trash\", \"junk\"], [\"commun\", \"common\"], [\"peu commun\", \"uncommon\"], [\"rare\"], [\"legendaire\", \"legendary\"]];\n\nconst norm = (s) => normHeading(String(s ?? \"\").replace(/\\*/g, \"\")).normalize(\"NFD\").replace(/[\\u0300-\\u036f]/g, \"\");\nconst rankOf = (s) => RARITY_WORDS.findIndex((w) => w.includes(norm(s)));\nconst plain = (s) => String(s ?? \"\").replace(/<br\\s*\\/?>/gi, \"\\n\").replace(/[*`]/g, \"\").replace(/\\[\\[(?:[^\\]|]*\\|)?([^\\]]*)\\]\\]/g, \"$1\").trim();\nconst num = (s) => Number((/\\d+(\\.\\d+)?/.exec(String(s ?? \"\").replace(\",\", \".\")) || [])[0]) || 0;\nconst sum = (list, f) => list.reduce((a, x) => a + f(x), 0);\n\n// ---------- the rules ----------\n\n/** A table as { row title: { column: cell } }, both normalized. */\nfunction grid(table) {\n  const cols = table.headers.map(norm);\n  return Object.fromEntries(table.cells.map((r) => [norm(plain(r[0]).split(\"\\n\")[0]), Object.fromEntries(cols.map((c, i) => [c, r[i] ?? \"\"]).slice(1))]));\n}\n\nasync function readRules() {\n  const missing = (what) => hub.error(`Règles d'artisanat : ${what} introuvable (${RULES_NOTE}).`, 500);\n  if (!hub.exists(RULES_NOTE)) throw missing(\"la note\");\n  const text = await hub.read(RULES_NOTE);\n  const recapPath = hub.resolve(\"[[Rappel]]\", RULES_NOTE);\n  const recap = recapPath ? await hub.read(recapPath) : \"\";\n  const tables = [...parseTables(text), ...parseTables(recap)];\n  const all = tables.map(grid);\n  const has = (g, name) => Object.keys(g).some((k) => k.startsWith(norm(name)));\n  const find = (name) => all.find((g) => has(g, name));\n  const row = (g, name) => g[Object.keys(g).find((k) => k.startsWith(norm(name)))] ?? {};\n\n  const make = find(\"Difficulté de Fabrication\");\n  if (!make) throw missing(\"le tableau « Fabrication »\");\n  const byRarity = (name) => RARITIES.map((r) => num(row(make, name)[norm(r)]));\n\n  const where = find(\"Rareté max\");\n  if (!where) throw missing(\"le tableau « Lieu »\");\n  const places = tables[all.indexOf(where)].headers.slice(1).map((h) => {\n    const effect = plain(row(where, \"Effet\")[norm(h)]);\n    return {\n      name: plain(h),\n      effect,\n      dice: /^desavantage/.test(norm(effect)) ? -1 : /^avantage/.test(norm(effect)) ? 1 : 0,\n      divide: num((/\\/\\s*(\\d+)/.exec(effect) || [])[1]) || 1,\n      max: rankOf(row(where, \"Rareté max\")[norm(h)]),\n    };\n  });\n\n  // \"61 - 85\", \"97+\"\n  const found = find(\"Chance Récolte\");\n  const harvest = found\n    ? RARITIES.map((name, i) => {\n        const [from, to] = (plain(row(found, \"Chance Récolte\")[norm(name)]).match(/\\d+/g) || []).map(Number);\n        return { rank: i, name, from, to: to ?? 100, dice: (/\\d*d\\d+/i.exec(plain(row(found, \"Quantité\")[norm(name)])) || [\"1d1\"])[0] };\n      }).filter((h) => h.from > 0)\n    : [];\n\n  const byCategory = find(\"Durée\");\n  if (!byCategory) throw missing(\"le tableau des règles par catégorie\");\n  const tools = find(\"Prix\") ?? {};\n  // \"### [[Artisanat]]\", then its table of trades.\n  const categories = [];\n  for (const h of headings(text)) {\n    const name = plain(h.text);\n    const cell = (g, r) => plain(row(g, r)[norm(name)]);\n    if (!(norm(name) in row(byCategory, \"Durée\"))) continue;\n    const s = findHeadingSection(text, [h.text]);\n    const trades = s ? parseTables(text.slice(s.bodyStart, s.end)).flatMap((t) => t.cells.map((r) => ({ name: plain(r[0]), info: plain(r[1]) }))).filter((t) => t.name) : [];\n    const failure = norm(cell(byCategory, \"Effet d'échec\").replace(/\\n/g, \" \"));\n    categories.push({\n      name,\n      trades,\n      hours: num(cell(byCategory, \"Durée\")) || 1,\n      pause: /^oui/i.test(cell(byCategory, \"Peut être interrompu\")),\n      crystals: /^oui/i.test(cell(byCategory, \"Consomme des\")),\n      /** A failure loses everything (else: one more ingredient). */\n      lost: /^perte/.test(failure),\n      /** …with maybe a negative effect. */\n      bad: /effet negatif/.test(failure),\n      tools: cell(tools, \"Prix\"),\n      note: hub.resolve(`[[${name}]]`, RULES_NOTE),\n    });\n  }\n  if (!categories.length) throw missing(\"les métiers par catégorie\");\n  return { difficulty: byRarity(\"Difficulté de Fabrication\"), xp: byRarity(\"Expérience de Fabrication\"), rate: byRarity(\"Taux d'Échec\"), places, harvest, categories };\n}\n\n// ---------- trades ----------\n\nconst nextXp = (level) => (level + 1) * 10;\n\n/** The \"learnings\" of a statblock: \"4 (3xp)\" → level 4, 3 xp. `affinity: false`: practised without affinity. */\nfunction readLearnings(text) {\n  const block = sheetBlock(text);\n  const data = block ? parseLooseYaml(block.body) || {} : {};\n  const list = Array.isArray(data.learnings) ? data.learnings : [];\n  return {\n    block,\n    list,\n    known: list.flatMap((l) => {\n      const name = String((l && l.name) ?? \"\").trim();\n      if (!name) return [];\n      const desc = String(l.desc ?? \"\");\n      return [{ name, base: name.split(\"(\")[0].trim(), extra: (/\\(([^)]*)\\)/.exec(name) || [])[1] ?? \"\", level: num((/^\\s*\\d+(?!\\s*xp)/i.exec(desc) || [])[0]), xp: num((/(\\d+)\\s*xp/i.exec(desc) || [])[1]), affinity: l.affinity !== false }];\n    }),\n  };\n}\n\n/**\n * The trades a character may work at: those learnt, and (harder) the others of its categories.\n * A trade of two categories is of the one written in its name (\"Enchanteur (Érudition)\"), else of\n * the one its other trades are in, else of both.\n */\nfunction tradesOf(r, learnings) {\n  const catsOf = (trade) => r.categories.filter((c) => c.trades.some((t) => norm(t.name) === norm(trade)));\n  const mine = learnings.known\n    .map((l) => {\n      const cats = catsOf(l.base);\n      const named = cats.filter((c) => norm(l.extra).split(/[^a-z]+/).includes(norm(c.name)));\n      return { l, cats: named.length ? named : cats };\n    })\n    .filter((x) => x.cats.length);\n  const sure = mine.filter((x) => x.l.affinity);\n  const single = sure.filter((x) => x.cats.length === 1).map((x) => x.cats[0]);\n  const own = new Set(single.length ? single : sure.flatMap((x) => x.cats));\n  const out = [];\n  for (const c of r.categories)\n    for (const t of c.trades) {\n      const m = mine.find((x) => norm(x.l.base) === norm(t.name));\n      const inOwn = m ? m.cats.filter((x) => own.has(x)) : [];\n      if (m ? !(inOwn.length ? inOwn : m.cats).includes(c) : !own.has(c)) continue;\n      const level = m ? m.l.level : 0;\n      out.push({ id: `${t.name}|${c.name}`, name: t.name, category: c.name, info: t.info, level, xp: m ? m.l.xp : 0, next: nextXp(level), affinity: !!m && m.l.affinity, hours: c.hours, pause: c.pause, crystals: c.crystals, tools: c.tools });\n    }\n  // Those with affinity first, then the best.\n  return out.sort((a, b) => b.affinity - a.affinity || b.level - a.level);\n}\n\n/** The text with these learnings (lines without a name left out). */\nfunction writeLearnings(text, learnings, list) {\n  if (!learnings.block) throw hub.error(\"Cette note n'a pas de fiche de personnage.\");\n  return replaceBlockBody(text, learnings.block, setTopLevelKeys(learnings.block.body, { learnings: list.filter((x) => x && String(x.name ?? \"\").trim()) }));\n}\n\n/** The text with xp added to a trade; { text, level, up } (up: a level was gained). */\nfunction gainXp(text, trade, gained) {\n  const learnings = readLearnings(text);\n  const l = learnings.known.find((x) => norm(x.base) === norm(trade));\n  let level = l ? l.level : 0;\n  let xp = (l ? l.xp : 0) + gained;\n  const before = level;\n  while (xp >= nextXp(level)) xp -= nextXp(level++);\n  const list = learnings.list.map((x) => ({ ...x }));\n  const written = xp ? `${level} (${xp}xp)` : level;\n  if (l) {\n    const e = list.find((x) => String(x.name ?? \"\").trim() === l.name);\n    // (what else the DM wrote there stays)\n    const rest = String(e.desc ?? \"\").replace(/^\\s*\\d+(?!\\d*\\s*xp)/i, \"\").replace(/\\s*\\(?\\s*\\d+\\s*xp\\s*\\)?/i, \"\").trim();\n    e.desc = rest ? `${written} ${rest}` : written;\n  } else list.push({ name: trade, desc: written, affinity: false });\n  return { text: writeLearnings(text, learnings, list), level, up: level > before };\n}\n\n// ---------- the note's blocks ----------\n\nfunction readCraft(text) {\n  const b = findBlocks(text, \"crafting\")[0];\n  let d = {};\n  try {\n    d = (b && b.body.trim() && parseYaml(b.body)) || {};\n  } catch (e) {\n    throw hub.error(`Bloc crafting illisible : ${e.message}`);\n  }\n  const list = (v) => (Array.isArray(v) ? v : []);\n  // Recipes written by hand may leave things out.\n  const things = (v) =>\n    list(v)\n      .filter((i) => i && (i.name || i.ref))\n      .map((i) => ({ ...i, name: String(i.name ?? plain(i.ref)), key: normalizeKey(String(i.key ?? entryKey(i))), qty: Math.max(1, Math.floor(Number(i.qty ?? 1)) || 1) }));\n  return {\n    extra: d,\n    recipes: list(d.recipes)\n      .filter((r) => r && r.name)\n      .map((r) => ({ ...r, name: String(r.name), ingredients: things(r.ingredients), ...(r.used ? { used: { ...r.used, hours: Number(r.used.hours) || 0, ingredients: things(r.used.ingredients) } } : {}) })),\n    projects: list(d.projects)\n      .filter((p) => p && p.id)\n      .map((p) => ({ ...p, progress: Number(p.progress) || 0, rolls: Number(p.rolls) || 0, hours: Number(p.hours) || 0, ingredients: things(p.ingredients) })),\n  };\n}\n\nconst writeCraft = (text, c) => upsertBlock(text, \"crafting\", stringifyYaml({ ...c.extra, recipes: c.recipes, projects: c.projects }), [HEADING]);\n\n/** The inventory block, found as the inventory's own scripts do. */\nfunction bagBlock(text) {\n  const s = findAnySection(text, headingsFor(\"inventory\"));\n  const blocks = findBlocks(text, \"inventory\");\n  return (s && blocks.find((b) => b.start >= s.bodyStart && b.start < s.end)) || blocks[0];\n}\nconst readBag = (text) => parseBlock(\"inventory\", (bagBlock(text) || { body: \"\" }).body);\nfunction writeBag(text, bag) {\n  const body = serializeContainerBlock(bag, rules());\n  const b = bagBlock(text);\n  return b ? replaceBlockBody(text, b, body) : upsertBlock(text, \"inventory\", body, headingsFor(\"inventory\"));\n}\n\n/** What the bag holds for crafting: ingredients (lines of one item together), crystals, tools. */\nfunction supplies(cat, r, bag) {\n  const items = new Map();\n  let crystals = 0;\n  /** Names of the tools carried. */\n  const tools = [];\n  bag.items.forEach((e, i) => {\n    if (!(e.qty > 0)) return;\n    const v = itemView(cat, e, i);\n    if (TOOLS.test(v.name)) tools.push(norm(v.name));\n    if (e.equipped) return;\n    if (CRYSTAL.test(v.name)) return void (crystals += e.qty);\n    const n = rankOf(v.rarity);\n    if (n < 0 || !INGREDIENT.test(v.category ?? \"\")) return;\n    const had = items.get(v.key);\n    if (had) had.qty += e.qty;\n    else items.set(v.key, { key: v.key, name: v.name, qty: e.qty, rank: n, rarity: RARITIES[n], difficulty: r.difficulty[n], xp: r.xp[n], rate: r.rate[n] });\n  });\n  return { items: [...items.values()].sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name)), crystals, tools };\n}\n\n/** The bag without `qty` of an item, over as many lines as needed. */\nfunction takeOut(bag, match, qty, name) {\n  let left = qty;\n  let c = bag;\n  while (left > 1e-9) {\n    const index = c.items.findIndex((e) => !e.equipped && e.qty > 0 && match(e));\n    if (index < 0) throw hub.error(`Il manque ${left} × ${name}.`);\n    const n = Math.min(left, c.items[index].qty);\n    c = removeItem(c, { index }, n).container;\n    left -= n;\n  }\n  return c;\n}\nconst takeAll = (bag, ingredients) => ingredients.reduce((b, i) => takeOut(b, (e) => entryKey(e) === i.key, i.qty, i.name), bag);\nconst takeCrystals = (cat, bag, n) => takeOut(bag, (e) => CRYSTAL.test(itemView(cat, e, 0).name), n, \"crystal brut\");\n\n// ---------- calculating ----------\n\nfunction rank(i) {\n  const n = rankOf(i.rarity);\n  if (n < 0) throw hub.error(`Rareté inconnue pour ${i.name} : ${i.rarity ?? \"aucune\"}.`);\n  return n;\n}\nconst ingredientsText = (list) => list.map((i) => `${i.qty}× ${i.name}`).join(\", \");\n\n/** Everything the rules say of a set of ingredients, made with a trade, in a place, with some help. */\nfunction calc(r, ingredients, trade, place, help) {\n  const base = sum(ingredients, (i) => r.difficulty[rank(i)] * i.qty);\n  const difficulty = Math.ceil((base * (trade.affinity ? 1 : NO_AFFINITY)) / place.divide);\n  const top = ingredients.length ? Math.max(...ingredients.map(rank)) : -1;\n  const rate = top < 0 ? 0 : r.rate[top];\n  const bonus = trade.level + help;\n  // Die faces that fail, out of 20.\n  const p = Math.min(20, Math.max(0, rate - 1 - (FAIL_ON_TOTAL ? bonus : 0))) / 20;\n  const fail = place.dice > 0 ? p * p : place.dice < 0 ? 1 - (1 - p) * (1 - p) : p;\n  const average = (place.dice > 0 ? 13.825 : place.dice < 0 ? 7.175 : 10.5) + bonus;\n  const rolls = Math.ceil(difficulty / average);\n  return {\n    difficulty,\n    xp: sum(ingredients, (i) => r.xp[rank(i)] * i.qty),\n    top,\n    rarity: top < 0 ? \"\" : RARITIES[top],\n    rate,\n    bonus,\n    fail: Math.round(fail * 100),\n    rolls,\n    hours: rolls * trade.hours,\n    tooRare: top > place.max ? `${place.name} : ingrédients ${RARITIES[place.max]} au maximum.` : \"\",\n  };\n}\n\nconst placeOf = (r, name) => r.places.find((p) => norm(p.name) === norm(name)) ?? r.places.find((p) => p.dice === 0 && p.divide === 1) ?? r.places[0];\n\n/** The other characters who know a trade, and what they add to a roll (half their level). */\nasync function helpersFor(note) {\n  const out = [];\n  for (const c of hub.players()) {\n    if (c.path === note) continue;\n    for (const l of readLearnings(await hub.read(c.path)).known) {\n      const bonus = Math.floor(l.level / 2);\n      if (bonus > 0) out.push({ path: c.path, name: hub.name(c.path), trade: norm(l.base), level: l.level, bonus });\n    }\n  }\n  return out;\n}\n\nasync function load(note, args) {\n  const text = await hub.read(note);\n  const r = await readRules();\n  const cat = await catalog();\n  const bag = readBag(text);\n  await loadLinks(bag.items);\n  const craft = readCraft(text);\n  // An ingredient written without its rarity: the catalog's.\n  for (const x of [...craft.recipes, ...craft.projects]) for (const i of [...x.ingredients, ...((x.used || {}).ingredients || [])]) i.rarity ??= (cat.lookup(i.key) || {}).rarity ?? \"Commun\";\n  const stock = supplies(cat, r, bag);\n  const place = placeOf(r, hub.values[PLACE_KEY]);\n  // Tools naming a category (\"Ustensiles d'alchimie\") are for that one; others are for all.\n  const root = (c) => norm(c.name).slice(0, 6);\n  const toolsFor = (c) => stock.tools.some((n) => n.includes(root({ name: c })) || !r.categories.some((x) => n.includes(root(x))));\n  const trades = tradesOf(r, readLearnings(text)).map((t) => {\n    const ready = place.divide > 1 || toolsFor(t.category);\n    return { ...t, ready, noTools: ready ? \"\" : `Il te faut des ustensiles${t.tools ? ` (${t.tools})` : \"\"} ou un lieu conçu pour ton métier.` };\n  });\n  const helpers = await helpersFor(note);\n  const helperOf = (trade) => helpers.find((h) => h.trade === norm(trade) && h.path === (args.helpers ?? {})[trade]) ?? null;\n  const trade = (x) => trades.find((t) => norm(t.name) === norm(x.trade) && (!x.category || norm(t.category) === norm(x.category))) ?? null;\n  const category = (x) => r.categories.find((c) => norm(c.name) === norm(x.category));\n  const compute = (list, t) => calc(r, list, t, place, (helperOf(t.name) || { bonus: 0 }).bonus);\n  return { note, text, r, cat, bag, trades, helpers, helperOf, place, trade, category, compute, craft, stock };\n}\n\n/** Writes the note, if it is still as it was read. */\nasync function save(s, next) {\n  await hub.process(s.note, (text) => {\n    if (text !== s.text) throw hub.error(\"La fiche a changé entre-temps, réessaie.\", 409);\n    return next;\n  });\n}\n\n// ---------- what the page shows ----------\n\nfunction view(s, args) {\n  const have = (i) => (s.stock.items.find((x) => x.key === i.key) || { qty: 0 }).qty;\n  const lacking = (list) => list.filter((i) => have(i) < i.qty).map((i) => ({ ...i, qty: i.qty - have(i) }));\n  const recipes = s.craft.recipes.map((x) => {\n    const t = s.trade(x);\n    const c = t && s.compute(x.ingredients, t);\n    const missing = lacking(x.ingredients);\n    const blocked = !t ? \"Ce métier ne t'est pas accessible.\" : t.noTools || c.tooRare;\n    const status = x.status ?? \"ok\";\n    return {\n      ...x,\n      category: t ? t.category : x.category,\n      status,\n      statusText: { proposed: \"En attente du MJ\", refused: \"Refusée par le MJ\" }[status] ?? \"\",\n      text: ingredientsText(x.ingredients),\n      calc: c,\n      blocked,\n      missing: missing.length ? `Il manque ${ingredientsText(missing)}` : \"\",\n      canStart: status === \"ok\" && !blocked && !missing.length && x.ingredients.length > 0,\n      usedText: x.used ? `${ingredientsText(x.used.ingredients)} · ${x.used.hours} h` : \"\",\n      canRepeat: status === \"ok\" && !!x.used && !!t && t.ready && !s.compute(x.used.ingredients, t).tooRare && !lacking(x.used.ingredients).length && (!t.crystals || s.stock.crystals >= x.used.hours),\n    };\n  });\n  const projects = s.craft.projects.map((x) => {\n    const t = s.trade(x);\n    const text = ingredientsText(x.ingredients);\n    if (!t) return { ...x, text, blocked: \"Ce métier ne t'est plus accessible.\", difficulty: 0, canRoll: false, catalysts: [], needText: \"\" };\n    const c = s.compute(x.ingredients, t);\n    const want = x.needs ? rankOf(x.needs) : -1;\n    const blocked = t.noTools ? t.noTools : want >= 0 ? \"\" : t.crystals && s.stock.crystals < t.hours ? \"Plus de crystal brut : c'est un échec.\" : c.tooRare;\n    return {\n      ...x,\n      ...c,\n      hours: x.hours,\n      rolls: x.rolls,\n      text,\n      helper: s.helperOf(t.name),\n      helpers: s.helpers.filter((h) => h.trade === norm(t.name)),\n      pause: t.pause,\n      blocked,\n      canRoll: want < 0 && !blocked,\n      needText: want < 0 ? \"\" : `Échec : ajoute un ingrédient ${RARITIES[want]} pour rattraper la recette.`,\n      // (a better one does it too, when there is none of that rarity)\n      canFix: want >= 0 && t.ready,\n      catalysts: want < 0 ? [] : s.stock.items.filter((i) => i.rank >= want && i.rank <= s.place.max),\n    };\n  });\n  let draft = null;\n  const d = args.draft;\n  const t = d && s.trade(d);\n  if (t) {\n    const list = s.stock.items.map((i) => ({ ...i, qty: Math.min(i.qty, Math.floor(Number((d.items ?? {})[i.key]) || 0)) })).filter((i) => i.qty > 0);\n    draft = { ...s.compute(list, t), count: sum(list, (i) => i.qty), text: ingredientsText(list) };\n  }\n  // No trade yet: every one, to pick the first from.\n  const choices = s.trades.length ? [] : s.r.categories.map((c) => ({ name: c.name, trades: c.trades.map((t) => ({ ...t, category: c.name, others: c.trades.filter((x) => x !== t).map((x) => x.name).join(\", \") })) }));\n  return { trades: s.trades, choices, place: s.place.name, places: s.r.places.map((p) => ({ ...p, maxText: RARITIES[p.max] })), harvest: s.r.harvest, ingredients: s.stock.items, crystals: s.stock.crystals, recipes, projects, draft };\n}\n\n// ---------- changes ----------\n\nconst clean = (v, max) => String(v ?? \"\").replace(/[`[\\]|]+/g, \" \").replace(/\\s+/g, \" \").trim().slice(0, max);\nconst die = (sides) => 1 + Math.floor(Math.random() * sides);\nconst d20 = () => die(20);\nconst need = (v, what) => {\n  if (!v) throw hub.error(`${what} introuvable.`, 404);\n  return v;\n};\nconst recipeOf = (craft, name) => need(craft.recipes.find((r) => norm(r.name) === norm(name)), \"Recette\");\nconst projectOf = (s, id) => need(s.craft.projects.find((p) => String(p.id) === String(id)), \"Fabrication\");\nconst tradeOf = (s, x) => need(s.trade(x), \"Métier\");\n/** The trade, if the character can work at it now (tools, or a place made for it). */\nfunction workAt(s, x) {\n  const t = tradeOf(s, x);\n  if (!t.ready) throw hub.error(t.noTools, 403);\n  return t;\n}\n\nfunction allowed(s, ingredients, t) {\n  const c = s.compute(ingredients, t);\n  if (c.tooRare) throw hub.error(c.tooRare, 403);\n  return c;\n}\n\n/** The recipe must be known (approved by the DM). */\nfunction approved(s, args) {\n  const r = recipeOf(s.craft, args.name);\n  if ((r.status ?? \"ok\") !== \"ok\") throw hub.error(\"Le MJ n'a pas validé cette recette.\", 403);\n  if (!r.ingredients.length) throw hub.error(\"Cette recette n'a pas d'ingrédients.\");\n  return { r, t: workAt(s, r) };\n}\n\n/** The item is made: into the bag, with its experience. Returns the new text and what happened. */\nfunction finish(s, text, made, t, ingredients) {\n  const c = s.compute(ingredients, t);\n  const name = String(made.result || made.name);\n  const qty = Math.max(1, Math.floor(Number(made.qty)) || 1);\n  const entry = { name: made.bad ? `${name} (effet négatif)` : name, qty };\n  // (an item of the catalog keeps its own values)\n  if (made.bad || !s.cat.lookup(normalizeKey(name))) Object.assign(entry, { rarity: CATALOG_RARITIES[c.top] }, PRODUCTS[norm(t.name)]);\n  const g = gainXp(writeBag(text, addItem(readBag(text), entry)), t.name, c.xp);\n  return { text: g.text, what: `${qty} × ${entry.name}, +${c.xp} xp en ${t.name}${g.up ? ` (niveau ${g.level} !)` : \"\"}` };\n}\n\n/** Keeps what making a recipe took, the first time and when it is better. Returns what to tell. */\nfunction learn(s, p) {\n  const recipe = s.craft.recipes.find((r) => norm(r.name) === norm(p.recipe));\n  if (!recipe) return \"\";\n  const cost = (list) => sum(list, (i) => s.r.difficulty[rank(i)] * i.qty);\n  const old = recipe.used;\n  const by = old ? [cost(p.ingredients) - cost(old.ingredients), p.hours - old.hours] : [];\n  if (old && (by.some((x) => x > 0) || !by.some((x) => x < 0))) return \"\";\n  recipe.used = { ingredients: p.ingredients, rolls: p.rolls, hours: p.hours };\n  return old ? \" Recette améliorée !\" : \" Tu peux maintenant la refaire sans dés.\";\n}\n\nconst OPS = {\n  async choose(s, args) {\n    if (s.trades.length) throw hub.error(\"Tu as déjà un métier.\", 403);\n    const c = need(s.category(args), \"Catégorie\");\n    const t = need(c.trades.find((x) => norm(x.name) === norm(args.trade)), \"Métier\");\n    // A trade of two categories: the one picked is written with it.\n    const shared = s.r.categories.filter((x) => x.trades.some((y) => norm(y.name) === norm(t.name))).length > 1;\n    const learnings = readLearnings(s.text);\n    await save(s, writeLearnings(s.text, learnings, [...learnings.list, { name: shared ? `${t.name} (${c.name})` : t.name, desc: 0 }]));\n    return { log: `choisit le métier ${t.name} (${c.name})`, message: `Métier choisi : ${t.name} (${c.name})` };\n  },\n\n  async propose(s, args) {\n    const t = workAt(s, args);\n    const name = clean(args.name, 60);\n    if (!name) throw hub.error(\"Donne un nom à la recette.\");\n    if (s.craft.recipes.some((r) => norm(r.name) === norm(name))) throw hub.error(\"Tu as déjà une recette de ce nom.\");\n    const ingredients = s.stock.items\n      .map((i) => ({ name: i.name, key: i.key, rarity: i.rarity, qty: Math.floor(Math.min(i.qty, Number((args.items ?? {})[i.key]) || 0)) }))\n      .filter((i) => i.qty > 0);\n    if (!ingredients.length) throw hub.error(\"Choisis au moins un ingrédient.\");\n    const steps = clean(args.steps, 300);\n    s.craft.recipes.push({ name, trade: t.name, category: t.category, status: \"proposed\", result: clean(args.result, 80) || name, qty: 1, ingredients, ...(steps ? { steps } : {}) });\n    await save(s, writeCraft(s.text, s.craft));\n    hub.notice(`${hub.name(s.note)} propose une recette : ${name} (${ingredientsText(ingredients)}). À valider dans sa note, sous « ${HEADING} ».`);\n    return { log: `propose la recette ${name}`, message: \"Recette proposée au MJ.\" };\n  },\n\n  async forget(s, args) {\n    const r = recipeOf(s.craft, args.name);\n    if ((r.status ?? \"ok\") === \"ok\") throw hub.error(\"Cette recette est validée.\", 403);\n    s.craft.recipes = s.craft.recipes.filter((x) => x !== r);\n    await save(s, writeCraft(s.text, s.craft));\n    return { log: `retire la recette ${r.name}`, message: \"Recette retirée.\" };\n  },\n\n  async start(s, args) {\n    const { r, t } = approved(s, args);\n    allowed(s, r.ingredients, t);\n    if (t.crystals && s.stock.crystals < t.hours) throw hub.error(\"Il faut 1 crystal brut par heure de travail.\");\n    const text = writeBag(s.text, takeAll(s.bag, r.ingredients));\n    const id = 1 + Math.max(0, ...s.craft.projects.map((p) => Number(p.id) || 0));\n    s.craft.projects.push({ id, recipe: r.name, trade: t.name, category: t.category, result: r.result || r.name, qty: r.qty ?? 1, progress: 0, rolls: 0, hours: 0, ingredients: r.ingredients.map((i) => ({ ...i })) });\n    await save(s, writeCraft(text, s.craft));\n    return { log: `commence ${r.name}`, message: `${r.name} : ingrédients utilisés, au travail !` };\n  },\n\n  async repeat(s, args) {\n    const { r, t } = approved(s, args);\n    if (!r.used) throw hub.error(\"Fabrique-la d'abord une fois avec les dés.\");\n    allowed(s, r.used.ingredients, t);\n    let bag = takeAll(s.bag, r.used.ingredients);\n    if (t.crystals) bag = takeCrystals(s.cat, bag, r.used.hours);\n    const out = finish(s, writeBag(s.text, bag), r, t, r.used.ingredients);\n    await save(s, out.text);\n    return { log: `refait ${out.what} (${r.used.hours} h)`, message: `${out.what} · ${r.used.hours} h` };\n  },\n\n  async roll(s, args) {\n    const p = projectOf(s, args.id);\n    const t = workAt(s, p);\n    const c = need(s.category(t && { category: t.category }), \"Catégorie\");\n    if (p.needs) throw hub.error(\"Ajoute d'abord un ingrédient pour rattraper l'échec.\");\n    const k = allowed(s, p.ingredients, t);\n    const text = writeBag(s.text, t.crystals ? takeCrystals(s.cat, s.bag, t.hours) : s.bag);\n    const dice = s.place.dice ? [d20(), d20()] : [d20()];\n    const kept = s.place.dice < 0 ? Math.min(...dice) : Math.max(...dice);\n    const total = kept + k.bonus;\n    const failed = (FAIL_ON_TOTAL ? total : kept) < k.rate;\n    p.rolls += 1;\n    p.hours += t.hours;\n    if (!failed || FAIL_PROGRESS) p.progress += total;\n    const roll = { die: kept, dice, bonus: k.bonus, total };\n    const drop = () => (s.craft.projects = s.craft.projects.filter((x) => x !== p));\n\n    if (failed) {\n      const why = `${FAIL_ON_TOTAL ? total : kept} < ${k.rate}`;\n      const bad = c.bad ? d20() : 20;\n      const hit = bad < BAD_EFFECT_UNDER;\n      if (c.lost) drop();\n      else {\n        p.needs = RARITIES[Math.max(0, k.top - CATALYST_BELOW)];\n        if (hit) p.bad = true;\n      }\n      await save(s, writeCraft(text, s.craft));\n      if (c.lost) return { roll, failed, text: `Échec (${why}) : ${p.recipe} est perdu.${hit ? ` Effet négatif sur toi (1d20 : ${bad}), vois avec le MJ.` : \"\"}`, log: `échoue ${p.recipe} (${why}), tout est perdu${hit ? \", effet négatif sur le joueur\" : \"\"}` };\n      return { roll, failed, text: `Échec (${why}) : il faut un ingrédient ${p.needs} en plus.${hit ? ` L'objet aura un effet négatif (1d20 : ${bad}).` : \"\"}`, log: `rate un jet sur ${p.recipe} (${why})${hit ? \", effet négatif sur l'objet\" : \"\"}` };\n    }\n    if (p.progress < k.difficulty) {\n      await save(s, writeCraft(text, s.craft));\n      return { roll, text: `${p.recipe} : ${p.progress} / ${k.difficulty}`, log: `travaille sur ${p.recipe} : ${total} (${p.progress} / ${k.difficulty})` };\n    }\n    // Done.\n    drop();\n    const better = p.bad ? \"\" : learn(s, p);\n    const out = finish(s, text, { name: p.recipe, result: p.result, qty: p.qty, bad: p.bad }, t, p.ingredients);\n    await save(s, writeCraft(out.text, s.craft));\n    return { roll, done: true, text: `Terminé : ${out.what}.${better}`, log: `fabrique ${out.what} (${p.rolls} jets, ${p.hours} h)` };\n  },\n\n  async catalyst(s, args) {\n    const p = projectOf(s, args.id);\n    workAt(s, p);\n    const min = p.needs ? rankOf(p.needs) : -1;\n    if (min < 0) throw hub.error(\"Rien à rattraper.\");\n    const i = need(s.stock.items.find((x) => x.key === args.key), \"Ingrédient\");\n    if (i.rank < min) throw hub.error(`Il faut un ingrédient ${RARITIES[min]} au moins.`);\n    if (i.rank > s.place.max) throw hub.error(`${s.place.name} : ingrédients ${RARITIES[s.place.max]} au maximum.`, 403);\n    const text = writeBag(s.text, takeAll(s.bag, [{ ...i, qty: 1 }]));\n    const same = p.ingredients.find((x) => x.key === i.key);\n    if (same) same.qty += 1;\n    else p.ingredients.push({ name: i.name, key: i.key, rarity: i.rarity, qty: 1 });\n    delete p.needs;\n    await save(s, writeCraft(text, s.craft));\n    return { log: `ajoute ${i.name} à ${p.recipe}`, message: `${i.name} ajouté : la difficulté augmente.` };\n  },\n\n  async harvest(s) {\n    if (!s.trades.length) throw hub.error(\"Choisis d'abord un métier.\");\n    if (!s.r.harvest.length) throw hub.error(\"Le tableau « Récolte » est introuvable dans les règles.\", 500);\n    const roll = die(100);\n    const h = s.r.harvest.find((x) => roll >= x.from && roll <= x.to);\n    if (!h) return { roll, text: \"Rien trouvé.\", log: `récolte (${roll}) : rien` };\n    const [n, sides] = h.dice.toLowerCase().split(\"d\").map(Number);\n    let qty = 0;\n    for (let i = 0; i < (n || 1); i++) qty += die(sides);\n    const item = HARVESTED(h.rank);\n    const entry = s.cat.lookup(normalizeKey(item.name)) ? { name: item.name, qty } : { ...item, qty };\n    await save(s, writeBag(s.text, addItem(s.bag, entry)));\n    return { roll, text: `${h.name} : ${qty} × ${item.name} (${h.dice})`, log: `récolte (${roll}) : ${qty} × ${item.name}` };\n  },\n\n  async abandon(s, args) {\n    const p = projectOf(s, args.id);\n    s.craft.projects = s.craft.projects.filter((x) => x !== p);\n    await save(s, writeCraft(s.text, s.craft));\n    return { log: `abandonne ${p.recipe}`, message: `${p.recipe} abandonné.` };\n  },\n};\n\n/** The rules of a trade: its part of the category's note. */\nasync function rulesPage(args) {\n  const r = await readRules();\n  const c = need(r.categories.find((x) => norm(x.name) === norm(args.category)), \"Catégorie\");\n  if (!c.note) return null;\n  const text = await hub.read(c.note);\n  // (\"### Artificier - WIP\")\n  const h = headings(text).find((x) => norm(plain(x.text).split(\" - \")[0]) === norm(args.trade));\n  const s = h && findHeadingSection(text, [h.text]);\n  return s ? hub.render({ markdown: text.slice(s.bodyStart, s.end), sourcePath: c.note }) : null;\n}\n\n/** The DM approves or refuses a recipe. */\nasync function review(args) {\n  const text = await hub.read(args.note);\n  const craft = readCraft(text);\n  const r = recipeOf(craft, args.name);\n  r.status = args.ok ? \"ok\" : \"refused\";\n  await save({ note: args.note, text }, writeCraft(text, craft));\n  const what = args.ok ? \"validée\" : \"refusée\";\n  await hub.log(`MJ : recette ${r.name} de ${hub.name(args.note)} ${what}`);\n  return { message: `${r.name} : ${what}` };\n}\n\nasync function run(args, player) {\n  if (args.op === \"rules\") return rulesPage(args);\n  if (args.op === \"review\") {\n    if (player !== null) throw hub.error(\"C'est au MJ de valider les recettes.\", 403);\n    return review(args);\n  }\n  const note = player ?? args.note;\n  if (!note) throw hub.error(\"Quel personnage ?\");\n  const s = await load(note, args);\n  if (!args.op) return view(s, args);\n  if (!Object.hasOwn(OPS, args.op)) throw hub.error(\"Action inconnue.\");\n  const { log, ...out } = await OPS[args.op](s, args);\n  await hub.log(`${hub.name(note)} ${log}`);\n  return out;\n}\n\nObject.assign(exports, { run });\n"
+      },
+      {
+        "id": "shop-rarity",
+        "name": "shop-rarity",
+        "desc": "The DM sets how much of each rarity a merchant stocks (0 to 1).",
+        "code": "/**\n * Action \"shop-rarity\": the DM sets how much of each rarity a merchant stocks, from 0 (none) to 1\n * (all that its note lists). Args: { note: path } opens a window to set them; with\n * { ratios: { Rare: 0.3 }, restock? } they are written in the merchant block (`rarity`), and the\n * stock is rolled again when `restock` is true. A rarity left out counts as 1.\n */\nconst { Modal, Setting, parseYaml } = require(\"obsidian\");\nconst { findBlocks, replaceBlockBody } = require(\"markdown\");\nconst { catalog, loadLinks } = require(\"game\");\nconst { readMerchant, restock, shopStates } = require(\"shops\");\nconst { setTopLevelKeys } = require(\"sheet\");\nconst { parseRatio, rarityOf, rarityRatio } = require(\"trade\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM can change what a shop stocks.\", 403);\n    const path = args.note;\n    if (!path)\n        throw hub.error(\"Which merchant?\");\n    if (!args.ratios) {\n        const rows = await rarities(path);\n        if (!rows.length)\n            throw hub.error(\"No item of the catalog has a rarity.\");\n        new RarityModal(path, rows, !!shopStates()[path]).open();\n        return null;\n    }\n    const ratios = {};\n    for (const [name, v] of Object.entries(args.ratios)) {\n        const n = parseRatio(v);\n        if (n !== 1)\n            ratios[name] = n;\n    }\n    await write(path, ratios);\n    if (args.restock)\n        await restock(path);\n    hub.refresh();\n    return { message: `${hub.name(path)}: rarities saved${args.restock ? \", restocked\" : \"\"}.` };\n}\n/** Every rarity of the catalog (in its order), of the merchant's stock and of its block, with its ratio. */\nasync function rarities(path) {\n    const m = await readMerchant(path);\n    const cat = await catalog();\n    await loadLinks(m.stock);\n    const stocked = m.stock.map((line) => rarityOf(line, cat.lookup));\n    const names = new Map();\n    for (const name of [...cat.rarities(), ...stocked, ...Object.keys(m.rarity)]) {\n        const key = name?.trim().toLowerCase();\n        if (key && !names.has(key))\n            names.set(key, name.trim());\n    }\n    return [...names].map(([key, name]) => ({ name, ratio: rarityRatio(m, name), lines: stocked.filter((r) => r?.trim().toLowerCase() === key).length }));\n}\n/** Writes the merchant block's `rarity` (none left: the field goes). The rest of the block stays as it is. */\nasync function write(path, ratios) {\n    const any = Object.keys(ratios).length > 0;\n    await hub.process(path, (text) => {\n        const block = findBlocks(text, \"merchant\")[0];\n        if (!block)\n            throw hub.error(`No merchant block in ${path}.`, 404);\n        const body = setTopLevelKeys(block.body, { rarity: any ? ratios : undefined }, (key, v) => `${key}: { ${Object.entries(v).map(([k, n]) => `${JSON.stringify(k)}: ${n}`).join(\", \")} }`);\n        let saved;\n        try {\n            saved = parseYaml(body)?.rarity;\n        }\n        catch {\n            /* refused below */\n        }\n        if (JSON.stringify(saved ?? {}) !== JSON.stringify(ratios))\n            throw hub.error(\"Can't change this merchant block: write its fields one per line.\");\n        return replaceBlockBody(text, block, body);\n    });\n}\n/** One slider per rarity. */\nclass RarityModal extends Modal {\n    path;\n    rows;\n    stocked;\n    constructor(path, rows, stocked) {\n        super(hub.app);\n        this.path = path;\n        this.rows = rows;\n        this.stocked = stocked;\n    }\n    onOpen() {\n        this.titleEl.setText(`Rarities: ${hub.name(this.path)}`);\n        this.contentEl.createEl(\"p\", { cls: \"player-hub-muted\", text: \"How much of each rarity the shop has when its stock is rolled: 1 = all that its note lists, 0 = none.\" });\n        for (const row of this.rows) {\n            const s = new Setting(this.contentEl).setName(row.name).setDesc(row.lines ? `${row.lines} item(s) in this shop` : \"None in this shop\");\n            const value = s.controlEl.createSpan({ text: String(row.ratio) });\n            s.addSlider((sl) => sl\n                .setLimits(0, 1, 0.05)\n                .setValue(row.ratio)\n                .onChange((v) => {\n                row.ratio = Math.round(v * 100) / 100;\n                value.setText(String(row.ratio));\n            }));\n            // The slider reports its value once released; the number follows it meanwhile.\n            s.controlEl.querySelector(\"input\")?.addEventListener(\"input\", (ev) => value.setText(ev.target.value));\n        }\n        const buttons = new Setting(this.contentEl);\n        const save = async (again) => {\n            const ratios = Object.fromEntries(this.rows.map((r) => [r.name, r.ratio]));\n            if (await dmCall(\"shop-rarity\", { note: this.path, ratios, restock: again }))\n                this.close();\n        };\n        buttons.addButton((b) => b.setButtonText(this.stocked ? \"Save for the next restock\" : \"Save\").onClick(() => void save(false)));\n        if (this.stocked)\n            buttons.addButton((b) => b.setCta().setButtonText(\"Save and restock\").onClick(() => void save(true)));\n    }\n}\n\nObject.assign(exports, { run });\n",
+        "origin": "shop-rarity"
       }
     ],
     "blocks": []
@@ -1821,6 +2516,7 @@
     "merchant-view",
     "loot-view",
     "shop-open",
+    "shop-rarity",
     "loot-roll",
     "items-import",
     "item-remove",
@@ -1831,7 +2527,7 @@
     "libs/views": "53aadce7",
     "libs/access": "14cbb23f",
     "libs/equip": "5d33c813",
-    "libs/shops": "7edb0ceb",
+    "libs/shops": "38378d20",
     "libs/block-lines": "d7916652",
     "libs/ui": "44d8d8f4",
     "libs/ruleset": "3c77928b",
@@ -1839,12 +2535,12 @@
     "libs/money": "655827d5",
     "libs/items": "1a6a8231",
     "libs/blocks": "a2d64bae",
-    "libs/catalog": "1250dd29",
+    "libs/catalog": "6e57937d",
     "libs/categories": "438cb22d",
     "libs/equipment": "f5cee130",
     "libs/formula": "16a60abb",
     "libs/sheet": "6adb966a",
-    "libs/trade": "592432e3",
+    "libs/trade": "ed9b7191",
     "libs/bank": "8282bb03",
     "libs/loot": "52a5b7bb",
     "actions/inventory": "4321ea3",
@@ -1860,11 +2556,12 @@
     "actions/restock": "e416a09b",
     "actions/sheet": "4a42b64d",
     "actions/container-view": "61b0e7fa",
-    "actions/merchant-view": "4a26c025",
+    "actions/merchant-view": "72369950",
     "actions/loot-view": "f60c8faa",
     "actions/shop-open": "7820a249",
+    "actions/shop-rarity": "468fc714",
     "actions/loot-roll": "fbccdc45",
-    "actions/items-import": "b4bdfcfa",
+    "actions/items-import": "b2ac0ada",
     "actions/item-remove": "a160f6e4",
     "actions/place-view": "1cd67986"
   },
@@ -2207,6 +2904,21 @@
                   ]
                 },
                 {
+                  "id": "merchant-block-rarities",
+                  "type": "button",
+                  "label": "Rarities…",
+                  "when": "block",
+                  "actions": [
+                    {
+                      "id": "merchant-block-rarity",
+                      "trigger": "tap",
+                      "effect": "action",
+                      "action": "shop-rarity",
+                      "args": "{ note: block.note }"
+                    }
+                  ]
+                },
+                {
                   "id": "merchant-block-6",
                   "type": "button",
                   "label": "Import items…",
@@ -2386,6 +3098,124 @@
         "lang": "loot",
         "view": "loot-view"
       }
+    },
+    {
+      "id": "crafting-block-el",
+      "type": "group",
+      "style": "card",
+      "global": "crafting-block",
+      "globalName": "Crafting block",
+      "vaultBlocks": "crafting",
+      "source": {
+        "lang": "crafting"
+      },
+      "children": [
+        {
+          "id": "crb-recipes",
+          "type": "list",
+          "label": "Recettes",
+          "path": "recipes",
+          "layout": "lines",
+          "empty": "Aucune recette.",
+          "children": [
+            {
+              "id": "crb-line",
+              "type": "group",
+              "children": [
+                {
+                  "id": "crb-head",
+                  "type": "row",
+                  "children": [
+                    {
+                      "id": "crb-name",
+                      "type": "text",
+                      "label": "{item.name}",
+                      "style": "bold"
+                    },
+                    {
+                      "id": "crb-trade",
+                      "type": "text",
+                      "label": "{item.trade}",
+                      "style": "muted small"
+                    },
+                    {
+                      "id": "crb-status",
+                      "type": "text",
+                      "label": "{item.status === 'proposed' ? 'À valider' : item.status === 'refused' ? 'Refusée' : 'Validée'}",
+                      "style": "end tag"
+                    }
+                  ]
+                },
+                {
+                  "id": "crb-what",
+                  "type": "text",
+                  "label": "{(item.ingredients || []).map((i) => (i.qty || 1) + '× ' + i.name).join(', ')} → {(item.qty > 1 ? item.qty + ' × ' : '') + (item.result || item.name)}",
+                  "style": "small"
+                },
+                {
+                  "id": "crb-steps",
+                  "type": "text",
+                  "label": "{item.steps}",
+                  "style": "muted small",
+                  "when": "item.steps"
+                },
+                {
+                  "id": "crb-buttons",
+                  "type": "row",
+                  "when": "block && item.status === 'proposed'",
+                  "children": [
+                    {
+                      "id": "crb-ok",
+                      "type": "button",
+                      "label": "Valider",
+                      "style": "cta",
+                      "actions": [
+                        {
+                          "id": "crb-a-ok",
+                          "trigger": "tap",
+                          "effect": "action",
+                          "action": "crafting",
+                          "args": "{ op: \"review\", note: block.note, name: item.name, ok: true }"
+                        }
+                      ]
+                    },
+                    {
+                      "id": "crb-no",
+                      "type": "button",
+                      "label": "Refuser",
+                      "actions": [
+                        {
+                          "id": "crb-a-no",
+                          "trigger": "tap",
+                          "effect": "action",
+                          "action": "crafting",
+                          "args": "{ op: \"review\", note: block.note, name: item.name, ok: false }"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "crb-projects",
+          "type": "list",
+          "label": "En cours",
+          "path": "projects",
+          "layout": "lines",
+          "empty": "",
+          "when": "projects && projects.length",
+          "children": [
+            {
+              "id": "crb-project",
+              "type": "text",
+              "label": "{item.recipe} ({item.trade}) : {item.progress} de progression, {item.rolls} jets, {item.hours} h{item.needs ? ' · échec à rattraper : ' + item.needs : ''}"
+            }
+          ]
+        }
+      ]
     }
   ],
   "state": {
@@ -2393,23 +3223,23 @@
       "Player Hub/Examples/Example merchant.md": {
         "stock": [
           {
-            "name": "Beer",
+            "name": "Bière",
             "qty": 6
           },
           {
-            "name": "Inn meal",
+            "name": "Repas à l'auberge",
             "qty": 10
           },
           {
-            "name": "Edible crystal",
+            "name": "Crystal à manger",
             "qty": 3
           },
           {
-            "name": "Travel kit",
+            "name": "Kit de voyage",
             "qty": 2
           },
           {
-            "name": "Bag",
+            "name": "Sac",
             "qty": 3
           }
         ],
@@ -2439,7 +3269,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Archives/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1797863717185
+      "lastSeen": 1797868755467
     }
   },
   "session": {
@@ -2453,7 +3283,8 @@
       "stash": true,
       "stashes": [
         "Player Hub/Examples/Example stash.md"
-      ]
+      ],
+      "craftingPlace": "Campement"
     }
   }
 }

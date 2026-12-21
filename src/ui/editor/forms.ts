@@ -113,13 +113,14 @@ export function visibilityField(ed: LayoutEditor, el: HTMLElement, owner: { dmSw
     const sw = owner.dmSwitch;
     new Setting(box)
       .setName("Visibility")
-      .setDesc(sw ? "A switch in the DM view (Session): phones get this only while it is on. Scripts read it as hub.values[key]." : "Shown whenever its Show when allows.")
+      .setDesc(sw?.choices ? "A list in the DM view (Session). Always sent to phones. Scripts read what the DM picked as hub.values[key]." : sw ? "A switch in the DM view (Session): phones get this only while it is on. Scripts read it as hub.values[key]." : "Shown whenever its Show when allows.")
       .addDropdown((d) =>
         d
-          .addOptions({ always: "Always visible", dm: "Toggleable by the DM" })
-          .setValue(sw ? "dm" : "always")
+          .addOptions({ always: "Always visible", dm: "Toggleable by the DM", choice: "Always visible, the DM picks a value" })
+          .setValue(sw?.choices ? "choice" : sw ? "dm" : "always")
           .onChange((v) => {
-            owner.dmSwitch = v === "dm" ? { key: newSwitchKey(ed.parts, (owner as { name?: string; label?: string }).name ?? (owner as { label?: string }).label) } : undefined;
+            const key = sw?.key || newSwitchKey(ed.parts, (owner as { name?: string; label?: string }).name ?? (owner as { label?: string }).label);
+            owner.dmSwitch = v === "always" ? undefined : { ...sw, key, choices: v === "choice" ? ["First", "Second"] : undefined };
             ed.changed("tree");
             draw();
           }),
@@ -129,6 +130,12 @@ export function visibilityField(ed: LayoutEditor, el: HTMLElement, owner: { dmSw
     textField(ed, box, "Label in the DM view", "Empty: the name of ed.", () => sw.label, (v) => (sw.label = v.trim() || undefined));
     textField(ed, box, "Description", "", () => sw.desc, (v) => (sw.desc = v.trim() || undefined));
     buttonsField(ed, box, "Buttons", () => sw.buttons, (b) => (sw.buttons = b));
+    if (sw.choices) {
+      const split = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
+      // (emptied while typing: the last list stays)
+      textField(ed, box, "Choices", "What the DM picks from, comma-separated. The first one counts until they pick.", () => sw.choices?.join(", "), (v) => (sw.choices = split(v).length ? split(v) : sw.choices));
+      return;
+    }
     new Setting(box)
       .setName("DM also picks notes")
       .setDesc("Under the switch, the DM picks notes (e.g. the open merchants). Scripts read the list of paths as hub.values[notes key].")

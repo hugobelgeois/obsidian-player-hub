@@ -164,7 +164,7 @@ export const PLACE_SWITCHES: Record<PlaceKind, NonNullable<LayoutElement["dmSwit
     key: "town",
     label: "Town",
     desc: "Players can trade with the open merchants.",
-    notes: { key: "merchants", label: "Open merchants", block: "merchant", buttons: [{ icon: "refresh-cw", tip: "Restock", action: "restock" }] },
+    notes: { key: "merchants", label: "Open merchants", block: "merchant", buttons: [{ icon: "sliders-horizontal", tip: "Rarities", action: "shop-rarity" }, { icon: "refresh-cw", tip: "Restock", action: "restock" }] },
   },
 };
 
@@ -320,7 +320,7 @@ function containerBlockPart(): OldGlobalPart {
 
 /**
  * Merchant code blocks, drawn in notes: open or closed, buttons to open or close the shop for the
- * players and to restock it, the stock with its prices, the buyback terms. Data: "merchant-view".
+ * players, to restock it and to set how much of each rarity it has, the stock with its prices, the buyback terms. Data: "merchant-view".
  */
 function merchantBlockPart(): OldGlobalPart {
   const el = maker("merchant-block-");
@@ -337,6 +337,7 @@ function merchantBlockPart(): OldGlobalPart {
         el("row", {}, [
           el("button", { label: "{open ? 'Close shop' : 'Open shop'}", actions: tapAction("merchant-block-open", "shop-open", "{ note: block.note, open: !open }") }),
           el("button", { label: "Restock", when: "stocked", actions: tapAction("merchant-block-restock", "restock", "{ note: block.note }") }),
+          el("button", { label: "Rarities…", when: "block", actions: tapAction("merchant-block-rarity", "shop-rarity", "{ note: block.note }") }),
           el("button", importButton("merchant-block")),
           el("text", { label: "Purse: {purse}", style: "end muted", when: "purse !== null" }),
         ]),

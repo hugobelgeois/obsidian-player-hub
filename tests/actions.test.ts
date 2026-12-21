@@ -198,6 +198,34 @@ describe("shops", () => {
     expect(k.block(A, "bank").purse).toBe("5 gp 5 sp");
     await expect(run("pay", { from: inv(A), to: { kind: "stash", path: S }, amount: "1 cp" }, A)).rejects.toThrow(/not open/);
   });
+  it("keeps the share of each rarity the DM set", async () => {
+    const files = k.app.vault.files;
+    files.set("Object/Gems.md", "| Name | Rarity |\n| - | - |\n| Quartz | Common |\n| Ruby | Rare |\n| Star | Legendary |\n");
+    files.set("Loot/Rings.md", "```statblock\nname: Ring\nrarity: rare\n```\n");
+    files.set(M, "```merchant\nname: Gems\n# stock\nstock:\n  - { name: Quartz, qty: 4 }\n  - { name: Ruby, qty: 10 }\n  - { ref: \"[[Loot/Rings#Ring]]\", qty: 10 }\n  - { name: Star, qty: 5 }\n  - { name: Rope, qty: 1 }\n  - { name: Relic, qty: 3, rarity: Legendary }\n```\nAfter\n");
+    const stock = () => shops()[M].stock.map((s) => [s.name ?? "ring", s.qty]);
+    const all = [["Quartz", 4], ["Ruby", 10], ["ring", 10], ["Star", 5], ["Rope", 1], ["Relic", 3]];
+    await run("restock", { note: M }, null);
+    expect(stock()).toEqual(all);
+
+    await expect(run("shop-rarity", { note: M, ratios: { Rare: 0 } }, A)).rejects.toMatchObject({ status: 403 });
+    await run("shop-rarity", { note: M, ratios: { Common: 1, Rare: 0.3, Legendary: 0 } }, null);
+    expect(k.block(M, "merchant").rarity).toEqual({ Rare: 0.3, Legendary: 0 });
+    // Saved for the next restock: today's stock stays.
+    expect(stock()).toEqual(all);
+    await run("restock", { note: M }, null);
+    expect(stock()).toEqual([["Quartz", 4], ["Ruby", 3], ["ring", 3], ["Rope", 1]]);
+    const source = files.get(M)!.split("```")[1].replace(/^merchant\n/, "");
+    const view = (await run("merchant-view", { block: { lang: "merchant", note: M, source } }, null)) as { terms: string };
+    expect(view.terms).toContain("rarities: Rare × 0.3, no Legendary");
+
+    // All back to 1: the field goes, the rest of the note is as it was.
+    await run("shop-rarity", { note: M, ratios: { Rare: 1, Legendary: 1 }, restock: true }, null);
+    expect(files.get(M)).toContain("# stock\nstock:\n");
+    expect(files.get(M)).toMatch(/Relic, qty: 3, rarity: Legendary \}\n```\nAfter\n$/);
+    expect(k.block(M, "merchant").rarity).toBeUndefined();
+    expect(stock()).toEqual(all);
+  });
   it("closed merchants refuse players", async () => {
     values.merchants = [];
     await expect(run("buy", { merchant: M, index: 0, key: "sword", qty: 1 }, A)).rejects.toMatchObject({ status: 403 });

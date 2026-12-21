@@ -45,6 +45,8 @@ A **page** is a folder of notes shown on the phone. It has its own entry in the 
    - **Edit** opens the visual editor: what this tab shows on the phone (see below);
    - the **eraser** removes the tab's layout: the tab goes back to showing its text as in the vault.
 
+Several pages can use the **same folder**: the same note then opens in each of them, with that page's own tabs (e.g. a *Character* page and a *Crafting* page on the character notes). For a page made of one layout only, give *Top of the note* a layout and hide the other titles. The phone remembers the last tab of a note for each page.
+
 A tab with no layout simply shows its text, rendered like Obsidian renders it. That is often all a page needs.
 
 Notes whose name contains the text of **Ignore notes containing** (Settings → General → Notes) are skipped, e.g. `Template`.
@@ -284,6 +286,8 @@ A button that rolls a check:
 ctx.tap(() => ctx.roll("1d20 + " + Math.floor((ctx.data.stats[0] - 10) / 2)));
 ```
 
+When an action rolls the dice itself, `ctx.roll("1d20+3", [12])` throws dice on screen that show what it rolled.
+
 An item line that opens its sheet and can be dragged (from the Bag example):
 
 ```js
@@ -302,6 +306,8 @@ A part or an element can be **Toggleable by the DM** (its **Visibility** setting
 - **Buttons**: next to the switch, each running an action as the DM. One per line: `icon | tooltip | action | args as JSON`, e.g. `refresh-cw | Restock | restock`.
 - **DM also picks notes**: under the switch (of a part or an element), the DM picks notes, e.g. the open merchants or stashes. Set the key (scripts read the list of note paths as `hub.values[key]`), a label, the code block the notes must hold (`merchant`), a folder, and buttons shown on each picked note (they also get `{ note }`).
 
+**Always visible, the DM picks a value** is the other kind (same setting): the DM view shows a list of **Choices** (comma-separated) instead of a switch, e.g. where the characters are. It hides nothing. Scripts read the choice as `hub.values[key]`: the first one until the DM picks.
+
 An element's switch sits under the switch of its part (or of an element around it): in the DM view it is drawn inside it, and it is off while that one is off. In the tree, a toggle mark shows what the DM switches.
 
 The example *Bank, stashes and shops* uses it on each of its tabs (a Tabs element: each child is a tab, sent only while its switch is on; the tab bar shows when more than one is open):
@@ -310,7 +316,7 @@ The example *Bank, stashes and shops* uses it on each of its tabs (a Tabs elemen
 | --- | --- | --- |
 | *Bank* | `bank` | |
 | *Stashes* | `stash` | `stashes` (notes with a `stash` block; a sub-tab per stash) |
-| *Shops* | `town` | `merchants` (notes with a `merchant` block, a Restock button; a sub-tab per shop) |
+| *Shops* | `town` | `merchants` (notes with a `merchant` block, Rarities and Restock buttons; a sub-tab per shop) |
 | *Shops* → the Haggle row | `haggle`, under `town` (a button resets the results) | |
 
 The kit's actions read the same values (`hub.values.bank`…) to refuse what the DM has not opened, so a crafted request can't use a closed bank.
@@ -383,8 +389,21 @@ The kit's code blocks are drawn this way, by three global elements you can chang
 | Global element | Blocks | Read through | What it shows |
 | --- | --- | --- | --- |
 | Inventory, bank and stash block | `inventory`, `bank`, `stash` | `container-view` | Purse, capacity bar, items by category tab with their type, value and capacity (struck when equipped and free), "Not in catalog". **Import items…** (`items-import`) and a **✕** on each line (`item-remove`). |
-| Merchant block | `merchant` | `merchant-view` | Open or closed, **Open shop** / **Close shop** (`shop-open`), **Restock** once rolled (`restock`), stock and prices, buyback terms. **Import items…** and **✕** as above. |
+| Merchant block | `merchant` | `merchant-view` | Open or closed, **Open shop** / **Close shop** (`shop-open`), **Restock** once rolled (`restock`), **Rarities…** (`shop-rarity`), stock and prices, buyback terms. **Import items…** and **✕** as above. |
 | Loot table block | `loot` | `loot-view` | Each entry's chance, quantity and threshold, **Roll for active players** (`loot-roll` opens the window to edit and distribute). |
+
+### How much of each rarity a shop has
+
+A merchant can have fewer items of some rarities. Click **Rarities…** on its drawn block, or the sliders icon next to an open merchant in the DM view's Session tab, and set each rarity from **0** (none) to **1** (all that the note lists). It is saved in the merchant's block, where you can also write it:
+
+```yaml
+rarity: { Uncommon: 0.5, Rare: 0.2, Legendary: 0 }
+```
+
+- A rarity left out counts as 1. Items without a rarity are always there.
+- The rarities are those of your item catalog (its Rarity column). A stock line can have its own: `{ name: Old ring, qty: 1, rarity: Rare }`.
+- Each line's quantity is multiplied by the ratio when the stock is rolled: when the shop is first opened, and at each **Restock**. What is left of a unit is its chance to be there: 2 rings at 0.2 give one ring 40% of the time.
+- **Save and restock** rolls the stock again at once, so what players sold to the shop is lost; **Save for the next restock** leaves today's stock alone.
 
 ### Items written in your notes
 

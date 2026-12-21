@@ -18,7 +18,10 @@ export function getNav(key: Key): string | null {
   return read().get(key);
 }
 
-/** The last tabs used on each note page (path -> { s, t }), so coming back to a note reopens them. */
+/**
+ * The last tabs used on each note, per page ("page|path" -> { s, t }): coming back to one reopens them.
+ * Several pages can hold the same note.
+ */
 const TABS_KEY = "player-hub-tabs";
 type Tabs = Record<string, { s?: string; t?: string }>;
 
@@ -29,6 +32,8 @@ function loadTabs(): Tabs {
     return {};
   }
 }
+
+const tabsKey = (p: URLSearchParams) => `${p.get("p") ?? ""}|${p.get("q") ?? ""}`;
 
 function rememberTab(note: string, key: "s" | "t", value: string | null) {
   const all = loadTabs();
@@ -42,18 +47,18 @@ function rememberTab(note: string, key: "s" | "t", value: string | null) {
 
 export function setNav(key: Key, value: string | null) {
   const p = read();
-  const changingNote = key === "q" && p.get("q") !== value;
+  const changing = (key === "q" || key === "p") && p.get(key) !== value;
   if (value === null || value === "") p.delete(key);
   else p.set(key, value);
-  if (changingNote) {
-    // A note reopens on the tabs it was last left on.
-    const last = value ? loadTabs()[value] : undefined;
+  if (changing) {
+    // A note reopens on the tabs it was last left on, in this page.
+    const last = p.get("q") ? loadTabs()[tabsKey(p)] : undefined;
     for (const k of ["s", "t"] as const) {
       if (last?.[k]) p.set(k, last[k]!);
       else p.delete(k);
     }
   }
-  if ((key === "s" || key === "t") && p.get("q")) rememberTab(p.get("q")!, key, value || null);
+  if ((key === "s" || key === "t") && p.get("q")) rememberTab(tabsKey(p), key, value || null);
   write(p);
 }
 

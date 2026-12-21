@@ -28,8 +28,10 @@ export interface SwitchDef {
   key: string;
   label: string;
   desc?: string;
-  /** toggle: on/off. notes: a list of notes to pick from. text: free text. */
-  kind: "toggle" | "notes" | "text";
+  /** toggle: on/off. notes: a list of notes to pick from. text: free text. choice: one of `choices`. */
+  kind: "toggle" | "notes" | "text" | "choice";
+  /** choice: what the DM picks from (the first until they do). */
+  choices?: string[];
   /** notes: only notes with a code block of this language. */
   block?: string;
   /** notes: only notes in this folder. */

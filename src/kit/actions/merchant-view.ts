@@ -23,6 +23,8 @@ export async function run(args: { block?: { note: string; source: string } }) {
   const terms = [`Buys back at ${Math.round(m.buyback * 100)}%`];
   if (m.tax) terms.push(`tax ${Math.round(m.tax * 100)}%`);
   if (m.buys.length) terms.push(`buys only: ${m.buys.join(", ")}`);
+  const kept = Object.entries(m.rarity).filter(([, n]) => n !== 1);
+  if (kept.length) terms.push(`rarities: ${kept.map(([k, n]) => (n ? `${k} × ${n}` : `no ${k}`)).join(", ")}`);
   return {
     name: m.name,
     note: path,

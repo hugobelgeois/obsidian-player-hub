@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutSwitches, partsShown } from "../src/layout/switches";
+import { layoutSwitches, partsShown, sessionValues } from "../src/layout/switches";
 import { newElement, type LayoutPart } from "../src/layout/model";
 import { defaultTabLayout } from "../src/kit/layouts";
 
@@ -19,6 +19,16 @@ describe("DM switches of the layouts", () => {
       { key: "merchants", label: "Open notes", kind: "notes", block: "merchant", folder: undefined, parent: "town", buttons: undefined },
       { key: "haggle", label: "Haggle", desc: undefined, kind: "toggle", parent: "town", buttons: undefined },
     ]);
+  });
+  it("a choice is a pick, not a gate: always shown, the first until the DM picks", () => {
+    const p = part({ elements: [newElement("group", { label: "Place", dmSwitch: { key: "place", choices: ["Camp", "Town"] }, children: [newElement("text", { label: "Hi", dmSwitch: { key: "hi" } })] })] });
+    const list = layoutSwitches([{ parts: [p] }]);
+    expect(list.map((s) => [s.key, s.kind, s.parent])).toEqual([["place", "choice", undefined], ["hi", "toggle", undefined]]);
+    expect(sessionValues(list, {})).toMatchObject({ place: "Camp", hi: false });
+    expect(sessionValues(list, { place: "Town" }).place).toBe("Town");
+    expect(sessionValues(list, { place: "Gone" }).place).toBe("Camp");
+    expect(partsShown([p], sessionValues(list, { hi: true }))[0].elements[0].children).toHaveLength(1);
+    expect(partsShown([p], sessionValues(list, {}))[0].elements[0].children).toHaveLength(0);
   });
   it("parts and elements whose switch is off are left out", () => {
     const layout = defaultTabLayout("inventory");

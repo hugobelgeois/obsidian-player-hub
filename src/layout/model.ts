@@ -57,6 +57,11 @@ export interface DmSwitch {
   desc?: string;
   /** Buttons next to the switch in the DM view, each running an action as the DM. */
   buttons?: SwitchButton[];
+  /**
+   * Instead of on/off, the DM picks one of these (the first until they do): `hub.values[key]` is the
+   * one picked. It hides nothing: the part or element is always sent.
+   */
+  choices?: string[];
   /** While it is on, the DM also picks notes (e.g. the open merchants): `hub.values[notes.key]` is their paths. */
   notes?: {
     key: string;

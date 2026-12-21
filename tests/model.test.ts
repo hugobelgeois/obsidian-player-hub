@@ -209,6 +209,12 @@ describe("trade & bank", () => {
     expect(m.rolled).toBe(false);
     expect(rollStock(m, seededRng(1)).stock[0].qty).toBe(2);
   });
+  it("a rarity's ratio: what is left of a unit is a chance", () => {
+    const rare = parseMerchant({ rarity: { rare: "30%", Epic: 7, Bad: "x" }, stock: [{ name: "Ruby", qty: 2, rarity: "Rare" }] }, rules, "x");
+    expect(rare.rarity).toEqual({ rare: 0.3, Epic: 0.07, Bad: 1 });
+    expect(rollStock(rare, () => 0.59).stock.map((s) => s.qty)).toEqual([1]);
+    expect(rollStock(rare, () => 0.61).stock).toEqual([]);
+  });
   it("takes the withdraw fee", () => {
     expect(withdrawNet(rules, 10000)).toEqual({ net: 9500, fee: 500 });
   });

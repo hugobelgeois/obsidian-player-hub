@@ -46,6 +46,7 @@ import A_CONTAINER_VIEW from "./actions/container-view.ts?script";
 import A_MERCHANT_VIEW from "./actions/merchant-view.ts?script";
 import A_LOOT_VIEW from "./actions/loot-view.ts?script";
 import A_SHOP_OPEN from "./actions/shop-open.ts?script";
+import A_SHOP_RARITY from "./actions/shop-rarity.ts?script";
 import A_LOOT_ROLL from "./actions/loot-roll.ts?script";
 import A_PLACE_VIEW from "./actions/place-view.ts?script";
 
@@ -96,6 +97,7 @@ export const ACTION_STARTERS: Starter[] = [
   s("merchant-view", "merchant-view", "What the merchant block part shows in notes.", A_MERCHANT_VIEW),
   s("loot-view", "loot-view", "What the loot table block part shows in notes.", A_LOOT_VIEW),
   s("shop-open", "shop-open", "The DM opens or closes a merchant (the merchant block's button).", A_SHOP_OPEN),
+  s("shop-rarity", "shop-rarity", "The DM sets how much of each rarity a merchant stocks (0 to 1).", A_SHOP_RARITY),
   s("loot-roll", "loot-roll", "The DM rolls a loot table for the active players, then distributes (the loot block's button).", A_LOOT_ROLL),
   s("items-import", "items-import", "The DM adds a note's items (its named statblocks) to an inventory, bank, stash or merchant block (the block's button).", A_ITEMS_IMPORT),
   s("item-remove", "item-remove", "The DM removes a line of an inventory, bank, stash or merchant block (the line's ✕).", A_ITEM_REMOVE),

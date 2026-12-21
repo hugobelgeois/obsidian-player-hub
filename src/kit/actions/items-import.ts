@@ -8,11 +8,12 @@ import { FuzzySuggestModal } from "obsidian";
 import { findBlocks } from "../../vault/markdown";
 import { parseLooseYaml } from "../../vault/yaml";
 import { EQUIPMENT } from "../lib/config";
-import { isCharacter } from "../lib/game";
+import { catalog, isCharacter, loadLinks } from "../lib/game";
 import { sheetBlock } from "../lib/equip";
 import { blockArg, editLines, type BlockRef } from "../lib/block-lines";
-import { saveShop, shopStates } from "../lib/shops";
-import { linkedItem, linkName, normalizeKey, type StackEntry } from "../lib/items";
+import { readMerchant, saveShop, shopStates } from "../lib/shops";
+import { entryKey, linkedItem, linkName, normalizeKey, type StackEntry } from "../lib/items";
+import { thinStock } from "../lib/trade";
 import { done } from "../lib/access";
 import { dmCall } from "../lib/ui";
 
@@ -37,9 +38,15 @@ export async function run(args: { block?: BlockRef; from?: string }, player: str
     added = missingFrom(lines);
     return added.length ? [...lines, ...added] : lines;
   });
-  // An open shop sells its session stock: it gets them too.
+  // An open shop sells its session stock: it gets them too (the share of their rarity).
   const state = block.lang === "merchant" ? shopStates()[block.note] : undefined;
-  if (state) await saveShop(block.note, { ...state, stock: [...state.stock, ...missingFrom(state.stock as unknown as StackEntry[])] });
+  if (state && added.length) {
+    const has = new Set((state.stock as unknown as StackEntry[]).map(entryKey));
+    const cat = await catalog();
+    await loadLinks(added);
+    const kept = thinStock(await readMerchant(block.note), added.filter((e) => !has.has(entryKey(e))), cat.lookup, Math.random);
+    await saveShop(block.note, { ...state, stock: [...state.stock, ...(kept as unknown as Record<string, unknown>[])] });
+  }
   const rest = skipped ? ` ${skipped} block(s) without a name, or that can't be read, were left out.` : "";
   if (!added.length) return { message: `Nothing new in ${hub.name(from)}.${rest}` };
   const { message } = await done(player, `imported ${added.length} item(s) from ${hub.name(from)} into ${hub.name(block.note)} (${block.lang})`);

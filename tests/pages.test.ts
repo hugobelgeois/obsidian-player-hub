@@ -111,6 +111,16 @@ describe("page templates", () => {
     await expect(pages.saveTab("P/Dara.md", "h:Inventory", "", "x", "P/Arek.md")).rejects.toThrow();
     expect(hub.isPartScript("s.js")).toBe(true);
   });
+  it("shows the same note in several pages, each with its own tabs", async () => {
+    const { hub, pages } = await withTemplates();
+    const part = newPart("Craft", { elements: [newElement("text", { label: "hi" })] });
+    hub.settings.templates.push({ ...newTemplate("P"), id: "craft", visibility: "own", rules: [{ match: "", display: "tab", layout: { parts: [part] } }, { match: "/./", display: "hidden" }] });
+    const open = (id?: string) => pages.page("P/Arek.md", null, "P/Arek.md", (p) => p, () => null, undefined, id);
+    expect(await open("craft")).toMatchObject({ template: "craft", tab: "intro", tabs: [{ id: "intro" }] });
+    // No page named, or one that is gone or doesn't hold the note: the first that does.
+    for (const id of [undefined, "gone", "r"]) expect((await open(id)).template).toBe(hub.settings.templates[0].id);
+    expect(pages.templateOf("P/Dara.md", "P/Arek.md", "craft")).toBeUndefined();
+  });
   it("leaves blocks drawn by block views out of the phone's text", async () => {
     const { pages } = await withTemplates();
     const v = await pages.page("P/Arek.md", "h:Inventory", "P/Arek.md", (p) => p, () => null);

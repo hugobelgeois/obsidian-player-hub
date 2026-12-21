@@ -197,7 +197,7 @@ export class HubServer {
 
   private readonly playerRoutes: Record<string, Route<PlayerRequest>> = {
     "GET /api/page": async ({ res, url, device, me, fileUrl, resolveLink }) => {
-      const view = await this.pages.page(url.searchParams.get("path") ?? "", url.searchParams.get("tab"), me, fileUrl, resolveLink, device.token);
+      const view = await this.pages.page(url.searchParams.get("path") ?? "", url.searchParams.get("tab"), me, fileUrl, resolveLink, device.token, url.searchParams.get("template"));
       return this.json(res, 200, view);
     },
     // A checkbox, input or button used on the phone, replayed on the live render of the player's page.
@@ -214,7 +214,7 @@ export class HubServer {
         // and send it with this reply, rather than through a refresh round trip.
         if (note.stat.mtime !== before && body.path === me) {
           at = Date.now();
-          const view = await this.pages.page(me, typeof body.tab === "string" ? body.tab : null, me, fileUrl, resolveLink, device.token);
+          const view = await this.pages.page(me, typeof body.tab === "string" ? body.tab : null, me, fileUrl, resolveLink, device.token, String(body.template ?? ""));
           rendered = me;
           return this.json(res, 200, { view });
         }
@@ -230,7 +230,7 @@ export class HubServer {
     "POST /api/save": async ({ req, res, me }) => {
       const body = await this.body(req);
       try {
-        await this.pages.saveTab(String(body.path ?? ""), String(body.tab ?? ""), String(body.base ?? ""), String(body.text ?? ""), me);
+        await this.pages.saveTab(String(body.path ?? ""), String(body.tab ?? ""), String(body.base ?? ""), String(body.text ?? ""), me, String(body.template ?? ""));
         return this.json(res, 200, { ok: true });
       } catch (e) {
         if (e instanceof SaveConflict) return this.json(res, 409, { error: e.message });

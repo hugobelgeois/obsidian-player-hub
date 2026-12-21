@@ -1,12 +1,12 @@
 <script lang="ts" module>
-  import { roll, type RollResult } from "./dice";
+  import { roll, rollShown, type RollResult } from "./dice";
 
   type Listener = (r: RollResult) => void;
   const listeners = new Set<Listener>();
 
-  /** Rolls a formula and throws the dice on screen (see the tray in App.svelte). */
-  export function throwDice(formula: string): RollResult {
-    const r = roll(formula);
+  /** Rolls a formula and throws the dice on screen (see the tray in App.svelte). `faces`: the dice were already rolled (by an action), show these. */
+  export function throwDice(formula: string, faces?: number[]): RollResult {
+    const r = faces?.length ? rollShown(formula, faces) : roll(formula);
     for (const l of listeners) l(r);
     return r;
   }

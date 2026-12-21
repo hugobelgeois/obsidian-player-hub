@@ -5,7 +5,7 @@
  * old values; the session's modes become the values of the example parts' DM switches.
  */
 import { configScript, type ConfigValues } from "./kit/configScript";
-import { kitIds, kitScripts } from "./kit";
+import { kitIds, kitScripts, textHash, updateKitScripts } from "./kit";
 import { DROP, examplePart, itemDrags, KIT_GLOBAL_CSS, kitBlockParts, type ItemFrom } from "./kit/layouts";
 import { allElements, langList, newElement, newId, type ElementAction, type LayoutElement, type LayoutPart, type TabLayout } from "./layout/model";
 import { defaultSettings, LAYOUTS_VERSION, newPlayerTemplate, SCRIPT_KINDS, tabLayouts as layoutsOf, type HubSettings } from "./settings";
@@ -54,13 +54,7 @@ function bareCode(code: string): string {
 
 /** Hash of a part's code without its comments (to know a starter nobody changed). */
 export function codeHash(code: string): string {
-  const s = bareCode(code);
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16);
+  return textHash(bareCode(code));
 }
 
 /** A part of the versions where a part was one script. */
@@ -407,6 +401,7 @@ export function loadSettings(saved: unknown): HubSettings {
     autoStartServer: s.autoStartServer ?? d.autoStartServer,
     sessionTabOnStart: s.sessionTabOnStart ?? d.sessionTabOnStart,
     diceInText: s.diceInText ?? d.diceInText,
+    language: s.language ?? d.language,
     globalCss: s.globalCss ?? "",
     developer: s.developer ?? d.developer,
     templates: s.templates ?? [],
@@ -461,7 +456,10 @@ export function loadSettings(saved: unknown): HubSettings {
       for (const def of kit[kind])
         if (!offered.has(def.id) && !out.scripts[kind].some((x) => x.id === def.id || x.name === def.name)) out.scripts[kind].push(def);
     out.kitOffered = kitIds();
-    out.session = { activePlayers: s.session?.activePlayers ?? [], values: s.session?.values ?? {} };
+    // Kit scripts the DM never changed follow the kit.
+    updateKitScripts(out.scripts, s.kitCode);
+    // (Older versions also kept ticked "active players": the characters linked to a device are now.)
+    out.session = { values: s.session?.values ?? {} };
     return out;
   }
 
@@ -471,10 +469,7 @@ export function loadSettings(saved: unknown): HubSettings {
   if (config) config.code = oldConfig(s);
   const old = (s.session ?? {}) as NonNullable<Legacy["session"]>;
   const modes = old.modes ?? [];
-  out.session = {
-    activePlayers: old.activePlayers ?? [],
-    values: {},
-  };
+  out.session = { values: {} };
   // The switches of the example parts (Shops, Bank, Stashes); a module that was off stays off.
   out.session.values = {
     town: on.has("trade") && modes.includes("town"),

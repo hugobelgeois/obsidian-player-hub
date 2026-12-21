@@ -4,7 +4,7 @@
  * the purse and the buyback terms. Args: { block: { lang, note, source } }.
  */
 import { parseYaml } from "obsidian";
-import { catalog, itemSheetPath, openMerchants, rules } from "../lib/game";
+import { catalog, isMissing, itemSheetPath, loadLinks, openMerchants, rules } from "../lib/game";
 import { shopStates } from "../lib/shops";
 import { buyPrice, parseMerchant } from "../lib/trade";
 import { entryKey, entryName } from "../lib/items";
@@ -19,6 +19,7 @@ export async function run(args: { block?: { note: string; source: string } }) {
   const cat = await catalog();
   const state = shopStates()[path];
   const shown = state ? { ...m, stock: state.stock as never, purse: state.purse } : m;
+  await loadLinks(shown.stock);
   const terms = [`Buys back at ${Math.round(m.buyback * 100)}%`];
   if (m.tax) terms.push(`tax ${Math.round(m.tax * 100)}%`);
   if (m.buys.length) terms.push(`buys only: ${m.buys.join(", ")}`);
@@ -35,11 +36,11 @@ export async function run(args: { block?: { note: string; source: string } }) {
       let price: string;
       try {
         const p = buyPrice(r, shown, line, cat.lookup);
-        price = p === undefined ? "no price" : formatAmount(r, p);
+        price = isMissing(cat, line) ? "not found" : p === undefined ? "no price" : formatAmount(r, p);
       } catch (e) {
         price = (e as Error).message;
       }
-      return { qty: line.qty, name, link: sheet ? `[[${sheet}|${name}]]` : name, price };
+      return { key: entryKey(line), qty: line.qty, name, link: sheet ? `[[${sheet}|${name}]]` : name, price };
     }),
   };
 }

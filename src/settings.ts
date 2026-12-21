@@ -1,5 +1,5 @@
 import type { ScriptDef } from "./scripts/api";
-import { kitIds, kitScripts } from "./kit";
+import { kitHashes, kitIds, kitScripts } from "./kit";
 import { defaultTabLayout, KIT_GLOBAL_CSS, kitBlockElements } from "./kit/layouts";
 import { newId, type LayoutElement, type TabLayout } from "./layout/model";
 
@@ -12,8 +12,6 @@ export interface Device {
 }
 
 export interface SessionState {
-  /** Characters playing this session. */
-  activePlayers: string[];
   /** Values of the session switches (DM view → Session; the switches come from the tab layouts), by key. */
   values: Record<string, unknown>;
 }
@@ -108,6 +106,8 @@ export interface HubSettings {
   sessionTabOnStart: boolean;
   /** Phone: dice text in notes ("1d8+5") can be tapped to roll it. */
   diceInText: boolean;
+  /** Language of the phone app's page (`<html lang>`, e.g. "en", "fr"), so browsers don't offer a wrong translation. */
+  language: string;
   /** CSS added to every phone page (after the plugin's and the parts'). */
   globalCss: string;
   /** Shows the scripts and CSS fields (settings and layout editor); off, they are hidden but still run. */
@@ -116,6 +116,8 @@ export interface HubSettings {
   scripts: ScriptSettings;
   /** Ids of the kit's scripts already added once: a script the kit gains later is added to the settings once. */
   kitOffered: string[];
+  /** Fingerprints of the kit scripts of the version that saved this: a script still like it was never changed, and is updated. */
+  kitCode: Record<string, string>;
   /** Elements (with what is inside them) shared by several parts and tabs; layouts hold these same objects. */
   globalElements: LayoutElement[];
   /** Version of the saved layouts: older ones are brought up to date once (migrate.ts, upgradeLayouts). */
@@ -146,16 +148,18 @@ export function defaultSettings(): HubSettings {
     autoStartServer: false,
     sessionTabOnStart: false,
     diceInText: true,
+    language: "en",
     globalCss: KIT_GLOBAL_CSS,
     developer: false,
     templates: [],
     scripts: kitScripts(),
     kitOffered: kitIds(),
+    kitCode: kitHashes(),
     layoutsVersion: LAYOUTS_VERSION,
     globalElements: kitBlockElements(),
     state: {},
     vaultAccess: {},
     devices: {},
-    session: { activePlayers: [], values: {} },
+    session: { values: {} },
   };
 }

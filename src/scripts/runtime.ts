@@ -445,7 +445,10 @@ export class Scripts {
           md = text.slice(frontmatterEnd(text));
           source = f.path;
         }
-        return renderMarkdownToHtml(app, md, source, st?.fileUrl ?? NO_FILES, st?.resolveLink ?? NO_LINKS);
+        // What the blocks calculate depends on that note too.
+        const active = what.activeNote === undefined ? undefined : file(what.activeNote).path;
+        if (active) self.track("reads", active);
+        return renderMarkdownToHtml(app, md, source, st?.fileUrl ?? NO_FILES, st?.resolveLink ?? NO_LINKS, undefined, active);
       },
       icon: (name, size) => iconSvg(name, size),
       call: async (name, args, player) => (await self.call(name, args, player === undefined ? (self.current?.player ?? null) : player)).result,

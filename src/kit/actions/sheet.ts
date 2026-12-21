@@ -1,9 +1,10 @@
 /**
  * Action "sheet": keeps the character sheet fields computed from equipped items up to date
- * (equipment mappings of the "config" library). Runs by itself when a character note changes;
+ * (equipment mappings of the "config" library). Runs by itself when a character note, or the note of
+ * an item they have equipped, changes;
  * call it to update every character ({}), or to see what one would get: { preview: path }.
  */
-import { applySheet, preview } from "../lib/equip";
+import { applySheet, itemNoteChanged, preview } from "../lib/equip";
 import { isCharacter } from "../lib/game";
 
 export async function run(args: { preview?: string }) {
@@ -14,4 +15,5 @@ export async function run(args: { preview?: string }) {
 
 export async function onModify(path: string) {
   if (isCharacter(path)) await applySheet(path);
+  await itemNoteChanged(path);
 }

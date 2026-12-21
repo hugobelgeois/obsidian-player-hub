@@ -127,10 +127,9 @@ export class Hub extends Events {
     }
   }
 
-  /** A note was renamed: the active players, the notes picked for session switches and the device links follow (saved). */
+  /** A note was renamed: the notes picked for session switches and the device links follow (saved). */
   renameInSession(oldPath: string, newPath: string) {
     const s = this.settings.session;
-    s.activePlayers = s.activePlayers.map((p) => (p === oldPath ? newPath : p));
     for (const [k, val] of Object.entries(s.values)) if (Array.isArray(val)) s.values[k] = val.map((p) => (p === oldPath ? newPath : p));
     for (const d of Object.values(this.settings.devices)) if (d.characterPath === oldPath) d.characterPath = newPath;
     void this.save();
@@ -304,9 +303,9 @@ export class Hub extends Events {
     return !!ignore && noteName(path).toLowerCase().includes(ignore);
   }
 
-  /** The characters the DM marked as playing (those that are still character notes), by name. */
+  /** The characters playing: those linked to a device (and still character notes), by name. */
   activeCharacters(): CharacterRef[] {
-    return [...new Set(this.settings.session.activePlayers)]
+    return [...new Set(Object.values(this.settings.devices).flatMap((d) => (d.characterPath ? [d.characterPath] : [])))]
       .filter((p) => this.isCharacter(p) && this.app.vault.getAbstractFileByPath(p) instanceof TFile)
       .map((path) => ({ path, name: noteName(path) }))
       .sort((a, b) => a.name.localeCompare(b.name));

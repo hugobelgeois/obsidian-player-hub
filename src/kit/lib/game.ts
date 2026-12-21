@@ -6,9 +6,9 @@ import { parseYaml } from "obsidian";
 import { findAnySection, findBlocks, upsertBlock } from "../../vault/markdown";
 import { CATEGORY_TABS, EQUIPMENT, HEADINGS, OBJECT_FOLDER, RULES } from "./config";
 import { parseRuleset, type Ruleset } from "./ruleset";
-import { Catalog } from "./catalog";
+import { blockItems, Catalog, type LinkedItem } from "./catalog";
 import { parseContainerBlock, serializeContainerBlock, type BlockKind, type ContainerBlock } from "./blocks";
-import { characterCapacity, entryKey, type StackEntry } from "./items";
+import { characterCapacity, entryKey, linkedItem, linkName, normalizeKey, type ItemInfo, type StackEntry } from "./items";
 import { coinsValue } from "./money";
 
 // ---------- rules ----------
@@ -78,20 +78,67 @@ export async function catalog(): Promise<Catalog> {
   hub.watch(...files.map((f) => f.path));
   const key = [OBJECT_FOLDER, EQUIPMENT.itemBlock, JSON.stringify(RULES), ...files.map((f) => `${f.path}:${f.stat.mtime}`)].join("|");
   if (catalogCache?.key !== key) {
-    const c = new Catalog(hub.app);
+    const c = new Catalog(hub.app, linked);
     await c.rebuild(OBJECT_FOLDER, rules(), EQUIPMENT.itemBlock);
     catalogCache = { key, catalog: c };
   }
   return catalogCache.catalog;
 }
 
+/** What the "[[note#item]]" links read so far lead to, by catalog key. */
+const linked = new Map<string, LinkedItem>();
+/** The items written as data blocks in a note, by link name, with the text they were read from. */
+const noteItems = new Map<string, { text: string; rules: Ruleset; items: Map<string, ItemInfo> }>();
+
+/**
+ * Reads what these lines' "[[note#item]]" links lead to, in any note of the vault, so the catalog
+ * knows them. Containers and shops do it when they are read; call it for lines from elsewhere.
+ */
+export async function loadLinks(entries: { ref?: string }[]): Promise<void> {
+  for (const e of entries) {
+    const name = linkedItem(e.ref);
+    if (!name) continue;
+    const key = entryKey(e as StackEntry);
+    const path = hub.resolve(e.ref!);
+    if (!path || !path.endsWith(".md")) {
+      linked.delete(key);
+      continue;
+    }
+    const items = await itemsOf(path);
+    linked.set(key, { path, blocks: items.size > 0, info: items.get(normalizeKey(name)) });
+  }
+}
+
+async function itemsOf(path: string): Promise<Map<string, ItemInfo>> {
+  // Phones showing the item refresh when its note changes.
+  hub.watch(path);
+  const text = await hub.app.vault.cachedRead(hub.file(path));
+  const r = rules();
+  const hit = noteItems.get(path);
+  if (hit && hit.text === text && hit.rules === r) return hit.items;
+  const items = new Map<string, ItemInfo>();
+  if (EQUIPMENT.itemBlock)
+    for (const it of blockItems(text, hub.frontmatter(path), r, path, EQUIPMENT.itemBlock)) {
+      const k = normalizeKey(linkName(it.block!));
+      if (!items.has(k)) items.set(k, it);
+    }
+  noteItems.set(path, { text, rules: r, items });
+  return items;
+}
+
+/** The line links to an item that is not there: no such note, or no block of this name in it. */
+export function isMissing(cat: Catalog, e: { ref?: string }): boolean {
+  return !!linkedItem(e.ref) && !cat.lookup(entryKey(e as StackEntry)) && !itemNotePath(cat, e);
+}
+
 /** The item's own note (where its data lives). A catalog table row has none. */
 export function itemNotePath(cat: Catalog, e: { ref?: string; name?: string }): string | undefined {
   const key = entryKey(e as StackEntry);
-  const fromCatalog = cat.notePath(key);
-  if (fromCatalog) return fromCatalog;
+  const info = cat.lookup(key);
   // A table row: the link points at its catalog note, not at a note of its own.
-  if (cat.lookup(key)) return undefined;
+  if (info) return info.notePath;
+  // A note of items without this one: showing another of its items would be wrong.
+  if (cat.missing(key)) return undefined;
   return e.ref ? (hub.resolve(e.ref) ?? undefined) : undefined;
 }
 
@@ -141,11 +188,15 @@ export function parseBlock(kind: BlockKind, body: string): ContainerBlock {
 
 export async function readContainer(path: string, kind: BlockKind): Promise<ContainerBlock> {
   const text = await hub.read(path);
-  return parseBlock(kind, locate(text, kind)?.body ?? "");
+  const c = parseBlock(kind, locate(text, kind)?.body ?? "");
+  await loadLinks(c.items);
+  return c;
 }
 
 /** Atomically rewrites a container block (added under its title when missing). `fn` may throw to abort. */
 export async function writeContainer(path: string, kind: BlockKind, fn: (c: ContainerBlock) => ContainerBlock): Promise<ContainerBlock> {
+  // `fn` may look up its lines' items (capacity checks).
+  await readContainer(path, kind);
   let result: ContainerBlock | undefined;
   await hub.process(path, (text) => {
     const block = locate(text, kind);

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { kitHub } from "./kit";
+import { kitHub, linkDevices } from "./kit";
 
 /** The kit's inventory scripts, run as the plugin runs them (actions called for a player or the DM). */
 
@@ -89,7 +89,7 @@ describe("moves and permissions", () => {
     await expect(run("move", { from: inv(A), to: inv(D), index: 0, key: "potion", qty: 1 }, D)).rejects.toMatchObject({ status: 403 });
   });
   it("refuses giving to an inactive player", async () => {
-    k.settings.session.activePlayers = [A];
+    linkDevices(k.settings, [A]);
     await expect(run("move", { from: inv(A), to: inv(D), index: 0, key: "potion", qty: 1 }, A)).rejects.toMatchObject({ status: 403 });
   });
   it("detects stale indexes", async () => {
@@ -265,7 +265,7 @@ describe("code blocks as elements' data (@blocks)", () => {
     t.settings.vaultAccess = { "Lore/Deep": true };
     expect(t.hub.hasVisibleNote()).toBe(true);
     expect(t.hub.characters().map((c) => c.path)).toEqual(["Players/Arek.md", "Players/Dara.md"]);
-    t.settings.session.activePlayers = ["Players/Dara.md", "Players/Gone.md", "Lore/A.md", "Players/Arek.md"];
+    linkDevices(t.settings, ["Players/Dara.md", "Players/Gone.md", "Lore/A.md", "Players/Arek.md", "Players/Dara.md"]);
     expect(t.hub.activeCharacters().map((c) => c.path)).toEqual(["Players/Arek.md", "Players/Dara.md"]);
   });
 

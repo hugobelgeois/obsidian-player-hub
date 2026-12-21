@@ -3,7 +3,7 @@
  * inventory, equipment slots, and what the DM opened (bank, stashes, shops), ready to draw.
  */
 import { EQUIPMENT } from "./config";
-import { capacityOf, catalog, categoryTabs, hasMoney, hasSlots, itemSheetPath, open, openMerchants, openStashes, readContainer, rules, stashAllows } from "./game";
+import { capacityOf, catalog, categoryTabs, hasMoney, hasSlots, isMissing, itemSheetPath, open, openMerchants, openStashes, readContainer, rules, stashAllows } from "./game";
 import { lines, typeResolver } from "./equip";
 import { haggled, shop } from "./shops";
 import { categoryTab, OTHER_TAB } from "./categories";
@@ -44,6 +44,8 @@ export interface ItemView {
   icon?: string;
   /** Value shown at the end of the line, from the equipment type's summary formula. */
   summary?: string;
+  /** Its link leads to no item (its note or its block is gone, or was renamed). */
+  missing: boolean;
   /** Inventory tab it is listed under. */
   tab: string;
 }
@@ -126,6 +128,7 @@ export function itemView(cat: Catalog, e: StackEntry, index: number, typeOf?: (e
     unitCap: unitCapacity(r, e, info),
     value: info?.price !== undefined && hasMoney() ? formatAmount(r, info.price) : undefined,
     hasNote: !!itemSheetPath(cat, e),
+    missing: isMissing(cat, e),
     ref: e.ref,
     details,
   };
@@ -164,6 +167,7 @@ export async function decorate(views: ItemView[], entries: StackEntry[], me: str
   const ls = await lines(entries, me);
   views.forEach((v, i) => {
     const l = ls[i];
+    if (v.missing) v.summary = "Not found";
     if (!l) return;
     if (l.type?.icon) v.icon = hub.icon(l.type.icon, 16) ?? undefined;
     if (l.summary) v.summary = l.summary;

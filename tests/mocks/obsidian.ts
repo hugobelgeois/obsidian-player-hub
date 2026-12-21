@@ -110,6 +110,7 @@ export function mockApp(files: Record<string, string>) {
 // Unused by the tested code paths.
 export class Plugin {}
 export class Modal {}
+export class FuzzySuggestModal {}
 export class ItemView {}
 export class PluginSettingTab {}
 export class Setting {}

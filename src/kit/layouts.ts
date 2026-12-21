@@ -251,6 +251,17 @@ function placesPart(): LayoutPart {
 
 // ---------- code blocks in notes ----------
 
+/** In a note only: the button adding a note's items to the block ("items-import"). */
+const importButton = (id: string): Partial<LayoutElement> => ({ label: "Import items…", when: "block", actions: tapAction(`${id}-import`, "items-import", "{ block }") });
+
+/** In a note only: a line's ✕ ("item-remove"). `at`: its position, an expression. */
+const removeButton = (id: string, at: string): Partial<LayoutElement> => ({
+  label: "✕",
+  style: "ghost compact",
+  when: "block",
+  actions: tapAction(`${id}-remove`, "item-remove", `{ block, index: ${at}, key: item.key }`),
+});
+
 /** An action run by a tap (args: an expression). */
 const tapAction = (id: string, action: string, args?: string): ElementAction[] => [{ id, trigger: "tap", effect: "action", action, ...(args ? { args } : {}) }];
 
@@ -275,6 +286,7 @@ function containerBlockPart(): OldGlobalPart {
         el("text", { label: "{capText}", style: "muted{full ? ' accent' : ''}", when: "max !== null" }),
         el("bar", { path: "used", max: "max", when: "max !== null" }),
         el("text", { label: "Access: {access}", style: "muted small", when: "access" }),
+        el("button", importButton("inventory-block")),
       ]),
       el(
         "list",
@@ -294,10 +306,11 @@ function containerBlockPart(): OldGlobalPart {
             el("row", { style: "ph-name" }, [el("icon", { path: "item.icon", style: "ph-type-icon" }), el("text", { label: "{item.link}" })]),
             el("text", { label: "Equipped", style: "tag", when: "item.equipped" }),
             el("text", { label: "{item.rarity}", style: "tag", when: "item.rarity" }),
-            el("text", { label: "Not in catalog", style: "tag", when: "!item.known" }),
+            el("text", { label: "Not in catalog", style: "tag", when: "!item.known && !item.missing" }),
             el("text", { label: "{item.summary}", style: "ph-summary", when: "item.summary" }),
             el("text", { label: "{item.value}", style: "ph-price", when: "money && item.value" }),
             el("text", { label: "{item.cap} {unit}", style: "muted small ph-line-cap{item.free ? ' ph-struck' : ''}", when: "item.cap !== null" }),
+            el("button", removeButton("inventory-block", "item.index")),
           ]),
         ],
       ),
@@ -324,6 +337,7 @@ function merchantBlockPart(): OldGlobalPart {
         el("row", {}, [
           el("button", { label: "{open ? 'Close shop' : 'Open shop'}", actions: tapAction("merchant-block-open", "shop-open", "{ note: block.note, open: !open }") }),
           el("button", { label: "Restock", when: "stocked", actions: tapAction("merchant-block-restock", "restock", "{ note: block.note }") }),
+          el("button", importButton("merchant-block")),
           el("text", { label: "Purse: {purse}", style: "end muted", when: "purse !== null" }),
         ]),
       ]),
@@ -332,6 +346,7 @@ function merchantBlockPart(): OldGlobalPart {
           el("text", { label: "{item.qty}×", style: "ph-qty" }),
           el("row", { style: "ph-name" }, [el("text", { label: "{item.link}" })]),
           el("text", { label: "{item.price}", style: "ph-price" }),
+          el("button", removeButton("merchant-block", "index")),
         ]),
       ]),
       el("text", { label: "{terms}", style: "muted small" }),

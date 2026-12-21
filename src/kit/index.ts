@@ -22,12 +22,15 @@ import LOOT from "./lib/loot.ts?script";
 import GAME from "./lib/game.ts?script";
 import EQUIP from "./lib/equip.ts?script";
 import SHOPS from "./lib/shops.ts?script";
+import BLOCK_LINES from "./lib/block-lines.ts?script";
 import VIEWS from "./lib/views.ts?script";
 import ACCESS from "./lib/access.ts?script";
 import UI from "./lib/ui.ts?script";
 
 import A_INVENTORY from "./actions/inventory.ts?script";
 import A_ITEM_NOTE from "./actions/item-note.ts?script";
+import A_ITEMS_IMPORT from "./actions/items-import.ts?script";
+import A_ITEM_REMOVE from "./actions/item-remove.ts?script";
 import A_LINK from "./actions/link.ts?script";
 import A_MOVE from "./actions/move.ts?script";
 import A_PAY from "./actions/pay.ts?script";
@@ -59,6 +62,7 @@ export const LIB_STARTERS: Starter[] = [
   s("access", "access", "What a player may change, and helpers the actions share.", ACCESS),
   s("equip", "equip", "Equipment types of items, line values, and character sheet fields from equipped items.", EQUIP),
   s("shops", "shops", "Merchants' stock and purse during the session, haggle results.", SHOPS),
+  s("block-lines", "block-lines", "Changing the item lines of an inventory, bank, stash or merchant block of a note.", BLOCK_LINES),
   s("ui", "ui", "Running an action as the DM from Obsidian, with its message as a notice.", UI),
   s("ruleset", "ruleset", "Checks the rules of the config and fills in their defaults.", RULESET),
   s("expr", "expr", "Dice and arithmetic expressions (\"2d6 + 3\", stats as variables).", EXPR),
@@ -93,6 +97,8 @@ export const ACTION_STARTERS: Starter[] = [
   s("loot-view", "loot-view", "What the loot table block part shows in notes.", A_LOOT_VIEW),
   s("shop-open", "shop-open", "The DM opens or closes a merchant (the merchant block's button).", A_SHOP_OPEN),
   s("loot-roll", "loot-roll", "The DM rolls a loot table for the active players, then distributes (the loot block's button).", A_LOOT_ROLL),
+  s("items-import", "items-import", "The DM adds a note's items (its named statblocks) to an inventory, bank, stash or merchant block (the block's button).", A_ITEMS_IMPORT),
+  s("item-remove", "item-remove", "The DM removes a line of an inventory, bank, stash or merchant block (the line's ✕).", A_ITEM_REMOVE),
   s("place-view", "place-view", "A bank, stash or merchant block as the player's open place (read through by elements of the Bank, stashes and shops part).", A_PLACE_VIEW),
 ];
 
@@ -109,4 +115,65 @@ export function kitIds(): string[] {
 /** The kit as settings: every script, as on a new install. */
 export function kitScripts(): { libs: ScriptDef[]; actions: ScriptDef[]; blocks: ScriptDef[] } {
   return { libs: LIB_STARTERS.map(toDef), actions: ACTION_STARTERS.map(toDef), blocks: BLOCK_STARTERS.map(toDef) };
+}
+
+/** A short fingerprint of a script's text. */
+export function textHash(text: string): string {
+  const s = text.replace(/\r/g, "");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16);
+}
+
+/** The kit's scripts by kind and id: a library and an action may have the same id (equip, sheet). The config is left out: it is the DM's. */
+function shipped(): Map<string, string> {
+  const of = (kind: string, list: Starter[]) => list.filter((s) => s.id !== "config").map((s): [string, string] => [`${kind}/${s.id}`, s.code]);
+  return new Map([...of("libs", LIB_STARTERS), ...of("actions", ACTION_STARTERS)]);
+}
+
+/** The fingerprint of each kit script as shipped now, by "kind/id". */
+export function kitHashes(): Record<string, string> {
+  return Object.fromEntries([...shipped()].map(([key, code]) => [key, textHash(code)]));
+}
+
+/** Kit scripts replaced since, in settings saved before `kitCode`: their fingerprints as shipped then. */
+const SHIPPED_BEFORE: Record<string, string[]> = { "actions/item-note": ["d215b3ad"] };
+
+/**
+ * Brings the saved kit scripts the DM never changed to this version (in place). `saved`: the
+ * fingerprints of the kit they were saved with (settings `kitCode`). Changed ones stay as they are,
+ * and so do those needing a library that was changed or deleted: it may lack what they use.
+ */
+export function updateKitScripts(scripts: { libs: ScriptDef[]; actions: ScriptDef[] }, saved: Record<string, string> = {}): void {
+  const kit = shipped();
+  /** The kit's code for a script nobody changed (undefined: changed, or not of the kit). */
+  const kitCode = (kind: "libs" | "actions", d: ScriptDef): string | undefined => {
+    const key = `${kind}/${d.origin}`;
+    const code = kit.get(key);
+    if (code === undefined || d.file) return undefined;
+    const h = textHash(d.code);
+    return h === textHash(code) || h === saved[key] || SHIPPED_BEFORE[key]?.includes(h) ? code : undefined;
+  };
+  const libOk = new Map<string, boolean>(["config", "obsidian", "markdown", "yaml"].map((n) => [n, true]));
+  const needsOk = (code: string): boolean => [...code.matchAll(/require\("([^"]+)"\)/g)].every((m) => isOk(m[1]));
+  const isOk = (name: string): boolean => {
+    const known = libOk.get(name);
+    if (known !== undefined) return known;
+    libOk.set(name, true);
+    const d = scripts.libs.find((x) => x.name === name);
+    const code = d && kitCode("libs", d);
+    const ok = code !== undefined && needsOk(code);
+    libOk.set(name, ok);
+    return ok;
+  };
+  const updates: [ScriptDef, string][] = [];
+  for (const kind of ["libs", "actions"] as const)
+    for (const d of scripts[kind]) {
+      const code = kitCode(kind, d);
+      if (code !== undefined && code !== d.code && needsOk(code)) updates.push([d, code]);
+    }
+  for (const [d, code] of updates) d.code = code;
 }

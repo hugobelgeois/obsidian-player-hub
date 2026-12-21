@@ -66,7 +66,7 @@ export interface HubApi {
   app: App;
   /** Characters: the notes of the player page. */
   players(): CharacterRef[];
-  /** Characters the DM marked active this session. */
+  /** Characters playing: those linked to a device in the DM view. */
   active(): CharacterRef[];
   /** A note's name (its file name). */
   name(path: string): string;
@@ -98,8 +98,12 @@ export interface HubApi {
   /** Notes holding a code block of this language. */
   notesWith(lang: string): string[];
 
-  /** HTML for the phones: a note (or `markdown` written as if in `sourcePath`) rendered by Obsidian. */
-  render(what: { path?: string; markdown?: string; sourcePath?: string }): Promise<{ html: string; css: string }>;
+  /**
+   * HTML for the phones: a note (or `markdown` written as if in `sourcePath`) rendered by Obsidian.
+   * `activeNote`: the note the scripts of its blocks (statblock layouts) take as the open one, e.g. a
+   * character, for its stats (default: the note rendered).
+   */
+  render(what: { path?: string; markdown?: string; sourcePath?: string; activeNote?: string }): Promise<{ html: string; css: string }>;
   /** An Obsidian (Lucide) icon as SVG markup. */
   icon(name: string, size?: number): string | null;
 

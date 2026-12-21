@@ -376,11 +376,13 @@ export class HubServer {
 
   // ---------- helpers ----------
 
-  /** The page phones load (the app's code inlined), built once per theme. */
-  private shellCache: { theme: string; html: string } | null = null;
+  /** The page phones load (the app's code inlined), built once per theme and language. */
+  private shellCache: { key: string; html: string } | null = null;
   private sendShell(res: http.ServerResponse) {
     const theme = themeClass();
-    if (this.shellCache?.theme !== theme) this.shellCache = { theme, html: shellHtml(theme) };
+    const lang = langTag(this.hub.settings.language);
+    const key = `${theme}|${lang}`;
+    if (this.shellCache?.key !== key) this.shellCache = { key, html: shellHtml(theme, lang) };
     this.send(res, 200, this.shellCache.html, "text/html; charset=utf-8");
   }
 
@@ -426,10 +428,16 @@ export class HubServer {
   }
 }
 
+/** A language setting as an `<html lang>` value ("en" when it isn't a language tag). */
+export function langTag(lang: string | undefined): string {
+  const t = (lang ?? "").trim();
+  return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(t) ? t : "en";
+}
+
 /** The page phones load: the app's CSS and code inlined. */
-function shellHtml(theme: string): string {
+function shellHtml(theme: string, lang: string): string {
   return `<!doctype html>
-<html lang="en"><head>
+<html lang="${lang}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1e1e1e">

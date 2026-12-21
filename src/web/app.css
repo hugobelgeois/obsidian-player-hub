@@ -62,6 +62,10 @@ body.player-hub-web {
   background: transparent;
   border-color: transparent;
 }
+.ph-btn.compact {
+  min-height: 0;
+  padding: 2px 8px;
+}
 .ph-btn:disabled {
   opacity: 0.5;
 }

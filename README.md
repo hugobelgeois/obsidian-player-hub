@@ -23,7 +23,7 @@ The plugin knows no game system. It is a skeleton: you choose which notes become
 2. In **Phone pages**, open the **Character** page and choose the folder of your character notes.
 3. Open the DM view: the people icon in the ribbon, or the command **Player Hub: Open DM session**. Start the server.
 4. Players scan the QR code with their phone (same Wi-Fi), then type a name.
-5. In the DM view, under **Devices**, link each phone to its character note.
+5. In the DM view, under **Devices**, link each phone to its character note. The characters linked to a phone are the active players (scripts read them with `hub.active()`, e.g. to give items to another player or roll loot for everyone).
 
 Phone can't connect? Windows Firewall must allow Obsidian on this network: set the Wi-Fi to *Private*, and allow Obsidian when Windows asks.
 
@@ -213,6 +213,7 @@ In **Text**, **Label**, **Title** and **Style**, anything between braces is an e
 | `end` | Pushed to the right of a row. |
 | `wide` | Takes the free space of a row. |
 | `tag` | A pill. |
+| `ghost`, `compact` | On a button: no frame; small. |
 
 Any other word is a class for the part's CSS: write `ph-slot` in the Style and `.ph-slot { … }` in the part's CSS.
 
@@ -381,9 +382,22 @@ The kit's code blocks are drawn this way, by three global elements you can chang
 
 | Global element | Blocks | Read through | What it shows |
 | --- | --- | --- | --- |
-| Inventory, bank and stash block | `inventory`, `bank`, `stash` | `container-view` | Purse, capacity bar, items by category tab with their type, value and capacity (struck when equipped and free), "Not in catalog". |
-| Merchant block | `merchant` | `merchant-view` | Open or closed, **Open shop** / **Close shop** (`shop-open`), **Restock** once rolled (`restock`), stock and prices, buyback terms. |
+| Inventory, bank and stash block | `inventory`, `bank`, `stash` | `container-view` | Purse, capacity bar, items by category tab with their type, value and capacity (struck when equipped and free), "Not in catalog". **Import items…** (`items-import`) and a **✕** on each line (`item-remove`). |
+| Merchant block | `merchant` | `merchant-view` | Open or closed, **Open shop** / **Close shop** (`shop-open`), **Restock** once rolled (`restock`), stock and prices, buyback terms. **Import items…** and **✕** as above. |
 | Loot table block | `loot` | `loot-view` | Each entry's chance, quantity and threshold, **Roll for active players** (`loot-roll` opens the window to edit and distribute). |
+
+### Items written in your notes
+
+An item can be a statblock in **any note**; a note can hold several. A line of an inventory, bank, stash or merchant block links to it by name: `{ ref: "[[path/to/note#Item name]]", qty: 1 }`. Its category, size, price and values come from that statblock. Without a `category` (or a `type`), its category is the title it is under in the note: a statblock under `## Invocations` is an "Invocations" item (a title that is only the item's own name is skipped for the one above). A category goes in the inventory tab that lists it, else in the tab of the same name. When the note has no statblock of that name (renamed, moved…), the line says "Not found". Only the config's object folder is searched for items written by name alone (`{ name: Beer }`).
+
+In Obsidian, on the drawn block:
+
+- **Import items…** asks for a note, then adds a line for each of its named statblocks. Items the block already has are left alone, so you can import the same note again after adding to it. A character's own sheet is not imported.
+- **✕** removes a line (the whole line, whatever its quantity). The item's statblock stays in its note.
+
+On a merchant whose shop is open, both also change the stock being sold. These buttons are for the DM: they are not shown on phones.
+
+Nothing calculated is written in an item's statblock. The value on its line (the type's `summary` formula in the config) is worked out each time it is shown, with the stats of the player looking at it: `+Force(Monk) DMG` follows the player's Force. The item's page (tapped on the phone) is drawn as if the player's note were open, so a Fantasy Statblocks layout that calculates with the open note's stats (`app.workspace.getActiveFile()`) shows that player's values too. The sheet fields calculated from equipped items are updated when the character's note, or the note of an equipped item, changes. In a stash or merchant block in Obsidian there is no player, so stats count for nothing there.
 
 ## Example: a character sheet tab
 
@@ -406,7 +420,7 @@ Any `[[link]]` on the phone can be tapped: in a tab's text, a piece of it, a tab
 2. Otherwise, a note the player may see (Vault browser) opens in the vault browser.
 3. Otherwise, the phone says there is nothing to show.
 
-The kit's `link` action opens items of the catalog as their sheet, like an item of the bag: `[[Object/Equipment/Dara#Dague]]`, or `[[Object/Equipment/Dara/Dague]]` (the item *Dague* in the note *Dara*, when no note has that path). Quotes around the link are ignored: `[["Object/Equipment/Dara/Dague"]]`. Scripts the kit gains in a new version are added to your settings once when the plugin loads; delete one and it stays deleted.
+The kit's `link` action opens items of the catalog as their sheet, like an item of the bag: `[[Object/Equipment/Dara#Dague]]`, or `[[Object/Equipment/Dara/Dague]]` (the item *Dague* in the note *Dara*, when no note has that path). An item of a note outside the object folder opens only for a player who has it, or sees it in an open stash or shop. Quotes around the link are ignored: `[["Object/Equipment/Dara/Dague"]]`. Scripts the kit gains in a new version are added to your settings once when the plugin loads; delete one and it stays deleted. Kit scripts you never changed are updated with the plugin; those you changed (and those using a library you changed) stay as they are, as does the `config`.
 
 In Text and Field elements and table cells, a link is shown by its alias (`[[Note|alias]]`), else by the last name of its path. Links that lead to no note are drawn with a dotted underline.
 
@@ -416,7 +430,7 @@ In Text and Field elements and table cells, a link is shown by its alias (`[[Not
 - **General**
   - **Notes**: ignored note names, and the log note that scripts write to.
   - **Vault browser**: which folders and notes players can read from the ☰ button. Links to notes allowed here open there (see [Links on the phone](#links-on-the-phone)).
-  - **Phone**: dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once. It starts with the look of the inventory examples' item lines (`.ph-itembtn`, `.ph-qty`, `.ph-name`, `.ph-type-icon`, `.ph-summary`, `.ph-price`), shared by the Bag, Bank-stashes-shops and Equipment parts: keep those rules if you use them. A part changes them with a more precise selector (the Equipment's `.ph-slot .ph-summary`).
+  - **Phone**: **Application language**, the language the phone page says it is in (`<html lang>`), so the phone's browser doesn't offer a wrong translation; pick the language of your notes (phones pick it up when they reload). Dice written in notes (`1d8+2`) can be tapped to roll them. **Global CSS** (Developer mode): CSS added to every phone page, after the plugin's and the parts', so it wins over them. Phones pick it up at once. It starts with the look of the inventory examples' item lines (`.ph-itembtn`, `.ph-qty`, `.ph-name`, `.ph-type-icon`, `.ph-summary`, `.ph-price`), shared by the Bag, Bank-stashes-shops and Equipment parts: keep those rules if you use them. A part changes them with a more precise selector (the Equipment's `.ph-slot .ph-summary`).
   - **Server**: its port, starting it with Obsidian, forgetting all devices.
 - **Global elements**: elements shared by parts and tabs, and those drawing code blocks in notes (see [Global elements](#global-elements)).
 - **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).

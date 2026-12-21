@@ -22,7 +22,8 @@ export interface ContainerBlock extends Container {
 
 const KNOWN = new Set(["purse", "items", "capacity", "access", "name"]);
 
-function toEntry(raw: unknown): StackEntry | null {
+/** An item line of a container block (null: not one). */
+export function toEntry(raw: unknown): StackEntry | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === "string") return { name: raw, qty: 1 };
   if (typeof raw !== "object") return null;
@@ -94,7 +95,7 @@ function flow(v: unknown): string {
 }
 
 /** Orders item keys so lines read naturally: ref/name, qty, equipped, then the rest. */
-function orderEntry(e: StackEntry): Record<string, unknown> {
+export function orderEntry(e: StackEntry): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (e.ref) out.ref = e.ref;
   if (e.name) out.name = e.name;

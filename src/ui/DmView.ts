@@ -9,7 +9,7 @@ import { actionMessage } from "../web/layout/render";
 export const DM_VIEW = "player-hub-dm";
 
 /** The parts of the view, drawn again on their own when what they show changes. */
-type Section = "bar" | "server" | "devices" | "players" | "switches" | "log";
+type Section = "bar" | "server" | "devices" | "switches" | "log";
 
 export class DmView extends ItemView {
   private redrawTimer: number | null = null;
@@ -54,9 +54,9 @@ export class DmView extends ItemView {
     on("server", ["server"]);
     on("devices", ["bar", "devices"]);
     on("log", ["log"]);
-    this.registerEvent(this.app.vault.on("create", () => this.schedule(["devices", "players", "switches"])));
-    this.registerEvent(this.app.vault.on("delete", () => this.schedule(["devices", "players", "switches"])));
-    this.registerEvent(this.app.vault.on("rename", () => this.schedule(["devices", "players", "switches"])));
+    this.registerEvent(this.app.vault.on("create", () => this.schedule(["devices", "switches"])));
+    this.registerEvent(this.app.vault.on("delete", () => this.schedule(["devices", "switches"])));
+    this.registerEvent(this.app.vault.on("rename", () => this.schedule(["devices", "switches"])));
     this.draw();
   }
 
@@ -87,7 +87,7 @@ export class DmView extends ItemView {
     el.addClass("player-hub-dm");
     this.sections.clear();
     this.sections.set("bar", el.createDiv({ cls: "player-hub-dm-tabs" }));
-    const order: Section[] = this.tab === "connection" ? ["server", "devices", "players"] : ["switches", "log"];
+    const order: Section[] = this.tab === "connection" ? ["server", "devices"] : ["switches", "log"];
     for (const x of order) this.sections.set(x, el.createDiv({ cls: "player-hub-section" }));
     for (const x of this.sections.keys()) this.drawSection(x);
   }
@@ -100,7 +100,6 @@ export class DmView extends ItemView {
     if (x === "bar") this.drawBar(el);
     else if (x === "server") this.drawServer(el);
     else if (x === "devices") this.drawDevices(el);
-    else if (x === "players") this.drawPlayers(el);
     else if (x === "switches") this.drawSwitches(el);
     else this.drawLog(el);
   }
@@ -171,30 +170,9 @@ export class DmView extends ItemView {
     }
   }
 
-  private drawPlayers(el: HTMLElement) {
-    el.createEl("h4", { text: "Players" });
-    const chars = this.hub.characters();
-    if (!this.hub.playerTemplate()?.folder) el.createDiv({ cls: "player-hub-muted", text: "Choose the player page's folder in the plugin settings (Phone pages)." });
-    if (!chars.length) {
-      el.createDiv({ cls: "player-hub-muted", text: "No character notes found." });
-      return;
-    }
-    const s = this.hub.settings.session;
-    for (const c of chars) {
-      new Setting(el)
-        .setName(c.name)
-        .addExtraButton((b) => b.setIcon("file-text").setTooltip("Open note").onClick(() => void this.app.workspace.openLinkText(c.path, "", false)))
-        .addToggle((t) =>
-          t.setValue(s.activePlayers.includes(c.path)).onChange(async (v) => {
-            s.activePlayers = v ? [...s.activePlayers, c.path] : s.activePlayers.filter((p) => p !== c.path);
-            await this.save();
-          }),
-        );
-    }
-  }
-
   private drawDevices(el: HTMLElement) {
     el.createEl("h4", { text: "Devices" });
+    if (!this.hub.playerTemplate()?.folder) el.createDiv({ cls: "player-hub-muted", text: "Choose the player page's folder in the plugin settings (Phone pages)." });
     const devices = Object.values(this.hub.settings.devices).sort((a, b) => Number(!!a.characterPath) - Number(!!b.characterPath) || b.lastSeen - a.lastSeen);
     if (!devices.length) {
       el.createDiv({ cls: "player-hub-muted", text: "No phone has connected yet." });
@@ -210,7 +188,6 @@ export class DmView extends ItemView {
         if (d.characterPath && !chars.some((c) => c.path === d.characterPath)) dd.addOption(d.characterPath, noteName(d.characterPath));
         dd.setValue(d.characterPath ?? "").onChange(async (v) => {
           d.characterPath = v || null;
-          if (v && !this.hub.settings.session.activePlayers.includes(v)) this.hub.settings.session.activePlayers.push(v);
           // ("session" tells every phone, this one too, to reload its menu and page)
           await this.save();
         });

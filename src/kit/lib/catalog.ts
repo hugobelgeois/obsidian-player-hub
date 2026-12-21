@@ -1,6 +1,6 @@
-import { TFile, type App } from "obsidian";
+import type { App } from "obsidian";
 import { parseLooseYaml } from "../../vault/yaml";
-import { findBlocks, parseTables } from "../../vault/markdown";
+import { findBlocks, headings, normHeading, parseTables, type Heading } from "../../vault/markdown";
 import { blockKey, normalizeKey, type ItemInfo } from "./items";
 import { parseAmount } from "./money";
 import type { Ruleset } from "./ruleset";
@@ -130,41 +130,87 @@ export function itemFromBlock(data: Record<string, unknown>, frontmatter: Record
 
 const ITEM_FIELDS = ["price", "cost", "value", "rarity", "size", "category", "type", "weight", "capacity", "slots", "holds"];
 
-/** Index of every item under the object folder: rows of markdown tables + notes with item frontmatter. */
+/** The title an item block is under: the closest above it, or the one above that when it is the item's own name. */
+function titleAbove(all: Heading[], at: number, name: string): string | undefined {
+  let level = 7;
+  for (let i = all.length - 1; i >= 0; i--) {
+    const h = all[i];
+    if (h.start > at || h.level >= level) continue;
+    const text = stripLink(h.text);
+    if (text && normHeading(text) !== normHeading(name)) return text;
+    level = h.level;
+  }
+  return undefined;
+}
+
+/**
+ * The items written as named data blocks (`lang`, e.g. statblock) in a note's text. One without a
+ * category takes the title it is under.
+ */
+export function blockItems(text: string, fm: Record<string, unknown> | undefined, rules: Ruleset, path: string, lang: string): ItemInfo[] {
+  const out: ItemInfo[] = [];
+  const titles = headings(text);
+  for (const b of findBlocks(text, lang)) {
+    let data: unknown;
+    try {
+      data = parseLooseYaml(b.body);
+    } catch {
+      continue;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) continue;
+    const it = itemFromBlock(data as Record<string, unknown>, fm, rules, path);
+    if (!it) continue;
+    it.category ??= titleAbove(titles, b.start, it.name);
+    out.push(it);
+  }
+  return out;
+}
+
+/** What a "[[note#item]]" link leads to, in any note of the vault (see loadLinks in "game"). */
+export interface LinkedItem {
+  /** The note. */
+  path: string;
+  /** The note holds items written as data blocks. */
+  blocks: boolean;
+  /** The item (none: the note has no block of this name). */
+  info?: ItemInfo;
+}
+
+/**
+ * Index of every item under the object folder: rows of markdown tables + notes with item frontmatter.
+ * Items linked as "[[note#item]]" may be in any note: `linked` holds them, by key.
+ */
 export class Catalog {
   private items = new Map<string, ItemInfo>();
-  private notesByKey = new Map<string, string>();
 
-  constructor(private app: App) {}
+  constructor(
+    private app: App,
+    private linked: ReadonlyMap<string, LinkedItem> = new Map(),
+  ) {}
 
-
-  get size() {
-    return this.items.size;
-  }
-
-  /** An item by key. "note#name" (see blockKey) falls back to the name, then to the note. */
+  /** An item by key. "note#name" is only ever an item of that note: never one of another note with this name. */
   lookup = (key: string): ItemInfo | undefined => {
-    const k = this.resolve(key);
-    return k === undefined ? undefined : this.items.get(k);
+    const k = normalizeKey(key);
+    const link = this.linked.get(k);
+    if (link?.info) return link.info;
+    const hash = k.indexOf("#");
+    if (hash < 0) return this.items.get(k);
+    const base = k.slice(0, hash).split("/").pop()!;
+    const inNote = (it: ItemInfo | undefined) => {
+      const path = it?.notePath ?? it?.details["Catalog"] ?? "";
+      return link ? path === link.path : normalizeKey(path.split("/").pop()!.replace(/\.md$/i, "")) === base;
+    };
+    const item = this.items.get(`${base}#${k.slice(hash + 1)}`);
+    if (item && inNote(item)) return item;
+    // A heading of an item's own note ("[[Sword#History]]").
+    const own = this.items.get(base);
+    return own && !own.block && inNote(own) ? own : undefined;
   };
 
-  private resolve(key: string): string | undefined {
-    const k = normalizeKey(key);
-    if (this.items.has(k)) return k;
-    const hash = k.indexOf("#");
-    if (hash < 0) return undefined;
-    for (const alt of [k.slice(hash + 1), k.slice(0, hash)]) if (this.items.has(alt)) return alt;
-    return undefined;
-  }
-
-  all(): ItemInfo[] {
-    return [...new Set(this.items.values())].sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  /** Path of the note for an item name, if it has one (used to resolve links). */
-  notePath(key: string): string | undefined {
-    const k = this.resolve(key);
-    return k === undefined ? undefined : this.notesByKey.get(k);
+  /** A "note#name" key whose note holds items, but none of this name. */
+  missing(key: string): boolean {
+    const link = this.linked.get(normalizeKey(key));
+    return !!link && link.blocks && !this.lookup(key);
   }
 
   inFolder(path: string, folder: string): boolean {
@@ -175,17 +221,16 @@ export class Catalog {
   /** `itemBlock`: the language of item data blocks (e.g. statblock); a note can hold several. */
   async rebuild(folder: string, rules: Ruleset, itemBlock = ""): Promise<void> {
     const items = new Map<string, ItemInfo>();
-    const notes = new Map<string, string>();
     const files = this.app.vault.getMarkdownFiles().filter((f) => this.inFolder(f.path, folder));
     const fromNotes: ItemInfo[] = [];
     const aliases: [string, ItemInfo][] = [];
     for (const f of files) {
       const text = await this.app.vault.cachedRead(f);
       const rows = itemsFromTables(text, rules, f.path);
-      for (const it of rows) if (!items.has(it.key)) items.set(it.key, it);
+      for (const it of rows) for (const k of [it.key, blockKey(f.path, it.name)]) if (!items.has(k)) items.set(k, it);
       const fm = this.app.metadataCache.getFileCache(f)?.frontmatter as Record<string, unknown> | undefined;
       // Each named data block is an item. A note with a single one is also found by its file name.
-      const blocks = itemBlock ? this.blockItems(text, fm, rules, f.path, itemBlock) : [];
+      const blocks = itemBlock ? blockItems(text, fm, rules, f.path, itemBlock) : [];
       if (blocks.length) {
         fromNotes.push(...blocks);
         if (blocks.length === 1 && normalizeKey(f.basename) !== blocks[0].key) aliases.push([normalizeKey(f.basename), blocks[0]]);
@@ -207,37 +252,9 @@ export class Catalog {
       for (const k of keys) {
         claimed.add(k);
         items.set(k, it);
-        notes.set(k, it.notePath!);
       }
     }
-    for (const [k, it] of aliases) {
-      if (items.has(k)) continue;
-      items.set(k, it);
-      notes.set(k, it.notePath!);
-    }
+    for (const [k, it] of aliases) if (!items.has(k)) items.set(k, it);
     this.items = items;
-    this.notesByKey = notes;
-  }
-
-  private blockItems(text: string, fm: Record<string, unknown> | undefined, rules: Ruleset, path: string, lang: string): ItemInfo[] {
-    const out: ItemInfo[] = [];
-    for (const b of findBlocks(text, lang)) {
-      let data: unknown;
-      try {
-        data = parseLooseYaml(b.body);
-      } catch {
-        continue;
-      }
-      if (!data || typeof data !== "object" || Array.isArray(data)) continue;
-      const it = itemFromBlock(data as Record<string, unknown>, fm, rules, path);
-      if (it) out.push(it);
-    }
-    return out;
-  }
-
-  file(key: string): TFile | null {
-    const p = this.notePath(key);
-    const f = p ? this.app.vault.getAbstractFileByPath(p) : null;
-    return f instanceof TFile ? f : null;
   }
 }

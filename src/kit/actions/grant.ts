@@ -2,7 +2,7 @@
  * Action "grant": the DM gives loot to a character. Args: { path, drops: LootDrop[], source }.
  * Used by the loot block's "Distribute".
  */
-import { catalog, rules, writeContainer } from "../lib/game";
+import { catalog, loadLinks, rules, writeContainer } from "../lib/game";
 import { addItem, entryKey, entryName, type StackEntry } from "../lib/items";
 import { adjustPurse, formatAmount } from "../lib/money";
 import type { LootDrop } from "../lib/loot";
@@ -26,6 +26,7 @@ export async function run(args: { path?: string; drops?: LootDrop[]; source?: st
     return next;
   });
   const cat = await catalog();
+  await loadLinks(items);
   const parts = items.map((i) => `${i.qty} × ${entryName(i, cat.lookup(entryKey(i)))}`);
   if (coins) parts.push(formatAmount(r, coins));
   return done(player, `gave ${hub.name(args.path)} ${parts.join(", ") || "nothing"} (${args.source ?? "loot"})`);

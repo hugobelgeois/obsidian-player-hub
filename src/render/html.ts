@@ -37,6 +37,9 @@ export class StaleRender extends Error {}
  * its controls are numbered, so `interact()` can replay the phone's input on it: the scripts
  * of the rendered blocks (e.g. statblock layouts) then run as if used in Obsidian.
  * Without it, controls are disabled since nothing would handle them.
+ *
+ * `activeNote`: the note block scripts take as the open one (default: `sourcePath`), e.g. the
+ * character whose stats an item's statblock calculates with.
  */
 export function renderMarkdownToHtml(
   app: App,
@@ -45,9 +48,10 @@ export function renderMarkdownToHtml(
   fileUrl: (vaultPath: string) => string,
   resolveLink?: LinkResolver,
   liveKey?: string,
+  activeNote = sourcePath,
 ): Promise<RenderedHtml> {
   return serialized(() =>
-    asActiveFile(app, sourcePath, async () => {
+    asActiveFile(app, activeNote, async () => {
       const host = offscreenHost();
       const component = new Component();
       component.load();
@@ -173,7 +177,7 @@ export function themeClass(): "theme-dark" | "theme-light" {
 
 /**
  * Block scripts (e.g. statblock layouts) find "their" note with `app.workspace.getActiveFile()`.
- * While rendering for a phone, that must be the rendered note, not the one open in Obsidian.
+ * While rendering for a phone, that must be the rendered note (or the one asked for), not the one open in Obsidian.
  */
 async function asActiveFile<T>(app: App, path: string, fn: () => Promise<T>): Promise<T> {
   const file = app.vault.getAbstractFileByPath(path);

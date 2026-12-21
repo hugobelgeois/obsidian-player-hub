@@ -9,6 +9,7 @@ import { findBlocks } from "../src/vault/markdown";
 
 export interface KitOptions {
   config?: Partial<ConfigValues>;
+  /** Characters linked to a device (the active players). */
   active?: string[];
   values?: Record<string, unknown>;
   /** Changes to the settings before the hub starts. */
@@ -21,7 +22,7 @@ export function kitHub(files: Record<string, string>, o: KitOptions = {}) {
   // The characters are the player page's notes (no tabs: switches come only from what a test adds).
   settings.templates = [{ ...newPlayerTemplate("Players"), rules: [] }];
   settings.logPath = "log.md";
-  settings.session.activePlayers = o.active ?? [];
+  linkDevices(settings, o.active ?? []);
   settings.session.values = { ...(o.values ?? {}) };
   settings.scripts.libs.find((d) => d.id === "config")!.code = configScript(o.config);
   o.settings?.(settings);
@@ -34,4 +35,9 @@ export function kitHub(files: Record<string, string>, o: KitOptions = {}) {
   /** The YAML of a note's first block of this language. */
   const block = (path: string, lang: string) => parse(findBlocks(app.vault.files.get(path)!, lang)[0].body);
   return { app, hub, settings, scripts, run, lib, block };
+}
+
+/** Links one device to each of these characters (they become the active players); other devices are forgotten. */
+export function linkDevices(settings: HubSettings, paths: string[]) {
+  settings.devices = Object.fromEntries(paths.map((p, i) => [`t${i}`, { token: `t${i}`, name: `Phone ${i}`, characterPath: p, lastSeen: 0 }]));
 }

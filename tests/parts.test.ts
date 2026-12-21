@@ -613,6 +613,18 @@ describe("global elements drawing code blocks in notes", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(calls).toEqual([["shop-open", { note: M, open: true }]]);
 
+    // The DM's buttons: import, and each line's ✕.
+    const press = async (el: typeof m.el, label: string) => {
+      const b = el.find((e) => e.tag === "button" && e.textContent === label)!;
+      (b.handlers.click as unknown as (ev: unknown) => void)({ stopPropagation() {} });
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    calls.length = 0;
+    expect(inv.el.find((e) => e.textContent === "Import items…")).toBeDefined();
+    const m2 = await drawBlock("merchant-block", "merchant", M, MERCHANT, k, calls);
+    await press(m2.el, "✕");
+    expect(calls).toEqual([["item-remove", { block: { lang: "merchant", note: M, source: MERCHANT }, index: 0, key: "rope" }]]);
+
     const l = await drawBlock("loot-block", "loot", L, LOOT, k);
     expect(l.text).not.toContain("problem");
     expect(l.text).toContain("75%");

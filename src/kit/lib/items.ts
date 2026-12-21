@@ -51,14 +51,28 @@ export function normalizeKey(s: string): string {
   return s.trim().toLowerCase();
 }
 
+/** A link to one item of a note: "[[note#item]]". */
+const ITEM_LINK = /^!?\[\[([^\]|#]+)#([^\]|^]+)(?:\|[^\]]*)?\]\]$/;
+
+/** The item a link names in its note ("[[Weapons#Bow]]" -> "Bow"), "" when it names none. */
+export function linkedItem(ref: string | undefined): string {
+  return ITEM_LINK.exec(ref?.trim() ?? "")?.[2].trim() ?? "";
+}
+
+/** An item's name as a link can hold it: "Ring [rare]" -> "Ring rare". */
+export function linkName(name: string): string {
+  return name.replace(/[[\]|#^]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
 /**
- * The catalog key of a line. "[[Folder/Arek#Cape]]" -> "arek#cape": the item named Cape in the note
- * Arek (names can repeat across notes). Other links and names -> the item's name.
+ * The catalog key of a line. "[[Folder/Arek#Cape]]" -> "folder/arek#cape": the item named Cape in
+ * that note (names can repeat across notes, and notes across folders). Other links and names -> the
+ * item's name.
  */
 export function entryKey(e: StackEntry): string {
   if (e.ref) {
-    const m = /^!?\[\[([^\]|#]+)#([^\]|^]+)(?:\|[^\]]*)?\]\]$/.exec(e.ref.trim());
-    if (m && m[2].trim()) return blockKey(m[1], m[2]);
+    const m = ITEM_LINK.exec(e.ref.trim());
+    if (m && m[2].trim()) return normalizeKey(`${m[1].trim().replace(/\.md$/i, "")}#${m[2].trim()}`);
     return normalizeKey(linkTarget(e.ref));
   }
   return normalizeKey(e.name ?? "");
@@ -67,7 +81,7 @@ export function entryKey(e: StackEntry): string {
 /** Key of the item `name` in the note `note` (a path or a file name). */
 export function blockKey(note: string, name: string): string {
   const base = (note.split("/").pop() ?? note).replace(/\.md$/i, "");
-  return normalizeKey(`${base}#${name}`);
+  return normalizeKey(`${base}#${linkName(name)}`);
 }
 
 export function entryName(e: StackEntry, info?: ItemInfo): string {

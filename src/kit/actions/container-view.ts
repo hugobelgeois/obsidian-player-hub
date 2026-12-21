@@ -3,7 +3,7 @@
  * `inventory`, `bank` or `stash` code block): the purse, the capacity, the items with their type,
  * value and capacity, by category tab. Args: { block: { lang, note, source } } (the part's block).
  */
-import { capacityOf, catalog, categoryTabs, hasMoney, itemSheetPath, parseBlock, rules } from "../lib/game";
+import { capacityOf, catalog, categoryTabs, hasMoney, itemSheetPath, loadLinks, parseBlock, rules } from "../lib/game";
 import { containerView, decorate } from "../lib/views";
 import { OTHER_TAB } from "../lib/categories";
 import { entryKey, unitCapacity } from "../lib/items";
@@ -19,6 +19,7 @@ export async function run(args: BlockArgs) {
   const r = rules();
   const cat = await catalog();
   const c = parseBlock(b.lang as BlockKind, b.source);
+  await loadLinks(c.items);
   const v = containerView(cat, { kind: c.kind, path: b.note }, c);
   await decorate(v.items, c.items, b.note).catch(() => undefined);
   const max = capacityOf(c, cat);

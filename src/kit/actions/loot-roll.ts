@@ -5,7 +5,7 @@
  */
 import { Modal, parseYaml } from "obsidian";
 import type { CharacterRef } from "../../scripts/api";
-import { catalog, rules, stats } from "../lib/game";
+import { catalog, loadLinks, rules, stats } from "../lib/game";
 import { parseLootTable, rollLoot, type LootResult, type LootTable } from "../lib/loot";
 import { entryKey, entryName } from "../lib/items";
 import { formatAmount, parseAmount } from "../lib/money";
@@ -16,7 +16,7 @@ export async function run(args: { note?: string; source?: string; block?: { note
   const note = args.note ?? args.block?.note;
   const source = args.source ?? args.block?.source;
   if (!note || source === undefined) throw hub.error("Which loot table?");
-  if (!hub.active().length) throw hub.error("No active players. Tick them in the DM view.");
+  if (!hub.active().length) throw hub.error("No active players. Link a phone to a character in the DM view.");
   const t = parseLootTable(parseYaml(source) ?? {}, rules());
   new LootModal(t, note).open();
   return null;
@@ -40,7 +40,7 @@ class LootModal extends Modal {
     this.titleEl.setText(`Loot: ${hub.name(this.sourcePath)}`);
     const chars = hub.active();
     if (!chars.length) {
-      this.contentEl.setText("No active players. Tick them in the DM view.");
+      this.contentEl.setText("No active players. Link a phone to a character in the DM view.");
       return;
     }
     for (const c of chars) {
@@ -54,6 +54,7 @@ class LootModal extends Modal {
     const el = this.contentEl;
     const r = rules();
     const cat = await catalog();
+    await loadLinks(this.rows.flatMap((x) => x.result.drops.flatMap((d) => d.item ?? [])));
     el.empty();
     el.addClass("player-hub-loot");
     for (const row of this.rows) {

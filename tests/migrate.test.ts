@@ -9,6 +9,7 @@ import { Pages } from "../src/pages/registry";
 import { loadSettings, tapAction, upgradeCode, upgradeDrags, upgradePlaces, upgradePart, type OldPart } from "../src/migrate";
 import { newTemplate, type LayoutPart } from "../src/settings";
 import { defaultTabLayout, examplePart } from "../src/kit/layouts";
+import { textHash } from "../src/kit";
 import { layoutSwitches } from "../src/layout/switches";
 import { newElement, newPart } from "../src/layout/model";
 
@@ -156,6 +157,31 @@ describe("settings of the version with modules", () => {
     expect(once.scripts.actions.map((x) => x.name)).toContain("link");
     once.scripts.actions = once.scripts.actions.filter((x) => x.name !== "link");
     expect(loadSettings(JSON.parse(JSON.stringify(once))).scripts.actions.map((x) => x.name)).not.toContain("link");
+  });
+  it("updates the kit scripts nobody changed, not the changed ones nor what uses a changed library", () => {
+    const saved = JSON.parse(JSON.stringify(loadSettings(OLD([])))) as ReturnType<typeof loadSettings>;
+    const get = (s: typeof saved, name: string) => [...s.scripts.libs, ...s.scripts.actions].find((x) => x.name === name)!;
+    const now = Object.fromEntries(["money", "bank", "item-note", "haggle"].map((n) => [n, get(saved, n).code]));
+    // An older kit: its scripts as it shipped them.
+    for (const n of ["bank", "item-note"]) {
+      get(saved, n).code += "// older\n";
+      saved.kitCode[n === "bank" ? "libs/bank" : "actions/item-note"] = textHash(get(saved, n).code);
+    }
+    get(saved, "haggle").code += "// mine\n";
+    const config = (get(saved, "config").code += "// mine\n");
+    const copy = () => JSON.parse(JSON.stringify(saved)) as typeof saved;
+    const s = loadSettings(copy());
+    for (const n of ["bank", "item-note"]) expect(get(s, n).code, n).toBe(now[n]);
+    expect(get(s, "haggle").code).toContain("// mine");
+    expect(get(s, "config").code).toBe(config);
+    // A library and an action of the same id are told apart.
+    for (const n of ["equip", "sheet"]) expect(s.scripts.libs.find((x) => x.name === n)!.code).not.toBe(s.scripts.actions.find((x) => x.name === n)!.code);
+    // item-note reads through "game": the DM's own version may lack what the new one uses.
+    const other = copy();
+    get(other, "game").code += "// mine\n";
+    const s2 = loadSettings(other);
+    expect(get(s2, "item-note").code).toContain("// older");
+    expect(get(s2, "game").code).toContain("// mine");
   });
   it("settings of this version are kept as they are", () => {
     const once = loadSettings(OLD([]));

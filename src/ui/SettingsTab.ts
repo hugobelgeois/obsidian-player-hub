@@ -13,6 +13,29 @@ import { langsOf, type Scripts, type ScriptKind } from "../scripts/runtime";
 import type { ScriptDef } from "../scripts/api";
 import { ACTION_STARTERS, BLOCK_STARTERS, LIB_STARTERS, type Starter } from "../kit";
 
+/** Languages offered for the phone app (code, name in that language). */
+const LANGUAGES: [string, string][] = [
+  ["en", "English"],
+  ["fr", "Français"],
+  ["de", "Deutsch"],
+  ["es", "Español"],
+  ["it", "Italiano"],
+  ["pt", "Português"],
+  ["nl", "Nederlands"],
+  ["pl", "Polski"],
+  ["cs", "Čeština"],
+  ["sv", "Svenska"],
+  ["da", "Dansk"],
+  ["nb", "Norsk"],
+  ["fi", "Suomi"],
+  ["ru", "Русский"],
+  ["uk", "Українська"],
+  ["tr", "Türkçe"],
+  ["ja", "日本語"],
+  ["ko", "한국어"],
+  ["zh", "中文"],
+];
+
 /** Code of a new empty script, by kind. */
 const EMPTY_SCRIPT: Record<ScriptKind, string> = {
   libs: ['// A library: other scripts get what it exports with require("its name").', "exports.hello = (name) => \"Hello \" + name;", ""].join("\n"),
@@ -104,6 +127,17 @@ export class HubSettingsTab extends PluginSettingTab {
     this.drawVault(part("Vault browser", "What players can read from the ☰ button"));
 
     box = part("Phone", "How notes behave on the phone");
+    new Setting(box)
+      .setName("Application language")
+      .setDesc("The language the phone's page says it is in, so the phone's browser doesn't offer to translate it wrongly. Pick the language your notes are written in. Phones pick this up when they reload.")
+      .addDropdown((dd) => {
+        for (const [code, name] of LANGUAGES) dd.addOption(code, name);
+        if (!LANGUAGES.some(([code]) => code === s.language)) dd.addOption(s.language, s.language);
+        dd.setValue(s.language).onChange(async (v) => {
+          s.language = v;
+          await this.hub.saveSettings();
+        });
+      });
     new Setting(box)
       .setName("Tap dice in text")
       .setDesc('Dice written in notes ("1d8+5") can be tapped to roll them. Phones pick this up when they reload.')

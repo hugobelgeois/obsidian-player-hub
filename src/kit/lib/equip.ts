@@ -4,8 +4,8 @@
  */
 import { parseLooseYaml } from "../../vault/yaml";
 import { findBlocks, normHeading, replaceBlockBody, type FencedBlock } from "../../vault/markdown";
-import { EQUIPMENT } from "./config";
-import { catalog, itemNotePath, readContainer, rules, stats } from "./game";
+import { EQUIPMENT, OBJECT_FOLDER } from "./config";
+import { catalog, inFolder, itemNotePath, loadLinks, readContainer, rules, stats } from "./game";
 import { entryKey, entryName, normalizeKey, type StackEntry } from "./items";
 import { typeFor, type EquipType } from "./equipment";
 import { evaluateFormula, FormulaError, toText, type FormulaEnv, type FormulaItem } from "./formula";
@@ -14,8 +14,8 @@ import { statModifier } from "./ruleset";
 
 const ENTRY_KEYS = new Set(["ref", "name", "qty", "equipped", "slot"]);
 
-/** Item note data, per note (and block) with its modification time. */
-const cache = new Map<string, { mtime: number; data: Record<string, unknown> }>();
+/** Item note data, per note (and block) with the text it was read from. */
+const cache = new Map<string, { text: string; data: Record<string, unknown> }>();
 
 /** The item data block of a note: the one with this name, else the first. */
 export function itemBlock(text: string, name?: string): { block: FencedBlock; data: Record<string, unknown> } | null {
@@ -38,26 +38,28 @@ export function itemBlock(text: string, name?: string): { block: FencedBlock; da
 /** Frontmatter and data block of an item's note (`blockName`: which block). */
 async function noteData(path: string, blockName?: string): Promise<Record<string, unknown>> {
   if (!hub.exists(path)) return {};
-  const f = hub.file(path);
+  hub.watch(path);
+  const text = await hub.app.vault.cachedRead(hub.file(path));
   const key = blockName === undefined ? path : `${path}#${blockName}`;
   const hit = cache.get(key);
-  if (hit && hit.mtime === f.stat.mtime) return hit.data;
+  if (hit && hit.text === text) return hit.data;
   const fm = hub.frontmatter(path);
-  const block = itemBlock(await hub.read(path), blockName)?.data ?? {};
+  const block = itemBlock(text, blockName)?.data ?? {};
   // Empty frontmatter fields don't hide the block's values.
   const data = { ...Object.fromEntries(Object.entries(fm).filter(([, v]) => v !== null && v !== "")), ...block };
-  cache.set(key, { mtime: f.stat.mtime, data });
+  cache.set(key, { text, data });
   return data;
 }
 
 /** All the data of an inventory line: its note, the catalog, and fields written on the line. */
 export async function item(e: StackEntry): Promise<FormulaItem> {
   const cat = await catalog();
+  await loadLinks([e]);
   const path = itemNotePath(cat, e);
   const info = cat.lookup(entryKey(e));
   const fields: Record<string, unknown> = {};
-  if (info?.category) fields.category = info.category;
   if (path) Object.assign(fields, await noteData(path, info?.notePath === path ? info.block : undefined));
+  if (info?.category && (fields.category === undefined || fields.category === null || fields.category === "")) fields.category = info.category;
   for (const [k, v] of Object.entries(e)) if (!ENTRY_KEYS.has(k)) fields[k] = v;
   const base = path ? hub.name(path) : null;
   const name = entryName(e, info);
@@ -128,8 +130,10 @@ export function statFn(values: Record<string, number>): FormulaEnv["stat"] {
   const names = Object.keys(values);
   return (word, qualified) => {
     const w = normHeading(word);
-    const target = aliases.get(w) ?? names.find((n) => normHeading(n) === w) ?? (w.length >= 3 ? names.find((n) => normHeading(n).startsWith(w)) : undefined);
-    const aliasPrefix = w.length >= 3 ? [...aliases].find(([a]) => a.startsWith(w))?.[1] : undefined;
+    // A stat of this name wins over an alias, and an alias for a stat the character doesn't have is none.
+    const alias = aliases.get(w);
+    const target = names.find((n) => normHeading(n) === w) ?? (alias !== undefined && alias in values ? alias : undefined) ?? (w.length >= 3 ? names.find((n) => normHeading(n).startsWith(w)) : undefined);
+    const aliasPrefix = w.length >= 3 ? [...aliases].find(([a, n]) => a.startsWith(w) && n in values)?.[1] : undefined;
     const name = target ?? aliasPrefix;
     if (name === undefined || !(name in values) || isNaN(values[name])) return null;
     const mod = statModifier(r, values[name]);
@@ -202,6 +206,23 @@ export async function applySheet(characterPath: string): Promise<void> {
   };
   if (compute(await hub.read(characterPath)) === null) return;
   await hub.process(characterPath, (text) => compute(text) ?? text);
+}
+
+/** An item's note changed: updates the sheets of the characters who have an item of it equipped. */
+export async function itemNoteChanged(path: string): Promise<void> {
+  if (!EQUIPMENT.mappings.length) return;
+  if (!inFolder(path, OBJECT_FOLDER) && !hub.notesWith(EQUIPMENT.itemBlock).includes(path)) return;
+  const cat = await catalog();
+  for (const c of hub.players()) {
+    if (c.path === path) continue;
+    try {
+      const { items } = await readContainer(c.path, "inventory");
+      const uses = (e: StackEntry) => e.equipped && (itemNotePath(cat, e) === path || (!!e.ref && hub.resolve(e.ref) === path));
+      if (items.some(uses)) await applySheet(c.path);
+    } catch (e) {
+      console.warn(`Player Hub: ${c.path}: ${(e as Error).message}`);
+    }
+  }
 }
 
 /** Values each mapping would write for this character, or its error (to check the formulas). */

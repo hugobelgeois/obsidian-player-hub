@@ -32,11 +32,12 @@ export function yamlField(key: string, v: unknown): string {
 
 /**
  * Sets top-level keys of a YAML body. `undefined` removes the key. A replaced key keeps its
- * place; a new one is added at the end. Comments and other keys are untouched.
+ * place; a new one is added at the end. Comments and other keys are untouched. `write`: the YAML
+ * lines of a key.
  */
-export function setTopLevelKeys(body: string, values: Record<string, unknown>): string {
+export function setTopLevelKeys(body: string, values: Record<string, unknown>, write: (key: string, v: unknown) => string = yamlField): string {
   // Keep the note's line endings.
-  if (body.includes("\r\n")) return setTopLevelKeys(body.replace(/\r\n/g, "\n"), values).replace(/\n/g, "\r\n");
+  if (body.includes("\r\n")) return setTopLevelKeys(body.replace(/\r\n/g, "\n"), values, write).replace(/\n/g, "\r\n");
   const lines = body.split("\n");
   const pending = new Map(Object.entries(values));
   const out: string[] = [];
@@ -47,15 +48,19 @@ export function setTopLevelKeys(body: string, values: Record<string, unknown>): 
       out.push(lines[i]);
       continue;
     }
-    // Skip the key's continuation: indented lines and "- " items at column 0.
+    // Skip the key's continuation: indented lines and "- " items at column 0, and the blank or
+    // comment lines between them.
     let j = i + 1;
-    while (j < lines.length && (/^\s+\S/.test(lines[j]) || /^-(\s|$)/.test(lines[j]))) j++;
+    for (let n = j; n < lines.length; n++) {
+      if (/^\s+\S/.test(lines[n]) || /^-(\s|$)/.test(lines[n])) j = n + 1;
+      else if (lines[n].trim() !== "" && !lines[n].startsWith("#")) break;
+    }
     const v = pending.get(key);
     pending.delete(key);
-    if (v !== undefined) out.push(yamlField(key, v));
+    if (v !== undefined) out.push(write(key, v));
     i = j - 1;
   }
-  const added = [...pending].filter(([, v]) => v !== undefined).map(([k, v]) => yamlField(k, v));
+  const added = [...pending].filter(([, v]) => v !== undefined).map(([k, v]) => write(k, v));
   if (added.length) {
     // Before trailing blank lines.
     let end = out.length;

@@ -4,7 +4,7 @@
  * Args: { block: { lang, note, source } }.
  */
 import { parseYaml } from "obsidian";
-import { catalog, itemSheetPath, rules } from "../lib/game";
+import { catalog, itemSheetPath, loadLinks, rules } from "../lib/game";
 import { parseLootTable } from "../lib/loot";
 import { entryKey, entryName } from "../lib/items";
 
@@ -13,6 +13,7 @@ export async function run(args: { block?: { note: string; source: string } }) {
   if (!b) throw hub.error("This part draws loot code blocks in notes.");
   const t = parseLootTable(parseYaml(b.source) ?? {}, rules());
   const cat = await catalog();
+  await loadLinks(t.entries);
   const total = t.entries.reduce((a, e) => a + Math.max(0, e.weight), 0);
   return {
     draws: t.draws,

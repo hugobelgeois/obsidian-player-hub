@@ -15,6 +15,15 @@ import { count, dropOldest } from "../maps";
 import { SCRIPT_KINDS as KINDS, type ScriptKind } from "../settings";
 import { ScriptError, type BlockInfo, type HubApi, type ScriptDef } from "./api";
 
+/** A button an action adds to the DM view. */
+export interface DmButton {
+  action: string;
+  label: string;
+  icon: string;
+  /** What the action is given (default: nothing). */
+  args?: Record<string, unknown>;
+}
+
 export { sessionValues } from "../layout/switches";
 
 /** Modules every script can `require` besides the libraries of the settings. */
@@ -328,6 +337,35 @@ export class Scripts {
   modifyHooks(): ScriptDef[] {
     this.checkVersion();
     return this.withOnModify();
+  }
+
+  /**
+   * The buttons actions add to the DM view (`exports.dmButton = { label, icon?, args? }`, or a list
+   * of them): each runs its action as the DM with its `args` (default: none). Those that fail to load
+   * are left out.
+   */
+  dmButtons(): DmButton[] {
+    this.checkVersion();
+    const out: DmButton[] = [];
+    for (const d of this.defs("actions")) {
+      let b: unknown;
+      try {
+        b = this.evaluate("actions", d).dmButton;
+      } catch {
+        continue;
+      }
+      for (const one of Array.isArray(b) ? b : [b]) {
+        if (!one || typeof one !== "object") continue;
+        const { label, icon, args } = one as { label?: unknown; icon?: unknown; args?: unknown };
+        out.push({
+          action: d.name,
+          label: typeof label === "string" && label.trim() ? label : d.name,
+          icon: typeof icon === "string" && icon ? icon : "play",
+          ...(args && typeof args === "object" && !Array.isArray(args) ? { args: args as Record<string, unknown> } : {}),
+        });
+      }
+    }
+    return out;
   }
 
   /** The actions with an `onModify` (modules as they are: call checkVersion or prepare first). */

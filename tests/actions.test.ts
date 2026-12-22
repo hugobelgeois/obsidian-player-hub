@@ -335,6 +335,28 @@ describe("code blocks as elements' data (@blocks)", () => {
   });
 });
 
+describe("buttons in the DM view", () => {
+  it("lists the actions exporting a dmButton", () => {
+    const t = kitHub({}, {
+      settings: (s) => {
+        s.scripts.actions.push(
+          { id: "x", name: "party", code: 'Object.assign(exports, { run: () => null, dmButton: { label: "Party", icon: "users" } });' },
+          { id: "y", name: "bare", code: "Object.assign(exports, { run: () => null, dmButton: {} });" },
+          { id: "w", name: "time", code: 'Object.assign(exports, { run: () => null, dmButton: [{ label: "Next turn", args: { op: "turn" } }, null, { label: "Next day", icon: "sun", args: [1] }] });' },
+          { id: "z", name: "broken", code: "throw new Error('no');" },
+        );
+      },
+    });
+    const mine = t.scripts.dmButtons().filter((b) => ["party", "bare", "broken", "time"].includes(b.action));
+    expect(mine).toEqual([
+      { action: "party", label: "Party", icon: "users" },
+      { action: "bare", label: "bare", icon: "play" },
+      { action: "time", label: "Next turn", icon: "play", args: { op: "turn" } },
+      { action: "time", label: "Next day", icon: "sun" },
+    ]);
+  });
+});
+
 describe("notes read for phones", () => {
   it("are watched while the latest run of the same call reads them", async () => {
     const A = "Players/Arek.md";

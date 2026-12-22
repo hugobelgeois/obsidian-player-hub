@@ -1,4 +1,4 @@
-/** Dice expressions in text ("1d8+5", "(1d6) +3", "2d6 + 1d4") and rolling them. */
+/** Dice expressions in text ("1d8+5", "(1d6) +3", "2d6 + 1d4", "2d20kh1", "4d6dl1", "3d6!", "5d6odd", "2d6avg") and rolling them. */
 
 export interface DiceMatch {
   start: number;
@@ -7,7 +7,7 @@ export interface DiceMatch {
   formula: string;
 }
 
-const TERM = String.raw`\d*[dD]\d+`;
+const TERM = String.raw`\d*[dD]\d+!?(?:[kKdD][hHlL]\d+)?(?:[oO][dD][dD]|[eE][vV][eE][nN]|[aA][vV][gG])?`;
 const SIGN = String.raw`\s*[+\-−]\s*`;
 const CHAIN = String.raw`${TERM}(?:${SIGN}(?:${TERM}|\d+)(?!\w|[.,]\d))*`;
 // Optional parentheses around the dice, then flat modifiers written after them: "(1d8) +5".
@@ -34,6 +34,12 @@ export interface DieRoll {
   value: number;
   /** -1 when the die is subtracted. */
   sign: number;
+  /** Not counted: "2d20kh1" keeps the highest, the other is dropped. */
+  dropped?: boolean;
+  /** Exploding dice ("3d6!"): 0 for the dice thrown first, 1 for those their highest faces added, and so on. */
+  wave?: number;
+  /** Showed its highest face in an exploding group: it added a die. */
+  exploded?: boolean;
 }
 
 export interface RollResult {
@@ -48,42 +54,79 @@ export interface RollResult {
 
 const MAX_DICE = 100;
 
-export function roll(formula: string, rng: () => number = random): RollResult {
+/**
+ * Rolls a formula: dice groups and flat numbers added or subtracted. A group is `NdS`, then optionally:
+ * `!` (exploding: a die showing its highest face adds a die), `khK`/`klK` (keep the K highest/lowest),
+ * `dhK`/`dlK` (drop the K highest/lowest), and `odd`/`even` (the group counts its odd/even dice) or
+ * `avg` (the group is worth its average, rounded down, and rolls nothing).
+ * Dice not counted get `dropped` and show in parentheses.
+ */
+export function roll(formula: string, rng: (sides: number) => number = random): RollResult {
   const dice: DieRoll[] = [];
   let flat = 0;
+  let total = 0;
   const parts: string[] = [];
-  for (const m of formula.replace(/\s+/g, "").matchAll(/([+-]?)(\d*)(?:d(\d+))?/gi)) {
+  const re = /([+-]?)(\d*)(?:d(\d+)(!)?(?:([kd])([hl])(\d+))?(odd|even|avg)?)?/gi;
+  for (const m of formula.replace(/\s+/g, "").matchAll(re)) {
     if (!m[0]) continue;
     const sign = m[1] === "-" ? -1 : 1;
     const op = parts.length ? (sign < 0 ? " − " : " + ") : sign < 0 ? "−" : "";
     if (m[3]) {
       const n = Math.min(m[2] === "" ? 1 : Number(m[2]), MAX_DICE - dice.length);
       const sides = Math.max(1, Number(m[3]));
-      const values: number[] = [];
-      for (let i = 0; i < n; i++) {
-        const value = 1 + Math.floor(rng() * sides);
-        values.push(value);
-        dice.push({ sides, value, sign });
+      const count = m[8]?.toLowerCase();
+      if (count === "avg") {
+        const value = Math.floor((n * (sides + 1)) / 2);
+        flat += sign * value;
+        total += sign * value;
+        parts.push(`${op}${value}`);
+        continue;
       }
-      parts.push(op + values.map((v) => `[${v}]`).join(" + "));
+      const group: DieRoll[] = [];
+      const one = (wave = 0) => group.push({ sides, value: 1 + Math.floor(rng(sides) * sides), sign, ...(m[4] ? { wave } : {}) });
+      for (let i = 0; i < n; i++) one();
+      // Exploding: each highest face adds a die, a wave later (never past MAX_DICE).
+      if (m[4] && sides > 1)
+        for (let i = 0; i < group.length && dice.length + group.length < MAX_DICE; i++)
+          if (group[i].value === sides) {
+            group[i].exploded = true;
+            one((group[i].wave ?? 0) + 1);
+          }
+      // Keep (k) or drop (d) the highest (h) or lowest (l) few: the others are dropped (shown in parentheses).
+      if (m[5]) {
+        const k = Math.min(group.length, Number(m[7]));
+        const high = m[6].toLowerCase() === "h";
+        const order = group.map((d, i) => i).sort((a, b) => (high ? group[b].value - group[a].value : group[a].value - group[b].value) || a - b);
+        const drop = m[5].toLowerCase() === "k" ? order.slice(k) : order.slice(0, k);
+        for (const i of drop) group[i].dropped = true;
+      }
+      dice.push(...group);
+      const kept = group.filter((d) => !d.dropped);
+      const shown = group.map((d) => (d.dropped ? `(${d.value})` : `[${d.value}]`)).join(m[5] || count ? " " : " + ");
+      if (count) {
+        const value = kept.filter((d) => d.value % 2 === (count === "odd" ? 1 : 0)).length;
+        total += sign * value;
+        parts.push(`${op}${shown} → ${value} ${count}`);
+      } else {
+        total += sign * kept.reduce((s, d) => s + d.value, 0);
+        parts.push(op + shown);
+      }
     } else if (m[2]) {
       flat += sign * Number(m[2]);
+      total += sign * Number(m[2]);
       parts.push(op + m[2]);
     }
   }
-  const total = dice.reduce((s, d) => s + d.sign * d.value, 0) + flat;
   return { formula, dice, flat, total, detail: parts.join("") };
 }
 
 /** The result of a formula whose dice are known (those missing are rolled). */
 export function rollShown(formula: string, faces: number[]): RollResult {
   const left = [...faces];
-  const sides = roll(formula, () => 0).dice.map((d) => d.sides);
-  return roll(formula, () => {
-    const max = sides.shift() ?? 1;
+  return roll(formula, (sides) => {
     const face = left.shift();
     // (the middle of the face's range: rounding never moves it to another face)
-    return face === undefined ? random() : (Math.min(max, Math.max(1, Math.floor(face))) - 0.5) / max;
+    return face === undefined ? random() : (Math.min(sides, Math.max(1, Math.floor(face))) - 0.5) / sides;
   });
 }
 

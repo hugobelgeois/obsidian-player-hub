@@ -74,7 +74,7 @@
       <span class="ph-spacer"></span>
       <button class="ph-btn ghost" onclick={onClose} aria-label="Close">✕</button>
     </div>
-    {#if opts.text}<div class="ph-muted">{opts.text}</div>{/if}
+    {#if opts.text}<div class="ph-muted ph-sheet-text">{opts.text}</div>{/if}
 
     {#if opts.page && page !== false}
       <div class="ph-sheet-page">

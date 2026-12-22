@@ -207,8 +207,34 @@ export class DmView extends ItemView {
   }
 
   /** The session switches (parts and elements of tab layouts toggleable by the DM): scripts read their values. */
+  /** The buttons actions add (`exports.dmButton`): each runs its action as the DM. */
+  private drawTools(el: HTMLElement) {
+    let buttons: ReturnType<Scripts["dmButtons"]>;
+    try {
+      buttons = this.scripts.dmButtons();
+    } catch {
+      return;
+    }
+    if (!buttons.length) return;
+    const row = el.createDiv({ cls: "player-hub-dm-tools" });
+    for (const b of buttons) {
+      // An icon; its label shows on hover.
+      const btn = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": b.label } });
+      setIcon(btn, b.icon);
+      btn.onclick = async () => {
+        try {
+          const msg = actionMessage((await this.scripts.call(b.action, b.args ?? {}, null)).result);
+          if (msg) new Notice(msg);
+        } catch (e) {
+          new Notice((e as Error).message);
+        }
+      };
+    }
+  }
+
   private drawSwitches(el: HTMLElement) {
     el.createEl("h4", { text: "Session" });
+    this.drawTools(el);
     const all = this.hub.switches();
     if (!all.length) {
       el.createDiv({ cls: "player-hub-muted", text: "No session switches. In a tab's layout (Settings → Phone pages → Edit), set a part or element to \"Toggleable by the DM\"." });
@@ -306,7 +332,9 @@ export class DmView extends ItemView {
         for (const c of children) draw(subs, c, true, seen);
       }
     };
-    for (const sw of all) if (!sw.parent || !keys.has(sw.parent)) draw(el, sw, false, new Set());
+    // The DM's choices (values, e.g. where the characters are) first, then the switches.
+    const top = all.filter((sw) => !sw.parent || !keys.has(sw.parent));
+    for (const sw of [...top.filter((s) => s.kind === "choice"), ...top.filter((s) => s.kind !== "choice")]) draw(el, sw, false, new Set());
   }
 
   private drawLog(el: HTMLElement) {

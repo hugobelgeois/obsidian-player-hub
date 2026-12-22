@@ -274,7 +274,7 @@ class SheetModal extends Modal {
           if (i.badge) b.buttonEl.createSpan({ text: ` ${i.badge}` });
         });
     }
-    if (o.text) el.createDiv({ cls: "setting-item-description", text: o.text });
+    if (o.text) el.createDiv({ cls: "setting-item-description", text: o.text, attr: { style: "white-space: pre-wrap; tab-size: 4" } });
     for (const [label, v] of o.fields ?? []) if (v !== undefined && v !== null && v !== "") new Setting(el).setName(label).setDesc(String(v));
     const values: SheetValues = {};
     let group: string | undefined;

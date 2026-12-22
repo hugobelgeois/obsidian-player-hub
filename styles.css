@@ -321,6 +321,16 @@
   color: var(--text-normal);
   border-bottom-color: var(--interactive-accent);
 }
+.player-hub-dm-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.player-hub-dm-tools button {
+  display: inline-flex;
+  align-items: center;
+}
 .player-hub-dm-tab-icon {
   display: inline-flex;
 }

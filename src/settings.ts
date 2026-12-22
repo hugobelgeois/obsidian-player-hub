@@ -1,6 +1,6 @@
 import type { ScriptDef } from "./scripts/api";
 import { kitHashes, kitIds, kitScripts } from "./kit";
-import { defaultTabLayout, KIT_GLOBAL_CSS, kitBlockElements } from "./kit/layouts";
+import { KIT_GLOBAL_CSS, kitBlockElements, kitPlayerTabs } from "./kit/layouts";
 import { newId, type LayoutElement, type TabLayout } from "./layout/model";
 
 export interface Device {
@@ -64,7 +64,7 @@ export function newTemplate(folder = ""): PageTemplate {
   };
 }
 
-/** The default player page: each player's own note, with a Player tab and an Inventory tab. */
+/** The default player page: each player's own note, with the kit's tabs. */
 export function newPlayerTemplate(folder = ""): PageTemplate {
   return {
     ...newTemplate(folder),
@@ -72,10 +72,7 @@ export function newPlayerTemplate(folder = ""): PageTemplate {
     visibility: "own",
     icon: "user",
     player: true,
-    rules: [
-      { match: "", display: "tab", layout: defaultTabLayout("player") },
-      { match: "Inventory", display: "tab", layout: defaultTabLayout("inventory") },
-    ],
+    rules: kitPlayerTabs(),
   };
 }
 

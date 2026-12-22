@@ -472,6 +472,7 @@ export class Scripts {
         for (const p of paths) self.track("reads", p);
       },
       notesWith: (lang) => hub.notesWith(lang),
+      hasBlock: (path, lang) => hub.hasBlock(path, lang),
       async render(what) {
         const st = self.current;
         let md = what.markdown ?? "";

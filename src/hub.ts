@@ -145,6 +145,11 @@ export class Hub extends Events {
     return [...(this.byLang.get(lang.trim().toLowerCase()) ?? [])].sort();
   }
 
+  /** Whether a note holds a block of this language (any case): a set lookup. */
+  hasBlock(path: string, lang: string): boolean {
+    return !!this.byLang.get(lang.trim().toLowerCase())?.has(path);
+  }
+
   /** The notes holding a block of any of these languages, sorted. */
   notesWithAny(langs: string[]): string[] {
     const out = new Set<string>();

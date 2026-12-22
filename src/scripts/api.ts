@@ -99,6 +99,8 @@ export interface HubApi {
   watch(...paths: string[]): void;
   /** Notes holding a code block of this language. */
   notesWith(lang: string): string[];
+  /** Whether a note holds a code block of this language (any case): a lookup, no reading. */
+  hasBlock(path: string, lang: string): boolean;
 
   /**
    * HTML for the phones: a note (or `markdown` written as if in `sourcePath`) rendered by Obsidian.

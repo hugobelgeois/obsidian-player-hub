@@ -211,7 +211,7 @@ export async function applySheet(characterPath: string): Promise<void> {
 /** An item's note changed: updates the sheets of the characters who have an item of it equipped. */
 export async function itemNoteChanged(path: string): Promise<void> {
   if (!EQUIPMENT.mappings.length) return;
-  if (!inFolder(path, OBJECT_FOLDER) && !hub.notesWith(EQUIPMENT.itemBlock).includes(path)) return;
+  if (!inFolder(path, OBJECT_FOLDER) && !hub.hasBlock(path, EQUIPMENT.itemBlock)) return;
   const cat = await catalog();
   for (const c of hub.players()) {
     if (c.path === path) continue;

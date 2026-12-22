@@ -6,7 +6,7 @@ import { parseYaml } from "obsidian";
 import { findAnySection, findBlocks, upsertBlock } from "../../vault/markdown";
 import { CATEGORY_TABS, EQUIPMENT, HEADINGS, OBJECT_FOLDER, RULES } from "./config";
 import { parseRuleset, type Ruleset } from "./ruleset";
-import { blockItems, Catalog, type LinkedItem } from "./catalog";
+import { blockItems, Catalog, inFolder, type LinkedItem } from "./catalog";
 import { parseContainerBlock, serializeContainerBlock, type BlockKind, type ContainerBlock } from "./blocks";
 import { characterCapacity, entryKey, linkedItem, linkName, normalizeKey, type ItemInfo, type StackEntry } from "./items";
 import { coinsValue } from "./money";
@@ -66,10 +66,7 @@ function list(v: unknown): string[] {
 
 let catalogCache: { key: string; catalog: Catalog } | null = null;
 
-export function inFolder(path: string, folder: string): boolean {
-  const f = folder.replace(/\/+$/, "");
-  return f === "" || path === f || path.startsWith(f + "/");
-}
+export { inFolder };
 
 /** Every item of the object folder (rebuilt when a note there changes). */
 export async function catalog(): Promise<Catalog> {
@@ -79,7 +76,7 @@ export async function catalog(): Promise<Catalog> {
   const key = [OBJECT_FOLDER, EQUIPMENT.itemBlock, JSON.stringify(RULES), ...files.map((f) => `${f.path}:${f.stat.mtime}`)].join("|");
   if (catalogCache?.key !== key) {
     const c = new Catalog(hub.app, linked);
-    await c.rebuild(OBJECT_FOLDER, rules(), EQUIPMENT.itemBlock);
+    await c.rebuild(OBJECT_FOLDER, rules(), EQUIPMENT.itemBlock, files);
     catalogCache = { key, catalog: c };
   }
   return catalogCache.catalog;

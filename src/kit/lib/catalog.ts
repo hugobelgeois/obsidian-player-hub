@@ -1,9 +1,15 @@
-import type { App } from "obsidian";
+import type { App, TFile } from "obsidian";
 import { parseLooseYaml } from "../../vault/yaml";
 import { findBlocks, headings, normHeading, parseTables, type Heading } from "../../vault/markdown";
 import { blockKey, normalizeKey, type ItemInfo } from "./items";
 import { parseAmount } from "./money";
 import type { Ruleset } from "./ruleset";
+
+/** Whether a vault path is a folder's or inside it ("" = the whole vault). */
+export function inFolder(path: string, folder: string): boolean {
+  const f = folder.replace(/\/+$/, "");
+  return f === "" || path === f || path.startsWith(f + "/");
+}
 
 /** Column / frontmatter names recognised for each field (case-insensitive). */
 const FIELDS: Record<string, string[]> = {
@@ -218,19 +224,18 @@ export class Catalog {
     return !!link && link.blocks && !this.lookup(key);
   }
 
-  inFolder(path: string, folder: string): boolean {
-    const f = folder.replace(/\/+$/, "");
-    return f === "" || path === f || path.startsWith(f + "/");
-  }
-
-  /** `itemBlock`: the language of item data blocks (e.g. statblock); a note can hold several. */
-  async rebuild(folder: string, rules: Ruleset, itemBlock = ""): Promise<void> {
+  /**
+   * `itemBlock`: the language of item data blocks (e.g. statblock); a note can hold several.
+   * `files`: the folder's notes, when the caller already has them.
+   */
+  async rebuild(folder: string, rules: Ruleset, itemBlock = "", files = this.app.vault.getMarkdownFiles().filter((f) => inFolder(f.path, folder))): Promise<void> {
     const items = new Map<string, ItemInfo>();
-    const files = this.app.vault.getMarkdownFiles().filter((f) => this.inFolder(f.path, folder));
     const fromNotes: ItemInfo[] = [];
     const aliases: [string, ItemInfo][] = [];
-    for (const f of files) {
-      const text = await this.app.vault.cachedRead(f);
+    // (read together, then gone through in order: the first note keeps a name)
+    const texts = await Promise.all(files.map((f: TFile) => this.app.vault.cachedRead(f)));
+    for (const [i, f] of files.entries()) {
+      const text = texts[i];
       const rows = itemsFromTables(text, rules, f.path);
       for (const it of rows) for (const k of [it.key, blockKey(f.path, it.name)]) if (!items.has(k)) items.set(k, it);
       const fm = this.app.metadataCache.getFileCache(f)?.frontmatter as Record<string, unknown> | undefined;

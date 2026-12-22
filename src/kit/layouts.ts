@@ -7,6 +7,7 @@
 import type { ElementAction, ElementType, LayoutElement, LayoutPart, TabLayout } from "../layout/model";
 import { clonePart, ELEMENT_TYPES } from "../layout/model";
 import { partAsElement, type OldGlobalPart } from "../layout/globals";
+import type { TabRule } from "../settings";
 
 import BAG_SETUP from "./parts/bag.setup.js?raw";
 import EQUIPMENT_SETUP from "./parts/equipment.setup.js?raw";
@@ -422,4 +423,12 @@ export function examplePart(id: string): LayoutPart | null {
 export function defaultTabLayout(kind: "player" | "inventory"): TabLayout {
   const ids = kind === "player" ? ["text"] : ["equipment", "bag", "places", "text"];
   return { parts: ids.map((id) => examplePart(id)!) };
+}
+
+/** The tabs of the default player page: the note's text (Player) and the Inventory heading. */
+export function kitPlayerTabs(): TabRule[] {
+  return [
+    { match: "", display: "tab", layout: defaultTabLayout("player") },
+    { match: "Inventory", display: "tab", layout: defaultTabLayout("inventory") },
+  ];
 }

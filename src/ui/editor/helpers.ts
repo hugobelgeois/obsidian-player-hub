@@ -20,7 +20,10 @@ export function defaults(type: ElementType): Partial<LayoutElement> {
     case "text":
       return { label: "Text" };
     case "button":
-      return { label: "Button", script: "ctx.tap(() => ctx.toast(\"Tapped\"));" };
+      // (what a tap does: its Actions)
+      return { label: "Button", actions: [{ id: Math.random().toString(36).slice(2, 10), trigger: "tap", effect: "none" }] };
+    case "input":
+      return { label: "Amount", key: "amount", inputKind: "number", min: "0" };
     case "field":
       return { label: "Label", display: "inline" };
     case "list":
@@ -46,7 +49,7 @@ export function sourceText(p: LayoutPart): string {
 
 /** What a tree row says of an element. */
 /** One line for a folded action: "Tap → Show / hide: Text: Details". */
-export function actionSummary(a: ElementAction, targets: Record<string, string>): string {
+export function actionSummary(a: ElementAction, targets: Record<string, string>, menus?: Record<string, string>): string {
   const name = (id?: string) => (id ? (targets[id] ?? "(removed)").replace(/^\u00a0+/, "") : "…");
   const effect = a.effect ?? "none";
   let what: string = EFFECTS[effect];
@@ -54,6 +57,8 @@ export function actionSummary(a: ElementAction, targets: Record<string, string>)
   else if (effect === "link") what = `Link ${a.link ?? "…"}`;
   else if (effect === "action") what = `Action ${a.action ?? "…"}`;
   else if (effect === "part") what = `${a.fnOf === "target" ? "Its" : "Part's"} ${a.fn ?? "…"}()`;
+  else if (effect === "menu") what = `Menu ${menus?.[a.menu ?? ""] ?? "…"}`;
+  if (a.closeMenu && effect !== "close" && effect !== "menu") what += ", then close";
   const drop = a.trigger === "drag" ? ` onto ${(a.dropOn ?? []).map(name).join(", ") || "…"}` : "";
   return `${TRIGGERS[a.trigger] ?? a.trigger}${drop} → ${what}${a.script?.trim() ? " + script" : ""}`;
 }

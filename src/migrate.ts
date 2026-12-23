@@ -210,7 +210,8 @@ export function loadSettings(saved: unknown): HubSettings {
   linkOldParts(tabLayouts, globalParts);
   // And places holding a global element (global ones inside global ones too).
   out.globalElements = (s.globalElements ?? []).filter((e) => e && e.global);
-  linkGlobalElements([out.globalElements, ...elementLists([...tabLayouts, { parts: globalParts }])], out.globalElements);
+  out.menus = (s.menus ?? []).filter((m) => m && m.id).map((m) => ({ ...m, elements: Array.isArray(m.elements) ? m.elements : [] }));
+  linkGlobalElements([out.globalElements, ...out.menus.map((m) => m.elements), ...elementLists([...tabLayouts, { parts: globalParts }])], out.globalElements);
   upgradeLayouts(out, s.layoutsVersion ?? 0, globalParts);
   // (Settings saved by a newer version that still had global parts: none are left.)
   if (globalParts.length) upgradeGlobalParts(out, tabLayouts, globalParts);

@@ -22,6 +22,7 @@
         editable: content.editable,
         html: content.text?.html ?? "",
         css: content.text?.css ?? "",
+        menus: content.menus ?? [],
       }}
       {path}
       {template}

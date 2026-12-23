@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { PartView } from "./api";
+  import type { MenuDef, PartView } from "./api";
 
   /** What a part runs with. */
   export interface PartContent {
@@ -8,6 +8,8 @@
     editable: boolean;
     html: string;
     css: string;
+    /** The menus its actions may open. */
+    menus: MenuDef[];
   }
 
 </script>
@@ -74,7 +76,7 @@
 
   const dirty = () => local !== base;
   /** What the part draws from: when only the text came back (our own save), it keeps running. */
-  const keyOf = (c: PartContent) => JSON.stringify([c.part, c.html]);
+  const keyOf = (c: PartContent) => JSON.stringify([c.part, c.html, c.menus]);
 
   async function flush(keepalive = false): Promise<void> {
     if (!dirty() || !content.editable) return;
@@ -127,6 +129,7 @@
       note: path,
       tab,
       editable: c.editable,
+      menus: c.menus,
       h,
       ui: made.ui,
       store: partStore(c.part.id, path),

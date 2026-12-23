@@ -1,8 +1,8 @@
 /** An element's actions (Actions section of the inspector). */
 import { Setting, setIcon } from "obsidian";
-import { ELEMENT_TYPES, EFFECTS, TRIGGERS, type EffectKind, type ElementAction, type TriggerKind, type LayoutElement } from "../../layout/model";
+import { ELEMENT_TYPES, EFFECTS, TRIGGERS, type ActionParam, type EffectKind, type ElementAction, type TriggerKind, type LayoutElement, type MenuVar } from "../../layout/model";
 import type { LayoutEditor } from "../LayoutEditor";
-import { textField, codeField } from "./forms";
+import { textField, codeField, acceptData } from "./forms";
 import { actionSummary, summary } from "./helpers";
 import { drawInspector } from "./inspector";
 
@@ -34,7 +34,8 @@ export function drawActions(ed: LayoutEditor, el: HTMLElement, e: LayoutElement)
           const used = new Set((e.actions ?? []).map((a) => a.trigger));
           const trigger = (Object.keys(TRIGGERS) as TriggerKind[]).find((t) => !used.has(t)) ?? "tap";
           const id = Math.random().toString(36).slice(2, 10);
-          (e.actions ??= []).push({ id, trigger, effect: "toggle" });
+          // (in a menu, an action closes it once done)
+          (e.actions ??= []).push({ id, trigger, effect: ed.o.menu ? "action" : "toggle", ...(ed.o.menu ? { closeMenu: true } : {}) });
           ed.openActions.add(id);
           ed.changed("tree");
           draw();
@@ -52,7 +53,8 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
   // The folded line: trigger → what it does; a click unfolds it.
   const head = card.createDiv({ cls: "phle-action-head" });
   setIcon(head.createSpan({ cls: "phle-action-fold" }), open ? "chevron-down" : "chevron-right");
-  head.createSpan({ cls: "phle-action-sum", text: actionSummary(a, targets) });
+  const menuNames = Object.fromEntries((ed.o.menus ?? []).map((m) => [m.id, m.name]));
+  head.createSpan({ cls: "phle-action-sum", text: actionSummary(a, targets, menuNames) });
   const del = head.createSpan({ cls: "phle-action-del clickable-icon", attr: { "aria-label": "Remove this action" } });
   setIcon(del, "trash");
   del.onclick = (ev) => {
@@ -119,8 +121,38 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
           ed.changed("none");
         }),
     );
-    if (ed.o.developer) textField(ed, card, "Arguments", "An expression giving the action's arguments (item is the list entry).", () => a.args, (v) => (a.args = v.trim() || undefined), "{ key: item.key }");
+    paramRows(ed, card, a, redraw);
+    if (ed.o.developer && !a.params?.length) textField(ed, card, "Arguments (as code)", "Instead of the arguments above: an expression giving them (item is the list entry).", () => a.args, (v) => (a.args = v.trim() || undefined), "{ key: item.key }");
   }
+  if (effect === "menu") {
+    const menus = ed.o.menus ?? [];
+    const names: Record<string, string> = { "": menus.length ? "Choose…" : "None yet (Settings → Menus)" };
+    for (const m of menus) if (m !== ed.o.menu) names[m.id] = m.name;
+    if (a.menu && !names[a.menu]) names[a.menu] = "(removed)";
+    new Setting(card).setName("Menu").addDropdown((d) =>
+      d
+        .addOptions(names)
+        .setValue(a.menu ?? "")
+        .onChange((v) => {
+          a.menu = v || undefined;
+          // (another menu: other variables)
+          a.params = undefined;
+          ed.changed("none");
+          redraw();
+        }),
+    );
+    const m = menus.find((x) => x.id === a.menu);
+    if (m) varRows(ed, card, a, m.vars ?? []);
+  }
+  if (ed.o.menu && effect !== "menu" && effect !== "close")
+    new Setting(card)
+      .setName("Then close the menu")
+      .addToggle((t) =>
+        t.setValue(!!a.closeMenu).onChange((v) => {
+          a.closeMenu = v || undefined;
+          ed.changed("none");
+        }),
+      );
   if (effect === "part") {
     if (a.trigger === "drag")
       new Setting(card).setName("Function of").addDropdown((d) =>
@@ -138,6 +170,75 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
   if (ed.o.developer)
     codeField(ed, card, "Script (optional)", "Runs after it, with the element's ctx plus ctx.event, ctx.trigger and ctx.targets (the shown or hidden nodes).", () => a.script, (v) => (a.script = v.trim() ? v : undefined), 4);
   else if (a.script?.trim()) card.createDiv({ cls: "phle-hint", text: "This action has a script: turn on Developer mode (Settings) to see it." });
+}
+
+/** Drop a field of the Data list in a value box (or type it): what it gives. */
+const VALUE_HINT = "Drag a field from the Data list, or type a value (\"text\" in quotes, numbers as they are).";
+
+/** An action's arguments, one per line: a name and its value (an expression), filled by dragging Data fields. */
+function paramRows(ed: LayoutEditor, card: HTMLElement, a: ElementAction, redraw: () => void) {
+  new Setting(card)
+    .setName("Arguments")
+    .setDesc(`What the action gets, by name. ${VALUE_HINT}`)
+    .addButton((b) =>
+      b.setIcon("plus").setTooltip("Add an argument").onClick(() => {
+        (a.params ??= []).push({ key: "", value: "" });
+        ed.changed("none");
+        redraw();
+      }),
+    );
+  for (const p of a.params ?? []) {
+    paramRow(ed, card, p, true, () => {
+      a.params = (a.params ?? []).filter((x) => x !== p);
+      if (!a.params.length) a.params = undefined;
+      ed.changed("none");
+      redraw();
+    });
+  }
+}
+
+/** The values an "Open a menu" action gives the menu's variables (one line each). */
+function varRows(ed: LayoutEditor, card: HTMLElement, a: ElementAction, vars: MenuVar[]) {
+  if (!vars.length) {
+    card.createDiv({ cls: "phle-hint", text: "This menu has no variables." });
+    return;
+  }
+  card.createDiv({ cls: "phle-hint", text: `What the menu gets. ${VALUE_HINT}` });
+  const params = (a.params ??= []);
+  for (const v of vars) {
+    let p = params.find((x) => x.key === v.name);
+    if (!p) params.push((p = { key: v.name, value: "" }));
+    paramRow(ed, card, p, false, null, v.desc);
+  }
+}
+
+/** One name = value line (the name typed when `named`); its value box takes dropped Data fields. */
+function paramRow(ed: LayoutEditor, card: HTMLElement, p: ActionParam, named: boolean, remove: (() => void) | null, desc?: string) {
+  const s = new Setting(card).setClass("phle-param");
+  if (named)
+    s.addText((t) =>
+      t
+        .setPlaceholder("name")
+        .setValue(p.key)
+        .onChange((v) => {
+          p.key = v.trim();
+          ed.changed("none");
+        }),
+    );
+  else s.setName(p.key).setDesc(desc ?? "");
+  s.addText((t) => {
+    t.setPlaceholder("value")
+      .setValue(p.value)
+      .onChange((v) => {
+        p.value = v;
+        ed.changed("none");
+      });
+    acceptData(ed, t.inputEl, false, (v) => {
+      p.value = v;
+      ed.changed("none");
+    });
+  });
+  if (remove) s.addExtraButton((b) => b.setIcon("trash").setTooltip("Remove").onClick(remove));
 }
 
 /** A drag action's drop places (chips, × removes one) and its condition. */

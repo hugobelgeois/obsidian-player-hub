@@ -6,19 +6,64 @@ import type { SwitchButton } from "../../scripts/api";
 import type { LayoutEditor } from "../LayoutEditor";
 import { newSwitchKey } from "./helpers";
 
-export function textField(ed: LayoutEditor, el: HTMLElement, name: string, desc: string, get: () => string | undefined, set: (v: string) => void, placeholder = "") {
+/**
+ * A text setting. A field of the Data list dropped on it is written in it: its name (an expression),
+ * or `{name}` in a text with {expressions} (`template`).
+ */
+export function textField(ed: LayoutEditor, el: HTMLElement, name: string, desc: string, get: () => string | undefined, set: (v: string) => void, placeholder = "", template = false) {
   return new Setting(el)
     .setName(name)
     .setDesc(desc)
-    .addText((t) =>
-      t
-        .setPlaceholder(placeholder)
+    .addText((t) => {
+      t.setPlaceholder(placeholder)
         .setValue(get() ?? "")
         .onChange((v) => {
           set(v);
           ed.changed("tree");
-        }),
-    );
+        });
+      acceptData(ed, t.inputEl, template, (v) => {
+        set(v);
+        ed.changed("tree");
+      });
+    });
+}
+
+/** The name a dragged Data field is written as: inside a list's entries, the entry's own field ("items[].name" → "name"). */
+function droppedName(path: string): string {
+  return path.replace(/^.*\[\]\./, "").replace(/\[\]/g, "");
+}
+
+/**
+ * A field of the Data list dropped on a text box is written where the cursor is (or replaces an
+ * empty box): its name, or `{name}` in a text with {expressions}. `set` gets the new text.
+ */
+export function acceptData(ed: LayoutEditor, input: HTMLInputElement | HTMLTextAreaElement, template: boolean, set: (v: string) => void) {
+  const carried = () => {
+    const d = ed.dragging;
+    return d && "make" in d && d.data !== undefined ? d.data : null;
+  };
+  input.addEventListener("dragover", (ev) => {
+    if (carried() === null) return;
+    ev.preventDefault();
+    input.addClass("phle-drop-text");
+  });
+  input.addEventListener("dragleave", () => input.removeClass("phle-drop-text"));
+  input.addEventListener("drop", (ev) => {
+    const path = carried();
+    input.removeClass("phle-drop-text");
+    if (path === null) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    ed.dragging = null;
+    const name = droppedName(path) || "here";
+    const text = template ? `{${name}}` : name;
+    // Where the cursor is when the box is being typed in, else at its end.
+    const focused = input.ownerDocument.activeElement === input;
+    const at = focused ? (input.selectionStart ?? input.value.length) : input.value.length;
+    const end = focused ? (input.selectionEnd ?? at) : at;
+    input.value = input.value.trim() ? input.value.slice(0, at) + text + input.value.slice(end) : text;
+    set(input.value);
+  });
 }
 
 export function toggleField(ed: LayoutEditor, el: HTMLElement, name: string, desc: string, get: () => boolean, set: (v: boolean) => void) {

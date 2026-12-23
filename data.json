@@ -667,7 +667,7 @@
                 "source": "action",
                 "action": "inventory",
                 "ownOnly": true,
-                "setup": "// Bag: what its elements' scripts use (ctx.part.…): the item sheet, the coins sheet, equip, move…\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\n// Items bringing effects (\"conditions\" action): { key: [names] }.\nconst usable = (await Promise.resolve(ctx.get(\"conditions\", { op: \"usable\" })).catch(() => null)) || {};\nconst slots = data.equipment;\nconst slotName = (id) => ((slots || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\n// ---------- actions ----------\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\nreturn {\n  /** The sheet of an item of the bag (tapped in the Container list). */\n  select(it) {\n    const actions = [];\n    const fx = usable[it.key];\n    if (fx && fx.length) actions.push({ label: \"Use (\" + fx.join(\", \") + \")\", cta: true, run: () => ctx.call(\"conditions\", { op: \"use\", index: it.index, key: it.key }) });\n    if (it.equipped) actions.push({ label: it.inSlots.length ? \"Unequip (\" + slotNames(it.inSlots) + \")\" : \"Unequip\", run: () => unequip(it) });\n    if (!slots) {\n      if (!it.equipped) actions.push({ label: \"Equip\", run: () => equip(it) });\n    } else for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s) });\n    if (data.others.length)\n      actions.push({\n        label: \"Give…\",\n        withQty: true,\n        run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move(me.loc, { kind: \"inventory\", path }, it)(qty) }),\n      });\n    if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(me.loc, data.bank.loc, it) });\n    for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(me.loc, s.loc, it) });\n    for (const shop of data.shops) {\n      const p = shop.sell[it.index];\n      if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n    }\n    itemSheet({ item: it, actions, maxQty: it.qty, subtitle: it.inSlots.length ? \"Equipped: \" + slotNames(it.inSlots) : undefined });\n  },\n\n  /** The coins sheet: give, deposit, put in a stash. */\n  coins() {\n    const targets = [];\n    if (data.others.length) targets.push({ label: \"Give…\", run: async (amount) => ui.pickPlayer({ players: data.others, title: \"Give \" + amount + \" to…\", run: (path) => pay(me.loc, { kind: \"inventory\", path })(amount) }) });\n    if (data.bank) targets.push({ label: \"Deposit in bank\", run: pay(me.loc, data.bank.loc) });\n    for (const s of data.stashes) targets.push({ label: \"Put in \" + s.title, run: pay(me.loc, s.loc) });\n    if (!targets.length) return ctx.toast(\"Nobody to give coins to right now.\");\n    coinSheet(\"Coins\", me.purse, targets);\n  },\n\n  /** \"used (with equipped) unit\" for a capacity { used, all }. */\n  cap(v) {\n    return v ? v.used + (v.all !== v.used ? \" (\" + v.all + \")\" : \"\") + \" \" + data.unit : \"\";\n  },\n\n  /** The capacity of an inventory tab (null: All). */\n  tabCap(tab) {\n    if (tab === null) return me.max !== null || me.used ? this.cap({ used: me.used, all: me.usedAll }) : \"\";\n    return this.cap(me.tabCap && me.tabCap[tab]);\n  },\n\n  /** What an item of the bag carries when dragged (the Container list asks the part it is in). */\n  carry: (it) => ({ from: \"bag\", item: it }),\n\n  /** Dropped on the bag: out of a slot, or out of the bank, a stash or a shop (the source says how). */\n  accepts: (bag, src) => !!src.item && src.from !== \"bag\" && (src.from === \"slot\" || !!src.toBag),\n  dropped: (bag, src) => (src.from === \"slot\" ? unequip(src.item, src.slot) : src.toBag()),\n};\n",
+                "setup": "// Bag: what its elements' scripts use (ctx.part.…): the item sheet, equip, move… (the coins: Settings → Menus → Coins)\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\n// Items bringing effects (\"conditions\" action): { key: [names] }.\nconst usable = (await Promise.resolve(ctx.get(\"conditions\", { op: \"usable\" })).catch(() => null)) || {};\nconst slots = data.equipment;\nconst slotName = (id) => ((slots || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// ---------- actions ----------\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\n\nreturn {\n  /** The sheet of an item of the bag (tapped in the Container list). */\n  select(it) {\n    const actions = [];\n    const fx = usable[it.key];\n    if (fx && fx.length) actions.push({ label: \"Use (\" + fx.join(\", \") + \")\", cta: true, run: () => ctx.call(\"conditions\", { op: \"use\", index: it.index, key: it.key }) });\n    if (it.equipped) actions.push({ label: it.inSlots.length ? \"Unequip (\" + slotNames(it.inSlots) + \")\" : \"Unequip\", run: () => unequip(it) });\n    if (!slots) {\n      if (!it.equipped) actions.push({ label: \"Equip\", run: () => equip(it) });\n    } else for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s) });\n    if (data.others.length)\n      actions.push({\n        label: \"Give…\",\n        withQty: true,\n        run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move(me.loc, { kind: \"inventory\", path }, it)(qty) }),\n      });\n    if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(me.loc, data.bank.loc, it) });\n    for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(me.loc, s.loc, it) });\n    for (const shop of data.shops) {\n      const p = shop.sell[it.index];\n      if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n    }\n    itemSheet({ item: it, actions, maxQty: it.qty, subtitle: it.inSlots.length ? \"Equipped: \" + slotNames(it.inSlots) : undefined });\n  },\n\n  /** \"used (with equipped) unit\" for a capacity { used, all }. */\n  cap(v) {\n    return v ? v.used + (v.all !== v.used ? \" (\" + v.all + \")\" : \"\") + \" \" + data.unit : \"\";\n  },\n\n  /** The capacity of an inventory tab (null: All). */\n  tabCap(tab) {\n    if (tab === null) return me.max !== null || me.used ? this.cap({ used: me.used, all: me.usedAll }) : \"\";\n    return this.cap(me.tabCap && me.tabCap[tab]);\n  },\n\n  /** What an item of the bag carries when dragged (the Container list asks the part it is in). */\n  carry: (it) => ({ from: \"bag\", item: it }),\n\n  /** Dropped on the bag: out of a slot, or out of the bank, a stash or a shop (the source says how). */\n  accepts: (bag, src) => !!src.item && src.from !== \"bag\" && (src.from === \"slot\" || !!src.toBag),\n  dropped: (bag, src) => (src.from === \"slot\" ? unequip(src.item, src.slot) : src.toBag()),\n};\n",
                 "elements": [
                   {
                     "id": "bag-18",
@@ -710,8 +710,34 @@
                                   {
                                     "id": "lyq7gw32",
                                     "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "coins"
+                                    "effect": "menu",
+                                    "menu": "coins-menu",
+                                    "params": [
+                                      {
+                                        "key": "purse",
+                                        "value": "me.purse"
+                                      },
+                                      {
+                                        "key": "from",
+                                        "value": "me.loc"
+                                      },
+                                      {
+                                        "key": "currencies",
+                                        "value": "currencies"
+                                      },
+                                      {
+                                        "key": "others",
+                                        "value": "others"
+                                      },
+                                      {
+                                        "key": "bank",
+                                        "value": "bank"
+                                      },
+                                      {
+                                        "key": "stashes",
+                                        "value": "stashes"
+                                      }
+                                    ]
                                   }
                                 ]
                               }
@@ -3257,6 +3283,216 @@
       ]
     }
   ],
+  "menus": [
+    {
+      "id": "coins-menu",
+      "name": "Coins",
+      "title": "Coins",
+      "vars": [
+        {
+          "name": "purse",
+          "desc": "What the player has (shown)"
+        },
+        {
+          "name": "from",
+          "desc": "Where the coins are taken from (a place)"
+        },
+        {
+          "name": "currencies",
+          "desc": "The currencies (one input each)"
+        },
+        {
+          "name": "others",
+          "desc": "The other players (to give to)"
+        },
+        {
+          "name": "bank",
+          "desc": "The open bank, if any"
+        },
+        {
+          "name": "stashes",
+          "desc": "The open stashes"
+        }
+      ],
+      "elements": [
+        {
+          "id": "coins-1",
+          "type": "text",
+          "label": "Available: {purse}",
+          "style": "muted"
+        },
+        {
+          "id": "coins-amount",
+          "type": "group",
+          "label": "Amount",
+          "style": "card",
+          "children": [
+            {
+              "id": "coins-2",
+              "type": "list",
+              "path": "currencies",
+              "layout": "grid",
+              "empty": "",
+              "children": [
+                {
+                  "id": "coins-3",
+                  "type": "input",
+                  "label": "{item}",
+                  "key": "coins.{item}",
+                  "inputKind": "number",
+                  "min": "0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "coins-give",
+          "type": "group",
+          "label": "Give",
+          "style": "card",
+          "when": "others.length",
+          "children": [
+            {
+              "id": "coins-4",
+              "type": "row",
+              "children": [
+                {
+                  "id": "coins-5",
+                  "type": "input",
+                  "label": "To",
+                  "key": "to",
+                  "inputKind": "choice",
+                  "choices": "others",
+                  "choiceLabel": "item.name",
+                  "choiceValue": "item.path",
+                  "style": "wide"
+                },
+                {
+                  "id": "coins-6",
+                  "type": "button",
+                  "label": "Give",
+                  "actions": [
+                    {
+                      "id": "coins-7",
+                      "trigger": "tap",
+                      "effect": "action",
+                      "action": "pay",
+                      "closeMenu": true,
+                      "params": [
+                        {
+                          "key": "from",
+                          "value": "from"
+                        },
+                        {
+                          "key": "to",
+                          "value": "{ kind: \"inventory\", path: input.to }"
+                        },
+                        {
+                          "key": "amount",
+                          "value": "input.coins"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "coins-put",
+          "type": "group",
+          "label": "Put away",
+          "style": "card",
+          "when": "bank || stashes.length",
+          "children": [
+            {
+              "id": "coins-bank",
+              "type": "group",
+              "when": "bank",
+              "children": [
+                {
+                  "id": "coins-8",
+                  "type": "button",
+                  "label": "Deposit in bank",
+                  "actions": [
+                    {
+                      "id": "coins-9",
+                      "trigger": "tap",
+                      "effect": "action",
+                      "action": "pay",
+                      "closeMenu": true,
+                      "params": [
+                        {
+                          "key": "from",
+                          "value": "from"
+                        },
+                        {
+                          "key": "to",
+                          "value": "bank.loc"
+                        },
+                        {
+                          "key": "amount",
+                          "value": "input.coins"
+                        }
+                      ]
+                    }
+                  ],
+                  "style": "wide"
+                }
+              ]
+            },
+            {
+              "id": "coins-10",
+              "type": "list",
+              "path": "stashes",
+              "empty": "",
+              "children": [
+                {
+                  "id": "coins-11",
+                  "type": "button",
+                  "label": "Put in {item.title}",
+                  "actions": [
+                    {
+                      "id": "coins-12",
+                      "trigger": "tap",
+                      "effect": "action",
+                      "action": "pay",
+                      "closeMenu": true,
+                      "params": [
+                        {
+                          "key": "from",
+                          "value": "from"
+                        },
+                        {
+                          "key": "to",
+                          "value": "item.loc"
+                        },
+                        {
+                          "key": "amount",
+                          "value": "input.coins"
+                        }
+                      ]
+                    }
+                  ],
+                  "style": "wide"
+                }
+              ],
+              "layout": "stack"
+            }
+          ]
+        },
+        {
+          "id": "coins-13",
+          "type": "text",
+          "label": "Nobody to give coins to right now.",
+          "style": "muted",
+          "when": "!others.length && !bank && !stashes.length"
+        }
+      ]
+    }
+  ],
   "state": {
     "shops": {
       "Player Hub/Examples/Example merchant.md": {
@@ -3329,7 +3565,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Archives/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1797952492007
+      "lastSeen": 1798015431798
     }
   },
   "session": {

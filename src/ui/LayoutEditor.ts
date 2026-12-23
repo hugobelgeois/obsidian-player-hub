@@ -3,7 +3,7 @@
  * arranged by drag and drop. Fields of a Fantasy Statblocks layout can be placed as elements.
  */
 import { Modal, Notice, type App } from "obsidian";
-import { ELEMENT_TYPES, allElements, cloneElement, clonePart, findParent, newPart, type LayoutElement, type LayoutPart, type TabLayout } from "../layout/model";
+import { ELEMENT_TYPES, allElements, cloneElement, clonePart, findParent, newPart, type LayoutElement, type LayoutPart, type MenuDef, type TabLayout } from "../layout/model";
 import type { FsLayout } from "../layout/fantasy";
 import { globalElementName, hasLoop, linkGlobalElements, localElement } from "../layout/globals";
 import { fantasyLayouts, type DataContext } from "./editor/helpers";
@@ -60,6 +60,14 @@ export interface LayoutEditorOptions {
   };
   /** Editing one global element on its own (Settings → Parts): no other parts can be added or removed. */
   globalOnly?: boolean;
+  /** Settings → Menus: what "Open a menu" actions can open (changed in place). */
+  menus?: MenuDef[];
+  /**
+   * Editing one menu (Settings → Menus): the layout's only part is the menu (its elements are the
+   * menu's); its settings are the menu's (name, title, variables). The caller keeps
+   * `menu.elements` equal to that part's elements (Ctrl+Z replaces them).
+   */
+  menu?: MenuDef;
   /** The part selected when it opens (default: the first). */
   select?: LayoutPart;
   /** Called after every change (the caller saves). */

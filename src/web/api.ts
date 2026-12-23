@@ -10,6 +10,7 @@ export type {
   LayoutPayload,
   LinkView,
   Me,
+  MenuDef,
   MenuTemplate,
   NoteRef,
   NoteView,

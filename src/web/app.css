@@ -860,3 +860,55 @@ button.ph-sheet-item {
 .ph-s-h1 { font-size: 1.6em; font-weight: 700; }
 .ph-s-h2 { font-size: 1.3em; font-weight: 700; }
 .ph-s-h3 { font-size: 1.1em; font-weight: 600; }
+
+/* A menu (Settings → Menus): a sheet drawn by its elements. */
+.ph-menu-body {
+  margin-top: 8px;
+}
+.ph-input {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.9em;
+  color: var(--text-muted);
+}
+.ph-input > input,
+.ph-input > select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+/* A number input: − [value] +, never wider than its column. */
+.ph-stepper {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+.ph-stepper > input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  text-align: center;
+  padding: 9px 2px;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.ph-stepper > input::-webkit-outer-spin-button,
+.ph-stepper > input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.ph-stepper > .ph-btn {
+  flex: none;
+  width: 36px;
+  padding: 0;
+}
+/* In a row, an input takes the free space and the buttons line up with its box. */
+.ph-flex > .ph-input {
+  flex: 1;
+}
+.ph-flex:has(> .ph-input) {
+  align-items: flex-end;
+}
+/* Style "wide" on a button outside a row: the whole width. */
+.ph-btn.ph-s-wide { width: 100%; }

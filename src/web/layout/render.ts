@@ -4,7 +4,7 @@
  * Uses only `h` and `ui` from `base` to make things, so tests can run it with a fake DOM.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { BLOCKS_ACTION, LINKS_ACTION, PASSES, langList, pathKeys, type DataSource, type ElementAction, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { BLOCKS_ACTION, LINKS_ACTION, PASSES, actionArgs, langList, pathKeys, type DataSource, type ElementAction, type LayoutElement, type LayoutPart, type MenuDef } from "../../layout/model";
 import { firstBlockOf } from "../../vault/markdown";
 import { linkLabel, linksIn, unwrapLink, withLinks } from "../../layout/links";
 import { parse as parseYaml } from "yaml";
@@ -29,7 +29,11 @@ export interface BaseCtx {
     style(css: string): unknown;
     draggable(el: HTMLElement, o: { data: unknown; label?: string }): unknown;
     dropTarget(el: HTMLElement, o: { accept: (d: unknown) => unknown; drop: (d: unknown) => void }): unknown;
+    /** A panel over the page (a menu): `draw` fills its body and returns what to call when it closes. */
+    menu?(o: { title: string; draw(body: HTMLElement, close: () => void): Promise<() => void> }): unknown;
   };
+  /** The menus actions may open (Settings → Menus). */
+  menus?: MenuDef[];
   readonly markdown: string;
   note: string;
   tab: string;
@@ -93,15 +97,27 @@ const STYLES: Record<string, string> = {
 /** [[links]] in a text. */
 const LINK = /\[\[([^\]]+?)\]\]/g;
 
-/** Draws a part into `el`; returns what to call when it goes away (its scripts' cleanups). */
-export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCtx, fileUrl: (link: string) => string): Promise<() => void> {
+/** Drawing a menu (see MenuDef) instead of a part: its variables, the part functions of whoever opened it, how to close it. */
+export interface MenuRun {
+  vars: Scope;
+  api: unknown;
+  close(): void;
+}
+
+/** A menu as a part to draw (no data, no setup: its variables and inputs are its data). */
+export function menuPart(m: MenuDef): LayoutPart {
+  return { id: m.id, name: m.name, source: "none", elements: m.elements };
+}
+
+/** Draws a part (or a menu, with `menu`) into `el`; returns what to call when it goes away (its scripts' cleanups). */
+export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCtx, fileUrl: (link: string) => string, menu?: MenuRun): Promise<() => void> {
   const { h, ui } = base;
   const cleanups: (() => void)[] = [];
   const errors = new Set<string>();
   const onError = (e: Error) => errors.add(e.message);
   const done = () => cleanups.forEach((f) => f());
 
-  if (part.ownOnly && !base.editable) return done;
+  if (part.ownOnly && !base.editable && !menu) return done;
 
   // ---------- data ----------
   let data: unknown = null;
@@ -124,7 +140,8 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
   const names = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
   // `tables`: the tab's markdown tables, rows keyed by header (a name of the data wins over it).
   const tables = parsed(base.markdown).tables();
-  const top: Scope = { tables, ...names, data, here: data, note: base.note, tab: base.tab, editable: base.editable, ...(base.block ? { block: base.block } : {}) };
+  // `input`: what Input elements fill (a menu's own; read by its buttons' actions).
+  const top: Scope = { tables, ...names, ...(menu?.vars ?? {}), data: menu ? menu.vars : data, here: menu ? menu.vars : data, input: {}, note: base.note, tab: base.tab, editable: base.editable, ...(base.block ? { block: base.block } : {}) };
 
   if (part.css?.trim()) ui.style(part.css);
   /** Where the part's elements are drawn (see Drawn.inst): in the part, inside no global element yet. */
@@ -141,7 +158,7 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
     if (typeof out === "function") cleanups.push(out as () => void);
     return out;
   };
-  const api: unknown = (part.setup?.trim() ? await exec(part.setup, partCtx) : null) ?? {};
+  const api: unknown = menu ? menu.api : ((part.setup?.trim() ? await exec(part.setup, partCtx) : null) ?? {});
   top.part = api;
   if (part.id) {
     const rec: Drawn = { node: el, item: undefined, value: data, api, ui, inst: partInst };
@@ -320,7 +337,13 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
           break;
         }
         case "action":
-          if (a.action?.trim()) await base.call(a.action.trim(), a.args?.trim() ? evaluate(a.args, at, onError) : {});
+          if (a.action?.trim()) await base.call(a.action.trim(), actionArgs(a, (x) => evaluate(x, at, onError)) ?? {});
+          break;
+        case "menu":
+          openMenu(a, at);
+          break;
+        case "close":
+          menu?.close();
           break;
         case "part": {
           const name = a.fn?.trim() ?? "";
@@ -333,10 +356,25 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
         }
       }
       if (a.script?.trim()) await run(a.script, Object.assign(elementCtx(e, rec, scope), extra, { event: ev, trigger: a.trigger, targets: nodes }));
+      if (a.closeMenu && a.effect !== "menu") menu?.close();
     } catch (err) {
       base.toast(`${e.label || e.type}: ${(err as Error).message}`);
       console.error(err);
     }
+  }
+
+  /** Opens the menu an action names, its variables filled by the action's values (worked out in `at`). */
+  function openMenu(a: ElementAction, at: Scope) {
+    const m = base.menus?.find((x) => x.id === a.menu);
+    if (!m) throw new Error("its menu no longer exists (Settings → Menus).");
+    if (!ui.menu) throw new Error("menus can't open here.");
+    const vars: Scope = {};
+    for (const v of m.vars ?? []) vars[v.name] = undefined;
+    for (const p of a.params ?? []) if (p.key.trim()) vars[p.key.trim()] = p.value.trim() ? evaluate(p.value, at, onError) : undefined;
+    ui.menu({
+      title: fill(m.title ?? m.name, { ...at, ...vars }, onError) || m.name,
+      draw: (body, close) => renderPart(menuPart(m), body, base, fileUrl, { vars, api, close }),
+    });
   }
 
   /** Listens for the element's triggers (tap, double tap, hold, hover, swipes). */
@@ -486,7 +524,7 @@ function copyData(v: unknown): unknown {
 }
 
 /** Names a value passed down never hides. */
-const KEPT = ["part", "item", "parent", "index", "data", "note", "tab", "editable", "tables", "block"];
+const KEPT = ["part", "item", "parent", "index", "data", "note", "tab", "editable", "tables", "block", "input"];
 
 /** The scope inside an element passing `value` down: its fields by name, and `here`. */
 function inside(scope: Scope, value: unknown): Scope {

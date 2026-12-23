@@ -2,7 +2,7 @@
  * What the server and the phones send each other: types only, shared by both sides (the phone
  * imports them with `import type`, so nothing of Obsidian reaches its bundle).
  */
-import type { LayoutPart } from "./layout/model";
+import type { LayoutPart, MenuDef } from "./layout/model";
 
 /** HTML rendered by Obsidian, with the CSS rules it needs (from Obsidian, the theme and other plugins such as statblocks). */
 export interface RenderedHtml {
@@ -78,6 +78,7 @@ export interface HtmlPayload extends RenderedHtml {
 
 /** A part of a layout as the phone draws it (layout/render.ts): script elements' vault files already read into `script`. */
 export type PartView = LayoutPart;
+export type { MenuDef };
 
 /** A tab drawn by its layout's parts (see LayoutPage.svelte). */
 export interface LayoutPayload {
@@ -89,6 +90,8 @@ export interface LayoutPayload {
   markdown: string;
   /** Parts may save the text (the player's own note). */
   editable: boolean;
+  /** The menus their actions may open (Settings → Menus), script files read in as for parts. */
+  menus?: MenuDef[];
 }
 
 export type PagePayload = LayoutPayload | HtmlPayload;

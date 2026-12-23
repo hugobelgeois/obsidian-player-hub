@@ -90,7 +90,8 @@ export type ElementType =
   | "icon"
   | "button"
   | "note"
-  | "script";
+  | "script"
+  | "input";
 
 /**
  * Code blocks an element reads (its value; containers pass it down, lists list it):
@@ -167,7 +168,7 @@ export interface LayoutElement {
   /** Table: looks of the header row, or no header row. */
   headerFormat?: TextFormat;
   hideHeader?: boolean;
-  /** Bar: expression of the maximum. */
+  /** Bar: expression of the maximum; input (number): of its largest value. */
   max?: string;
   /** Collapse: open at first. */
   open?: boolean;
@@ -193,10 +194,47 @@ export interface LayoutElement {
    * those languages reads the block drawn.
    */
   vaultBlocks?: string;
+  /** Input: the name of the variable it fills (`input.<key>`; may hold {expressions}, and dots: "coins.{item}"). */
+  key?: string;
+  /** Input: a number, a text, or one of a list (a dropdown). */
+  inputKind?: "number" | "text" | "choice";
+  /** Input (number): its smallest and largest values, expressions. */
+  min?: string;
+  /** Input (choice): the list it picks from (an expression); each entry shows `choiceLabel` and gives `choiceValue` (item = the entry). */
+  choices?: string;
+  choiceLabel?: string;
+  choiceValue?: string;
+}
+
+/** A variable of a menu: what whoever opens it gives (as a name in its elements' expressions). */
+export interface MenuVar {
+  name: string;
+  /** What it is, for whoever fills it. */
+  desc?: string;
+}
+
+/**
+ * A menu: a panel over the page, made of elements like a part (Settings → Menus; the layout
+ * editor). An action's "Open a menu" opens it, filling its variables; its Input elements fill
+ * `input`, which its buttons' actions read (e.g. { amount: input.coins }).
+ */
+export interface MenuDef {
+  id: string;
+  name: string;
+  /** Its title, with {expressions}. */
+  title?: string;
+  vars?: MenuVar[];
+  elements: LayoutElement[];
+}
+
+/** One named argument of an action (or variable of a menu) and the expression giving it. */
+export interface ActionParam {
+  key: string;
+  value: string;
 }
 
 export type TriggerKind = "tap" | "double" | "hold" | "hover" | "swipe-left" | "swipe-right" | "drag";
-export type EffectKind = "none" | "show" | "hide" | "toggle" | "scroll" | "link" | "action" | "part";
+export type EffectKind = "none" | "show" | "hide" | "toggle" | "scroll" | "link" | "action" | "part" | "menu" | "close";
 
 export const TRIGGERS: Record<TriggerKind, string> = {
   tap: "Tap",
@@ -216,6 +254,8 @@ export const EFFECTS: Record<EffectKind, string> = {
   link: "Open a link",
   action: "Run an action",
   part: "Call the part's function",
+  menu: "Open a menu",
+  close: "Close the menu",
 };
 
 /** One trigger of an element and what it does: an effect (on a target), then an optional script. */
@@ -239,6 +279,12 @@ export interface ElementAction {
   fn?: string;
   /** Action or function: the arguments, an expression ({ key: item.key }); for a function, an array gives several. */
   args?: string;
+  /** Action: its arguments one by one (name = expression), instead of `args`; menu: the values of its variables. */
+  params?: ActionParam[];
+  /** Menu: the id of the menu it opens (Settings → Menus). */
+  menu?: string;
+  /** Inside a menu: the menu closes once the effect is done. */
+  closeMenu?: boolean;
   /** Runs after the effect, with the element's ctx plus ctx.event, ctx.trigger and ctx.targets. */
   script?: string;
 }
@@ -319,7 +365,19 @@ export const ELEMENT_TYPES: Record<ElementType, { name: string; icon: string; co
   button: { name: "Button", icon: "mouse-pointer-click", container: false, desc: "A button; its script says what a tap does (ctx.tap)." },
   note: { name: "Note text", icon: "file-text", container: false, desc: "The tab's text, as in the vault." },
   script: { name: "Script", icon: "code", container: false, desc: "Drawn by its script (ctx.el, ctx.h…)." },
+  input: { name: "Input", icon: "pencil-line", container: false, desc: "A number, a text or a choice the player fills: input.<its name> for the buttons' actions." },
 };
+
+/** A new menu, with nothing in it. */
+export function newMenu(name: string): MenuDef {
+  return { id: newId(), name, title: name, vars: [], elements: [] };
+}
+
+/** An action's arguments: its named ones (each expression worked out by `evaluate`), else its expression. */
+export function actionArgs(a: Pick<ElementAction, "args" | "params">, evaluate: (expr: string) => unknown): unknown {
+  if (a.params?.length) return Object.fromEntries(a.params.filter((p) => p.key.trim()).map((p) => [p.key.trim(), p.value.trim() ? evaluate(p.value) : undefined]));
+  return a.args?.trim() ? evaluate(a.args) : undefined;
+}
 
 export function newElement(type: ElementType, o: Partial<LayoutElement> = {}): LayoutElement {
   const e: LayoutElement = { id: newId(), type, ...o };

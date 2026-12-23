@@ -2,7 +2,7 @@ import { Notice, PluginSettingTab, Setting, TFile, TFolder, debounce, normalizeP
 import { IconSuggestModal } from "./IconSuggestModal";
 import type { Pages } from "../pages/registry";
 import { newTemplate, tabLayouts, type PageTemplate, type TabLayout, type TabRule } from "../settings";
-import { elementLangs, newElement, newId, type LayoutElement, type LayoutPart } from "../layout/model";
+import { allElements, elementLangs, newElement, newId, newMenu, type LayoutElement, type LayoutPart, type MenuDef } from "../layout/model";
 import { elementLists, globalElementName, holdsElement, unlinkElement } from "../layout/globals";
 import { LayoutEditor } from "./LayoutEditor";
 import { codeArea } from "./codeArea";
@@ -195,6 +195,7 @@ export class HubSettingsTab extends PluginSettingTab {
 
     if (s.developer) this.drawScripts(fold("g:scripts", "Scripts", "Libraries, actions and block views, run in Obsidian"));
     this.drawGlobalElements(fold("g:parts", "Global elements", s.globalElements.length ? `${s.globalElements.length} global element(s), shared by parts and tabs` : "Elements shared by several parts and tabs"));
+    this.drawMenus(fold("g:menus", "Menus", s.menus.length ? `${s.menus.length} menu(s), opened by buttons of any page` : "Panels over the page, opened by buttons"));
 
     this.drawTemplates(el);
   }
@@ -263,6 +264,93 @@ export class HubSettingsTab extends PluginSettingTab {
     draw();
   }
 
+  /** Menus: panels made in the layout editor, opened by an element's action "Open a menu" (any page). */
+  private drawMenus(el: HTMLElement) {
+    const s = this.hub.settings;
+    const draw = () => {
+      el.empty();
+      el.createDiv({
+        cls: "setting-item-description",
+        text: "A menu is a panel over the page, made of elements like a part: Inputs for what the player fills, Buttons whose actions use them. A button of any page opens it with its action \"Open a menu\", giving it its variables (e.g. who pays, what is sold).",
+      });
+      new Setting(el)
+        .setName("Add a menu")
+        .addButton((b) =>
+          b.setIcon("plus").onClick(() => {
+            const m = newMenu(`Menu ${s.menus.length + 1}`);
+            s.menus.push(m);
+            this.saveSoon();
+            draw();
+            this.editMenu(m, draw);
+          }),
+        );
+      for (const m of s.menus) {
+        const uses = this.menuUses(m);
+        new Setting(el)
+          .setName(m.name)
+          .setDesc([m.vars?.length ? `Variables: ${m.vars.map((v) => v.name).join(", ")}` : "", uses ? `Opened by ${uses} action(s)` : "Opened by no action yet"].filter(Boolean).join(" · "))
+          .addExtraButton((b) => b.setIcon("pencil").setTooltip("Edit").onClick(() => this.editMenu(m, draw)))
+          .addExtraButton((b) =>
+            b
+              .setIcon("trash")
+              .setTooltip(uses ? "Delete: the actions opening it will do nothing" : "Delete")
+              .onClick(async () => {
+                s.menus = s.menus.filter((x) => x !== m);
+                await this.hub.saveSettings();
+                this.hub.trigger("session");
+                draw();
+              }),
+          );
+      }
+    };
+    draw();
+  }
+
+  /** How many actions (of tabs, global elements and menus) open this menu. */
+  private menuUses(m: MenuDef): number {
+    let n = 0;
+    for (const list of [...this.allLists(), ...this.hub.settings.globalElements.map((g) => [g]), ...this.hub.settings.menus.map((x) => x.elements)])
+      for (const e of allElements(list)) for (const a of e.actions ?? []) if (a.effect === "menu" && a.menu === m.id) n++;
+    return n;
+  }
+
+  /** Edits a menu in the layout editor: its only part is the menu itself, drawn with a character's note. */
+  private editMenu(m: MenuDef, redraw: () => void) {
+    const s = this.hub.settings;
+    const layout: TabLayout = { parts: [{ id: m.id, name: m.name, source: "none", elements: m.elements }] };
+    const chars = this.hub.characters();
+    new LayoutEditor(this.app, {
+      title: `Menu "${m.name}"`,
+      layout,
+      globalOnly: true,
+      menu: m,
+      menus: s.menus,
+      others: [],
+      actions: this.actionNames(),
+      developer: s.developer,
+      globalElements: s.globalElements,
+      preview: chars.length
+        ? {
+            notes: chars.map((c) => ({ path: c.path, title: c.name })),
+            load: async (path: string) => ({ path, markdown: "", text: "", tabText: "", player: path, editable: true }),
+            get: (name: string, args: unknown, player: string | null) => this.callResult(name, args, player),
+            globalCss: s.globalCss,
+          }
+        : undefined,
+      select: layout.parts[0],
+      onChange: () => {
+        // (Ctrl+Z puts copies back: the menu keeps the part's elements)
+        m.elements = layout.parts[0]?.elements ?? [];
+        this.saveSoon();
+      },
+      onDone: async () => {
+        await this.hub.saveSettings();
+        this.hub.trigger("session");
+        redraw();
+      },
+    }).open();
+  }
+
   /** Every element list of the tabs' layouts. */
   private allLists() {
     return elementLists(tabLayouts(this.hub.settings));
@@ -315,6 +403,7 @@ export class HubSettingsTab extends PluginSettingTab {
       actions: this.actionNames(),
       developer: s.developer,
       globalElements: s.globalElements,
+      menus: s.menus,
       preview,
       select: frame,
       onChange: () => this.saveSoon(),
@@ -563,6 +652,7 @@ export class HubSettingsTab extends PluginSettingTab {
         actions: this.actionNames(),
         developer: this.hub.settings.developer,
         globalElements: this.hub.settings.globalElements,
+        menus: this.hub.settings.menus,
         preview: this.previewOf(t, title),
         onChange: () => {
           edit(title, (r) => (r.layout = layout));

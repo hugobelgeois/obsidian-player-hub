@@ -13,12 +13,13 @@ import { scopeCss } from "../ui/scopeCss";
  * given; its CSS scoped under `scope` into `style`; drags and the player picker are phone-only),
  * toasts as notices, no dice.
  */
-export function obsidianBase(o: Pick<BaseCtx["ui"], "text" | "sheet"> & { style: HTMLStyleElement; scope: string }): Pick<BaseCtx, "h" | "ui" | "toast"> & { roll: () => null } {
+export function obsidianBase(o: Pick<BaseCtx["ui"], "text" | "sheet" | "menu"> & { style: HTMLStyleElement; scope: string }): Pick<BaseCtx, "h" | "ui" | "toast"> & { roll: () => null } {
   return {
     h: h as BaseCtx["h"],
     ui: {
       text: o.text,
       sheet: o.sheet,
+      menu: o.menu,
       style: (css: string) => {
         o.style.textContent += "\n" + scopeCss(css, o.scope);
       },

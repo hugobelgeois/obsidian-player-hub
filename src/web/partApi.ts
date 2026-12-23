@@ -83,6 +83,31 @@ export function makeUi(deps: UiDeps) {
     sheet(o: SheetOptions) {
       return overlay(Sheet, { opts: o });
     },
+    /**
+     * A menu (Settings → Menus): a panel like a sheet, whose body `draw` fills with the menu's
+     * elements; what `draw` returns is called when it closes (✕, a tap outside, or an action closing it).
+     */
+    menu(o: { title: string; draw(body: HTMLElement, close: () => void): Promise<() => void> }) {
+      const body = h("div", { class: "ph-group ph-menu-body" });
+      const panel = h("div", { class: "ph-sheet ph-menu", role: "dialog", "aria-modal": "true" });
+      const bg = h("div", { class: "ph-sheet-bg", role: "presentation" }, panel);
+      let stop: (() => void) | null = null;
+      let closed = false;
+      const close = track(() => {
+        closed = true;
+        stop?.();
+        bg.remove();
+      });
+      panel.append(h("div", { class: "ph-row" }, h("h2", { text: o.title }), h("span", { class: "ph-spacer" }), h("button", { class: "ph-btn ghost", "aria-label": "Close", text: "✕", onclick: close })), body);
+      bg.addEventListener("click", (ev) => {
+        if (ev.target === bg) close();
+      });
+      document.body.append(bg);
+      o.draw(body, close)
+        .then((f) => (closed ? f() : (stop = f)))
+        .catch((e: Error) => body.append(h("div", { class: "ph-part-errors", text: e.message })));
+      return close;
+    },
     /** Adds CSS to the page while the part is shown. */
     style(css: string) {
       return track(addStyle(css));

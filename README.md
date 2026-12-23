@@ -133,7 +133,8 @@ In the tree, **Shift+click** selects every element between the last click and th
 | **Bar** | A value out of a maximum. | Value, maximum. |
 | **Image** | An image of the vault, by file name or link (`Dara.webp`, `[[Maps/Town.png]]`). | Image. |
 | **Icon** | SVG markup (e.g. an item's type icon). | SVG markup. |
-| **Button** | A button. Its script says what a tap does. | Label, script. |
+| **Button** | A button. Its actions say what a tap does. | Label, actions. |
+| **Input** | A number (with − and +), a text or a choice the player fills. What is filled is `input.<its variable>`, for the buttons' actions. | Variable (may hold `{expressions}`: `coins.{item}` gives one number per currency, `input.coins` = `{ gp: 3, sp: 0 }`), kind, smallest and largest value, starting value; a choice's entries (an expression giving a list), what each shows and what it gives. |
 | **Note text** | The tab's text, as in the vault, or one piece of it (a table, code block, math block, callout, footnote, horizontal rule). The whole text's buttons and checkboxes work on the player's own note. | Shows (the whole text, or a piece and which one: 1 for the first), hide statblocks. |
 | **Script** | Whatever its script draws. | Script, or a `.js` file of the vault. |
 
@@ -213,7 +214,7 @@ In **Text**, **Label**, **Title** and **Style**, anything between braces is an e
 | `h1`, `h2`, `h3` | Heading sizes. |
 | `right`, `center` | Text alignment. |
 | `end` | Pushed to the right of a row. |
-| `wide` | Takes the free space of a row. |
+| `wide` | Takes the free space of a row; a button elsewhere takes the whole width. |
 | `tag` | A pill. |
 | `ghost`, `compact` | On a button: no frame; small. |
 
@@ -230,9 +231,12 @@ Any element can react to the player: open it in the layout editor and, under **A
   - *Show*, *Hide* or *Show / hide* an element or a part of the page (pick it in **Which**);
   - *Scroll to* an element or a part;
   - *Open a link*: a `[[note]]` or an item, as when a link is tapped; it may hold `{expressions}`, such as `{item.ref}`;
-  - *Run an action* (Settings → Scripts → Actions); in Developer mode, **Arguments** is an expression such as `{ key: item.key }`;
+  - *Run an action* (Settings → Scripts → Actions), with **Arguments**: one row per name the action reads, its value an expression (`item.key`, `input.amount`). Drag a field of the Data list or a menu variable onto a value box to write its name there. In Developer mode, with no rows, **Arguments** is one expression such as `{ key: item.key }`;
+  - *Open a menu* (see Menus below), with a value for each of its variables;
+  - *Close the menu* (in a menu);
   - *Call the part's function*: one of the functions the part's setup script returns (`ctx.part`), such as `select` in the inventory examples; in Developer mode, **Arguments** is an expression, and an array gives several (`[parent, item]`);
   - *Only the script*.
+- **Then close the menu** (actions of elements of a menu): the menu closes once the action is done.
 - **Script** (Developer mode): runs after it, with the element's `ctx` (see below) plus `ctx.event`, `ctx.trigger` and `ctx.targets` (the elements it showed or hid).
 
 Turn on **Hidden at first** on an element to keep it out of sight until an action shows it. What actions show or hide stays that way when the page is drawn again.
@@ -240,7 +244,7 @@ Turn on **Hidden at first** on an element to keep it out of sight until an actio
 **Drag and drop**: hold the element (or drag it with the mouse) and drop it on one of the places listed in **Drop on**: elements or whole parts, of any part of the page. The places that accept it light up. **Only when** (optional) is an expression that must be true where it is dropped; with **When dropped**, it can read what it is dropped on: `target` (its list entry, or the data of an element reading its own data), `targetParent`, `targetValue`, and `targetPart` (that part's functions). *Call the part's function* then offers **Function of**: this element's part, or the part it is dropped on. An element can have several drag actions, each with its own drop places.
 
 The inventory examples are made with actions only:
-- an item line's tap calls the part's `select` (its sheet); the Coins… / Withdraw… buttons call `coins`; Haggle calls `haggle`;
+- an item line's tap calls the part's `select` (its sheet); the Coins… button opens the *Coins* menu; Withdraw… calls `coins`; Haggle calls `haggle`;
 - a bag item drags onto an equipment slot, the bank, a stash or a shop: Only when `targetPart.accepts(target, { from: "bag", item })`, then that part's `dropped`;
 - an equipped item drags onto another slot or those places the same way, and onto the bag (unequipped);
 - an item of the bank, a stash or a shop drags onto the bag (its part's `toBag`: take or buy).
@@ -250,6 +254,18 @@ Layouts saved before actions are brought up to date once when the plugin loads: 
 In a list, an action acts on the element of **its own entry**: a tap on an item line shows that item's details, not every item's.
 
 With a Double tap action, a single tap waits a moment to see whether a second one comes. Actions don't run in the editor's Live view: there, clicks select, and elements hidden at first are shown faded.
+
+## Menus
+
+A menu is a window the page opens over itself, made of elements like a tab: **Settings → Menus**, **Add a menu**, then **Edit** opens it in the layout editor. Any element's action can open it (*Open a menu*), from any page.
+
+A menu has a **Name** (shown in the actions' menu list), a **Title** (may hold `{expressions}` of its variables: `Coins of {who}`) and **Variables**: what the one opening it must give (each with a description). In the action that opens it, each variable gets a value, an expression read where the action is (`me.purse`, `item`). Inside the menu, the variables are the data: the Data list shows them under **Menu variables**, to drag onto elements or into the boxes of settings, like the fields of a code block. The **Inputs** of the menu are listed there too (`input.amount`).
+
+Inputs and buttons do the work: a button's *Run an action* gives the action what the player filled (`amount` = `input.coins`), and **Then close the menu** closes it after.
+
+The *Coins* menu (Bag tab) is the example: the variables `purse`, `from`, `currencies`, `others`, `bank`, `stashes`; three cards: *Amount*, a grid of the currencies with one Input each (`coins.{item}`); *Give*, a row with a choice of the player (style `wide`) and a **Give** button (action `pay`, `to` = `{ kind: "inventory", path: input.to }`); **Deposit in bank** (`to` = `bank.loc`); one **Put in …** button per open stash (`to` = `item.loc`), both in *Put away*, style `wide`.
+
+On the phone a menu is a window closed by ✕ or a tap outside it; in a note's code block, an Obsidian window.
 
 ## Scripts on elements
 

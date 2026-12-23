@@ -637,3 +637,24 @@
 .phle-row .phle-part-fold:empty { cursor: default; }
 .phle-subhead { margin: 8px 0 2px; font-size: var(--font-ui-smaller); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .phle-data-block .phle-part-fold { display: inline-flex; cursor: pointer; }
+
+/* A Data field dragged over a text box: dropping writes it there. */
+.player-hub-layout-editor input.phle-drop-text,
+.player-hub-layout-editor textarea.phle-drop-text {
+  outline: 2px dashed var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+/* An argument or menu variable line: name and value side by side. */
+.player-hub-layout-editor .phle-param {
+  padding: 4px 0;
+  border-top: none;
+}
+.player-hub-layout-editor .phle-param .setting-item-control {
+  flex: 1 1 auto;
+  gap: 6px;
+}
+.player-hub-layout-editor .phle-param .setting-item-control input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}

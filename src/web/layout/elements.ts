@@ -182,7 +182,81 @@ export const DRAWERS: Record<string, Drawer> = {
   script(r, { e, scope }) {
     return r.base.h("div", { class: r.classes(e, scope, "") });
   },
+
+  input(r, { e, scope, value }) {
+    const { h } = r.base;
+    const store = scope.input as Record<string, unknown> | undefined;
+    if (!store || typeof store !== "object") return;
+    const key = fill(e.key, scope, r.onError).trim() || e.id;
+    const kind = e.inputKind ?? "number";
+    const label = fill(e.label, scope, r.onError);
+    const node = h("label", { class: r.classes(e, scope, "ph-field ph-input") }, label || null);
+    const num = (x: string | undefined) => {
+      const n = x?.trim() ? Number(evaluate(x, scope, r.onError)) : NaN;
+      return Number.isFinite(n) ? n : undefined;
+    };
+    if (kind === "choice") {
+      const list = evaluate(e.choices, scope, r.onError);
+      const entries = Array.isArray(list) ? list : [];
+      const at = (item: unknown) => ({ ...scope, ...(item && typeof item === "object" && !Array.isArray(item) ? (item as Scope) : {}), item });
+      const labelOf = (x: unknown) => (e.choiceLabel?.trim() ? show(evaluate(e.choiceLabel, at(x), r.onError)) : show(pick(x, ["name", "title", "label"]) ?? x));
+      const valueOf = (x: unknown) => (e.choiceValue?.trim() ? evaluate(e.choiceValue, at(x), r.onError) : (pick(x, ["path", "id", "key", "value"]) ?? x));
+      const values = entries.map(valueOf);
+      const cur = getPath(store, key);
+      let i = values.findIndex((v) => same(v, cur));
+      if (i < 0 && values.length) setPath(store, key, values[(i = 0)]);
+      const select = h("select", { onchange: (ev: Event) => setPath(store, key, values[Number((ev.target as HTMLSelectElement).value)]) });
+      entries.forEach((x, j) => select.append(h("option", { value: String(j), text: labelOf(x), selected: j === i })));
+      node.append(select);
+      return node;
+    }
+    if (kind === "text") {
+      if (getPath(store, key) === undefined) setPath(store, key, empty(value) ? "" : show(value));
+      node.append(h("input", { type: "text", value: show(getPath(store, key)), oninput: (ev: Event) => setPath(store, key, (ev.target as HTMLInputElement).value) }));
+      return node;
+    }
+    const min = num(e.min);
+    const max = num(e.max);
+    const clamp = (n: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, Number.isFinite(n) ? n : 0));
+    if (getPath(store, key) === undefined) setPath(store, key, clamp(Number(value ?? min ?? 0)));
+    const field = h("input", { type: "number", inputmode: "numeric", min, max, value: String(getPath(store, key)) }) as HTMLInputElement;
+    const put = (n: number) => {
+      setPath(store, key, clamp(n));
+      field.value = String(getPath(store, key));
+    };
+    field.addEventListener("change", () => put(Number(field.value)));
+    const step = (by: number) => () => put(Number(getPath(store, key)) + by);
+    node.append(h("div", { class: "ph-stepper" }, h("button", { class: "ph-btn", type: "button", text: "−", onclick: step(-1) }), field, h("button", { class: "ph-btn", type: "button", text: "+", onclick: step(1) })));
+    return node;
+  },
 };
+
+/** The first of these fields an object has. */
+function pick(x: unknown, keys: string[]): unknown {
+  if (!x || typeof x !== "object") return undefined;
+  for (const k of keys) if ((x as Record<string, unknown>)[k] !== undefined) return (x as Record<string, unknown>)[k];
+  return undefined;
+}
+
+const same = (a: unknown, b: unknown) => a === b || (a !== null && typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
+
+/** A value at a dotted path ("coins.gp") of the inputs. */
+function getPath(o: Record<string, unknown>, path: string): unknown {
+  let cur: unknown = o;
+  for (const k of path.split(".")) cur = cur && typeof cur === "object" ? (cur as Record<string, unknown>)[k] : undefined;
+  return cur;
+}
+
+/** Sets a value at a dotted path of the inputs (objects made on the way). */
+function setPath(o: Record<string, unknown>, path: string, v: unknown) {
+  const keys = path.split(".");
+  let cur = o;
+  for (const k of keys.slice(0, -1)) {
+    if (!cur[k] || typeof cur[k] !== "object") cur[k] = {};
+    cur = cur[k] as Record<string, unknown>;
+  }
+  cur[keys[keys.length - 1]] = v;
+}
 
 /** A table element's table: rows of arrays, or of objects read by column key (any case). */
 function table(r: PartRun, value: unknown, e: LayoutElement): HTMLElement {

@@ -1,6 +1,6 @@
 /** The left column: element types, block fields, global elements, and the Data list (code block data to bind). */
 import { Notice, setIcon } from "obsidian";
-import { ELEMENT_TYPES, BLOCKS_ACTION, LANGS_ACTION, PASSES, newElement, type ElementType, type DataSource, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { ELEMENT_TYPES, BLOCKS_ACTION, LANGS_ACTION, PASSES, allElements, newElement, type ElementType, type DataSource, type LayoutElement, type LayoutPart } from "../../layout/model";
 import { blockFields, fieldElement, fsFields } from "../../layout/fantasy";
 import { readStatblock } from "../../layout/statblock";
 import { evaluate, type Scope } from "../../layout/expr";
@@ -46,7 +46,38 @@ export function drawPalette(ed: LayoutEditor) {
     for (const f of fields ?? []) paletteChip(ed, list, kindIcon(f.kind), f.label, `${f.key} (${f.kind})`, () => fieldElement(f));
   }
   drawGlobalElements(ed, el);
+  drawVariables(ed, el);
   drawData(ed, el);
+}
+
+/**
+ * A menu's variables and the part's Inputs (input.<name>): drag one onto an element (it shows it)
+ * or into a setting box (an action's value, a Show when…).
+ */
+function drawVariables(ed: LayoutEditor, el: HTMLElement) {
+  const part = ed.sel?.part;
+  if (!part) return;
+  const m = ed.o.menu;
+  const inputs = [...allElements(part.elements)].filter((e) => e.type === "input");
+  if (!m?.vars?.length && !inputs.length) return;
+  el.createDiv({ cls: "phle-head", text: m ? "Menu variables" : "Inputs" });
+  el.createDiv({ cls: "phle-hint", text: "Drag one onto an element (it shows it) or into a setting box (an action's argument, a Show when…). Click one for a new element." });
+  const fields: Record<string, unknown> = {};
+  for (const v of m?.vars ?? []) fields[v.name] = v.desc ?? "";
+  if (inputs.length) {
+    const input: Record<string, unknown> = {};
+    for (const i of inputs) {
+      // "coins.{item}": one value per entry of a list, under coins.
+      const many = /\{/.test(i.key ?? "");
+      const path = (i.key ?? "").replace(/\.?\{.*$/, "").trim() || i.id;
+      const keys = path.split(".");
+      let at = input;
+      for (const k of keys.slice(0, -1)) at = (at[k] ??= {}) as Record<string, unknown>;
+      at[keys[keys.length - 1]] = many ? {} : i.inputKind === "text" ? "" : i.inputKind === "choice" ? "(the choice)" : 0;
+    }
+    fields.input = input;
+  }
+  dataFields(ed, el.createDiv({ cls: "phle-data" }), fields, "", 0, "var");
 }
 
 /** Settings → Parts → Global elements: click or drag one to put it here, linked. */
@@ -327,6 +358,11 @@ export function bindDropped(ed: LayoutEditor, part: LayoutPart, e: LayoutElement
  * reads), or a code block of the Data list (`block:{from, lang}`: it reads that block itself).
  */
 export function bind(part: LayoutPart, e: LayoutElement, path: string, ctx: string): boolean {
+  // A menu's variable or an input: read by name anywhere in it.
+  if (ctx === "var") {
+    e.path = path || undefined;
+    return true;
+  }
   const at = path.lastIndexOf("[]");
   if (ctx.startsWith("block:")) {
     const b = JSON.parse(ctx.slice(6)) as { from: "tab" | "note" | "notes"; lang: string };

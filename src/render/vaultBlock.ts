@@ -214,6 +214,7 @@ export class PartBlock extends DrawnBlock {
           if (html !== undefined) el.innerHTML = html;
         },
         sheet: (o: unknown) => new SheetModal(app, o as SheetOptions).open(),
+        menu: (o) => new MenuModal(app, o).open(),
         style: partStyle,
         scope: SCOPE,
       }),
@@ -239,8 +240,37 @@ export class PartBlock extends DrawnBlock {
         await this.save(findBlocks(markdown)[0]?.body ?? markdown);
       },
       block: { lang: this.lang, note: path, source: this.source },
+      menus: this.hub.settings.menus,
     };
     return renderPart(part, body, ctx, vaultFileUrl(app, path));
+  }
+}
+
+/** `ctx.ui.menu` in a note: a window drawing the menu's elements (styled as blocks in notes are). */
+class MenuModal extends Modal {
+  private stop: (() => void) | null = null;
+  private closed = false;
+
+  constructor(
+    app: App,
+    private o: { title: string; draw(body: HTMLElement, close: () => void): Promise<() => void> },
+  ) {
+    super(app);
+  }
+
+  onOpen() {
+    this.titleEl.setText(this.o.title);
+    const body = this.contentEl.createDiv({ cls: `${SCOPE.slice(1)} player-hub-vault-block` });
+    this.o
+      .draw(body, () => this.close())
+      .then((f) => (this.closed ? f() : (this.stop = f)))
+      .catch((e: Error) => body.createDiv({ cls: "ph-part-errors", text: e.message }));
+  }
+
+  onClose() {
+    this.closed = true;
+    this.stop?.();
+    this.contentEl.empty();
   }
 }
 

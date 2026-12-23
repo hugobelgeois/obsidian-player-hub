@@ -5,7 +5,7 @@ import { examplePart, KIT_GLOBAL_CSS, kitBlockElements } from "../src/kit/layout
 import { blockPart } from "../src/render/vaultBlock";
 import { loadSettings } from "../src/migrate";
 import { renderPart, resetActionState, type BaseCtx } from "../src/web/layout/render";
-import { newElement, newPart, type LayoutPart } from "../src/layout/model";
+import { newElement, newPart, type LayoutPart, type MenuDef } from "../src/layout/model";
 import { fieldElement, fsFields, fsToElements, type FsLayout } from "../src/layout/fantasy";
 import { readStatblock, writeStatblock } from "../src/layout/statblock";
 import { evaluate, fill } from "../src/layout/expr";
@@ -734,5 +734,75 @@ describe("data sources on the phone", () => {
     const { readSource } = await import("../src/web/layout/render");
     const base = { markdown: "```gems\ngem: [Simple, -, Air]\n```\n", note: "N.md", get: async () => null };
     expect(await readSource({ lang: "gems" }, base)).toEqual({ gem: ["Simple", "-", "Air"] });
+  });
+});
+
+describe("menus", () => {
+  const ev = { stopPropagation() {}, preventDefault() {}, clientX: 0, clientY: 0, pointerType: "mouse" };
+  const click = (el: El) => (el.handlers.click as unknown as (e: unknown) => void)(ev);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  /** A coins menu: its variables (from, purse, currencies, stashes), an input per currency, a button per stash. */
+  function coinsMenu(): MenuDef {
+    const input = newElement("input", { label: "{item}", key: "coins.{item}", inputKind: "number", min: "0" });
+    const put = newElement("button", {
+      label: "Put in {item.name}",
+      actions: [{ id: "p", trigger: "tap", effect: "action", action: "pay", closeMenu: true, params: [{ key: "from", value: "from" }, { key: "to", value: "item.loc" }, { key: "amount", value: "input.coins" }] }],
+    });
+    return {
+      id: "coins",
+      name: "Coins",
+      title: "Coins of {who}",
+      vars: [{ name: "who" }, { name: "from" }, { name: "currencies" }, { name: "stashes" }],
+      elements: [newElement("list", { path: "currencies", children: [input] }), newElement("list", { path: "stashes", children: [put] })],
+    };
+  }
+
+  it("opens a menu with its variables; its inputs fill what its buttons give an action, then it closes", async () => {
+    resetActionState();
+    const menu = coinsMenu();
+    const open = newElement("button", {
+      label: "Coins",
+      actions: [{ id: "o", trigger: "tap", effect: "menu", menu: "coins", params: [{ key: "who", value: "name" }, { key: "from", value: "loc" }, { key: "currencies", value: '["gp", "sp"]' }, { key: "stashes", value: "stashes" }] }],
+    });
+    const part = newPart("P", { source: "block", block: "inventory", elements: [open] });
+    const calls: [string, unknown][] = [];
+    const b = base({ markdown: "```inventory\nname: Arek\nloc: { kind: inventory, path: A.md }\nstashes:\n  - { name: Cave, loc: { kind: stash, path: S.md } }\n```", call: async (n, a) => (calls.push([n, a]), null) });
+    const menus: { title: string; body: El; closed: boolean }[] = [];
+    Object.assign(b.ctx, { menus: [menu] });
+    Object.assign(b.ctx.ui, {
+      menu: (o: { title: string; draw(body: HTMLElement, close: () => void): Promise<() => void> }) => {
+        const m = { title: o.title, body: new El("div"), closed: false };
+        menus.push(m);
+        void o.draw(m.body as unknown as HTMLElement, () => (m.closed = true));
+      },
+    });
+    const el = await draw(part, b);
+    click(el.find((x) => x.attrs["data-ph-el"] === open.id)!);
+    await tick();
+    expect(menus).toHaveLength(1);
+    expect(menus[0].title).toBe("Coins of Arek");
+    const body = menus[0].body;
+    const inputs = body.all((x) => x.tag === "input");
+    expect(inputs).toHaveLength(2);
+    // The player types 3 gp: the input's change.
+    const gp = inputs[0] as El & { value?: string };
+    gp.value = "3";
+    (gp.handlers.change as unknown as () => void)();
+    click(body.find((x) => x.tag === "button" && x.textContent === "Put in Cave")!);
+    await tick();
+    expect(calls).toEqual([["pay", { from: { kind: "inventory", path: "A.md" }, to: { kind: "stash", path: "S.md" }, amount: { gp: 3, sp: 0 } }]]);
+    expect(menus[0].closed).toBe(true);
+  });
+
+  it("an action with named arguments gives them as one object", async () => {
+    resetActionState();
+    const btn = newElement("button", { label: "Go", actions: [{ id: "a", trigger: "tap", effect: "action", action: "x", params: [{ key: "n", value: "2 + 1" }, { key: "who", value: '"me"' }] }] });
+    const calls: unknown[] = [];
+    const b = base({ call: async (_, a) => (calls.push(a), null) });
+    const el = await draw(newPart("P", { elements: [btn] }), b);
+    click(el.find((x) => x.attrs["data-ph-el"] === btn.id)!);
+    await tick();
+    expect(calls).toEqual([{ n: 3, who: "me" }]);
   });
 });

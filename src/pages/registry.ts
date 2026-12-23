@@ -4,7 +4,7 @@ import { findBlocks, frontmatterEnd, headings, normHeading } from "../vault/mark
 import { dropLive, renderManyToHtml, renderMarkdownToHtml, type LinkResolver } from "../render/html";
 import type { NoteRef, PagePayload, PageView, PartView, RenderedHtml, TemplateInfo } from "../protocol";
 import type { PageTemplate } from "../settings";
-import { allElements, type LayoutElement, type LayoutPart } from "../layout/model";
+import { allElements, type LayoutElement, type LayoutPart, type MenuDef } from "../layout/model";
 import { partsShown } from "../layout/switches";
 import { planTabs, tabMarkdown, titlesIn, type TabPlan } from "./tabs";
 import { tabPieces } from "../vault/pieces";
@@ -124,11 +124,19 @@ export class Pages {
         text: !layout.parts.length ? null : md.trim() && usesTabText(parts) ? await render(own) : { html: "", css: "" },
         markdown: tabText,
         editable: own,
+        ...(await this.menus()),
       };
     }
     // Nothing rendered live for this phone: forget its previous live render.
     if (liveKey && !rendered) dropLive(liveKey);
     return { ...base, tab: cur.id, content };
+  }
+
+  /** The menus (Settings → Menus) as phones get them, when there are some: script files read in. */
+  private async menus(): Promise<{ menus?: MenuDef[] }> {
+    const all = this.hub.settings.menus ?? [];
+    if (!all.length) return {};
+    return { menus: await Promise.all(all.map(async (m) => ({ ...m, elements: await this.withContent(m.elements, new Map()) }))) };
   }
 
   /** The pieces of the tab that Note text elements show ("table:1" → its HTML), rendered together. */

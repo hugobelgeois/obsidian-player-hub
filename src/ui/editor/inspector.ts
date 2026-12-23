@@ -1,6 +1,6 @@
 /** The right column: the selected part's or element's settings. */
 import { Notice, Setting, setIcon } from "obsidian";
-import { ELEMENT_TYPES, PASSES, cloneElement, clonePart, findParent, type TextFormat, tableColumns, type ElementType, type DataSource, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { ELEMENT_TYPES, PASSES, cloneElement, clonePart, findParent, type TextFormat, tableColumns, type ElementType, type DataSource, type LayoutElement, type LayoutPart, type MenuDef } from "../../layout/model";
 import { fsToElements } from "../../layout/fantasy";
 import { PIECE_KINDS, type PieceKind } from "../../vault/pieces";
 import { PART_EXAMPLES, examplePart } from "../../kit/layouts";
@@ -30,7 +30,66 @@ export function drawInspector(ed: LayoutEditor) {
   else drawPartSettings(ed, el, ed.sel.part);
 }
 
+/** Editing a menu: its name, title and variables (what whoever opens it fills). */
+function drawMenuSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart, m: MenuDef) {
+  el.createDiv({ cls: "phle-head", text: "Menu" });
+  el.createDiv({ cls: "phle-hint", text: "A panel over the page, opened by an element's action \"Open a menu\". Put elements in it as in a part: Inputs for what the player fills, Buttons whose actions use them." });
+  textField(ed, el, "Name", "How actions name it (Settings → Menus).", () => m.name, (v) => {
+    m.name = v.trim() || m.name;
+    part.name = m.name;
+  });
+  textField(ed, el, "Title", "Shown at its top. May hold {expressions} of its variables, e.g. {who}.", () => m.title, (v) => (m.title = v.trim() || undefined), m.name, true);
+  const box = el.createDiv();
+  const draw = () => {
+    box.empty();
+    new Setting(box)
+      .setName("Variables")
+      .setDesc("What whoever opens it gives (each action opening it fills them). Its elements read them by name: drag them from the Data list.")
+      .addButton((b) =>
+        b.setIcon("plus").setTooltip("Add a variable").onClick(() => {
+          (m.vars ??= []).push({ name: `value${(m.vars?.length ?? 0) + 1}` });
+          ed.changed("tree");
+          draw();
+        }),
+      );
+    for (const v of m.vars ?? []) {
+      new Setting(box)
+        .setClass("phle-param")
+        .addText((t) =>
+          t
+            .setPlaceholder("name")
+            .setValue(v.name)
+            .onChange((x) => {
+              v.name = x.trim().replace(/[^\p{L}\p{N}_$]/gu, "_");
+              ed.changed("tree");
+            }),
+        )
+        .addText((t) =>
+          t
+            .setPlaceholder("What it is (optional)")
+            .setValue(v.desc ?? "")
+            .onChange((x) => {
+              v.desc = x.trim() || undefined;
+              ed.changed("none");
+            }),
+        )
+        .addExtraButton((b) =>
+          b
+            .setIcon("trash")
+            .setTooltip("Remove")
+            .onClick(() => {
+              m.vars = (m.vars ?? []).filter((x) => x !== v);
+              ed.changed("tree");
+              draw();
+            }),
+        );
+    }
+  };
+  draw();
+}
+
 function drawPartSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart) {
+  if (ed.o.menu) return drawMenuSettings(ed, el, part, ed.o.menu);
   el.createDiv({ cls: "phle-head", text: "Part" });
   if (ed.o.globalElement) {
     el.createDiv({
@@ -214,8 +273,9 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
     button: ["Label", "May hold {expressions}."],
     row: ["Tab name", "When this is a tab of a Tabs element."],
     grid: ["Tab name", "When this is a tab of a Tabs element."],
+    input: ["Label", "Shown above it. May hold {expressions}."],
   };
-  if (label[t]) textField(ed, el, label[t]![0], label[t]![1], () => e.label, (v) => (e.label = v || undefined));
+  if (label[t]) textField(ed, el, label[t]![0], label[t]![1], () => e.label, (v) => (e.label = v || undefined), "", t !== "row" && t !== "grid" && t !== "list");
   const value: Partial<Record<ElementType, string>> = {
     field: "Value",
     table: "Value",
@@ -223,6 +283,7 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
     image: "Image",
     icon: "SVG markup",
     list: "Entries",
+    input: "Starting value",
   };
   if (value[t]) textField(ed, el, value[t]!, EXPR_HELP, () => e.path, (v) => (e.path = v.trim() || undefined), "hp");
   if (t !== "note" && t !== "script") drawSource(ed, el, e);
@@ -253,6 +314,7 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
     textField(ed, el, "When empty", "", () => e.fallback, (v) => (e.fallback = v || undefined), "—");
   }
   if (t === "bar") textField(ed, el, "Maximum", EXPR_HELP, () => e.max, (v) => (e.max = v.trim() || undefined), "max");
+  if (t === "input") drawInputSettings(ed, el, e);
   if (t === "grid") numberField(ed, el, "Columns", "None: as many as fit.", () => e.columns, (v) => (e.columns = v));
   if (t === "collapse") toggleField(ed, el, "Open at first", "", () => !!e.open, (v) => (e.open = v || undefined));
   if (t === "note") {
@@ -314,6 +376,29 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
     return;
   }
   codeField(ed, el, t === "script" ? "Script" : "Script (optional)", ELEMENT_SCRIPT_HELP, () => e.script, (v) => (e.script = v.trim() ? v : undefined), t === "script" ? 14 : 6);
+}
+
+/** An Input's variable, its kind, and its bounds or choices. */
+function drawInputSettings(ed: LayoutEditor, el: HTMLElement, e: LayoutElement) {
+  textField(ed, el, "Variable", "What buttons read: input.<this name> (drag it from the Data list). In a list, {item} makes one per entry: coins.{item} gives input.coins, one value per entry.", () => e.key, (v) => (e.key = v.trim() || undefined), "amount");
+  new Setting(el).setName("Kind").addDropdown((d) =>
+    d
+      .addOptions({ number: "A number", text: "A text", choice: "One of a list" })
+      .setValue(e.inputKind ?? "number")
+      .onChange((v) => {
+        e.inputKind = v as LayoutElement["inputKind"];
+        ed.changed("all");
+      }),
+  );
+  if ((e.inputKind ?? "number") === "number") {
+    textField(ed, el, "Smallest", "A number, or a field (e.g. 0).", () => e.min, (v) => (e.min = v.trim() || undefined), "0");
+    textField(ed, el, "Largest", "A number, or a field (e.g. item.qty). Empty: no limit.", () => e.max, (v) => (e.max = v.trim() || undefined));
+  }
+  if (e.inputKind === "choice") {
+    textField(ed, el, "Choices", "A list to pick from: drag one from the Data list (e.g. others).", () => e.choices, (v) => (e.choices = v.trim() || undefined), "others");
+    textField(ed, el, "Shown", "What each choice shows (item is the entry). Empty: its name or title.", () => e.choiceLabel, (v) => (e.choiceLabel = v.trim() || undefined), "item.name");
+    textField(ed, el, "Gives", "What the variable gets (item is the entry). Empty: its path, id or key, else the entry.", () => e.choiceValue, (v) => (e.choiceValue = v.trim() || undefined), "item.path");
+  }
 }
 
 /** Make it global, or (linked) its name and Unlink. */

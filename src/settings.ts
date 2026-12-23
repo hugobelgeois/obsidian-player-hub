@@ -1,7 +1,7 @@
 import type { ScriptDef } from "./scripts/api";
 import { kitHashes, kitIds, kitScripts } from "./kit";
 import { KIT_GLOBAL_CSS, kitBlockElements, kitPlayerTabs } from "./kit/layouts";
-import { newId, type LayoutElement, type TabLayout } from "./layout/model";
+import { newId, type LayoutElement, type MenuDef, type TabLayout } from "./layout/model";
 
 export interface Device {
   token: string;
@@ -117,6 +117,8 @@ export interface HubSettings {
   kitCode: Record<string, string>;
   /** Elements (with what is inside them) shared by several parts and tabs; layouts hold these same objects. */
   globalElements: LayoutElement[];
+  /** Menus (panels over the page) made in the layout editor; opened by an action's "Open a menu". */
+  menus: MenuDef[];
   /** Version of the saved layouts: older ones are brought up to date once (migrate.ts, upgradeLayouts). */
   layoutsVersion: number;
   /** Data scripts keep (hub.state). */
@@ -154,6 +156,7 @@ export function defaultSettings(): HubSettings {
     kitCode: kitHashes(),
     layoutsVersion: LAYOUTS_VERSION,
     globalElements: kitBlockElements(),
+    menus: [],
     state: {},
     vaultAccess: {},
     devices: {},

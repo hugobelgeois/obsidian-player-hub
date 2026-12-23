@@ -806,3 +806,27 @@ describe("menus", () => {
     expect(calls).toEqual([{ n: 3, who: "me" }]);
   });
 });
+
+describe("tables of notes", () => {
+  const rows = [
+    { Name: "Wild", Effect: "Worse" },
+    { Name: "Camp", Effect: "Normal" },
+  ];
+  const ref = { note: "Rules.md", heading: "Place", flip: true, column: "Name" };
+
+  it("a list reads a note's table through @table: one entry per row, cells by column name", async () => {
+    const asked: [string, unknown][] = [];
+    const list = newElement("list", { source: { lang: "", from: "table", table: ref }, children: [newElement("text", { label: "{Name}: {Effect}" })] });
+    const el = await draw(newPart("P", { elements: [list] }), base({ get: async (n, a) => (asked.push([n, a]), rows) }));
+    expect(asked).toEqual([["@table", ref]]);
+    expect(el.text()).toContain("Wild: Worse");
+    expect(el.text()).toContain("Camp: Normal");
+  });
+
+  it("an Input's choices from a table's column: each row shown and given as that cell", async () => {
+    const input = newElement("input", { key: "place", inputKind: "choice", source: { lang: "", from: "table", table: ref } });
+    const el = await draw(newPart("P", { elements: [input] }), base({ get: async () => rows }));
+    const options = el.all((x) => x.tag === "option").map((o) => o.textContent);
+    expect(options).toEqual(["Wild", "Camp"]);
+  });
+});

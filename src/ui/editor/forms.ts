@@ -1,6 +1,8 @@
 /** Setting rows of the inspector (each change calls ed.changed). */
-import { Setting, setIcon } from "obsidian";
-import type { DmSwitch, TextFormat } from "../../layout/model";
+import { Setting, TFile, setIcon } from "obsidian";
+import type { DmSwitch, TableRef, TextFormat } from "../../layout/model";
+import { flipTable, noteTables, type NoteTable } from "../../vault/pieces";
+import { NoteSuggestModal } from "../NoteSuggestModal";
 import { codeArea } from "../codeArea";
 import type { SwitchButton } from "../../scripts/api";
 import type { LayoutEditor } from "../LayoutEditor";
@@ -26,6 +28,88 @@ export function textField(ed: LayoutEditor, el: HTMLElement, name: string, desc:
         ed.changed("tree");
       });
     });
+}
+
+/**
+ * A table of a note, picked without typing: the note (searched), which of its tables (by the heading
+ * above it and its columns), and, with `column`, one of its columns. `set` gets the new reference.
+ * A table under a heading of its own is kept by that heading, so tables added above it don't move it.
+ */
+export function tableField(ed: LayoutEditor, el: HTMLElement, get: () => TableRef | undefined, set: (r: TableRef) => void, column?: { name: string; desc: string }) {
+  const box = el.createDiv();
+  const draw = async () => {
+    box.empty();
+    const ref = get();
+    const f = ref?.note ? ed.app.vault.getAbstractFileByPath(ref.note) : null;
+    new Setting(box)
+      .setName("Note")
+      .setDesc(!ref?.note ? "The note holding the table." : f instanceof TFile ? f.path.replace(/\.md$/, "") : `${ref.note} (missing)`)
+      .addButton((b) =>
+        b.setButtonText(ref?.note ? "Change" : "Choose a note").onClick(() =>
+          new NoteSuggestModal(ed.app, (picked) => {
+            set({ note: picked.path, table: 1, column: undefined });
+            ed.changed("all");
+            void draw();
+          }, "Search the note holding the table").open(),
+        ),
+      );
+    if (!(f instanceof TFile)) return;
+    const tables = noteTables(await ed.app.vault.cachedRead(f));
+    if (!tables.length) {
+      box.createDiv({ cls: "phle-hint", text: "This note has no table." });
+      return;
+    }
+    const at = tableIndex(tables, ref!);
+    const t = ref!.flip ? flipTable(tables[at]) : tables[at];
+    new Setting(box)
+      .setName("Table")
+      .setDesc(`${t.rows.length} row${t.rows.length === 1 ? "" : "s"}; columns: ${t.headers.join(", ")}`)
+      .addDropdown((d) => {
+        tables.forEach((x, i) => d.addOption(String(i), `${x.heading ?? `Table ${i + 1}`}${x.heading && tables.filter((y) => y.heading === x.heading).length > 1 ? ` (${i + 1})` : ""} — ${x.headers.slice(0, 3).join(", ")}${x.headers.length > 3 ? "…" : ""}`));
+        d.setValue(String(at)).onChange((v) => {
+          const i = Number(v);
+          const h = tables[i].heading;
+          const own = h && tables.findIndex((y) => y.heading?.toLowerCase() === h.toLowerCase()) === i;
+          set({ note: ref!.note, table: i + 1, heading: own ? h : undefined, flip: ref!.flip, column: undefined });
+          ed.changed("all");
+          void draw();
+        });
+      });
+    new Setting(box)
+      .setName("Entries are")
+      .setDesc("Its rows; or its columns, for a table whose names are along the top (each column after the first is an entry, named Name or the first header, its cells named by the first cell of their row).")
+      .addDropdown((d) =>
+        d
+          .addOptions({ rows: "Its rows", columns: "Its columns (read sideways)" })
+          .setValue(ref!.flip ? "columns" : "rows")
+          .onChange((v) => {
+            set({ ...ref!, flip: v === "columns" || undefined, column: undefined });
+            ed.changed("all");
+            void draw();
+          }),
+      );
+    if (!column) return;
+    new Setting(box)
+      .setName(column.name)
+      .setDesc(column.desc)
+      .addDropdown((d) => {
+        d.addOption("", "Pick a column");
+        for (const h of t.headers) d.addOption(h, h);
+        if (ref!.column && !t.headers.includes(ref!.column)) d.addOption(ref!.column, `${ref!.column} (missing)`);
+        d.setValue(ref!.column ?? "").onChange((v) => {
+          set({ ...ref!, column: v || undefined });
+          ed.changed("all");
+        });
+      });
+  };
+  void draw();
+}
+
+/** Which of a note's tables a reference names (as findTable does). */
+function tableIndex(tables: NoteTable[], ref: TableRef): number {
+  const name = ref.heading?.trim().toLowerCase();
+  const i = name ? tables.findIndex((t) => t.heading?.trim().toLowerCase() === name) : -1;
+  return i >= 0 ? i : Math.min(tables.length, Math.max(1, ref.table ?? 1)) - 1;
 }
 
 /** The name a dragged Data field is written as: inside a list's entries, the entry's own field ("items[].name" → "name"). */
@@ -158,27 +242,49 @@ export function visibilityField(ed: LayoutEditor, el: HTMLElement, owner: { dmSw
     const sw = owner.dmSwitch;
     new Setting(box)
       .setName("Visibility")
-      .setDesc(sw?.choices ? "A list in the DM view (Session). Always sent to phones. Scripts read what the DM picked as hub.values[key]." : sw ? "A switch in the DM view (Session): phones get this only while it is on. Scripts read it as hub.values[key]." : "Shown whenever its Show when allows.")
+      .setDesc(sw?.choices || sw?.choicesFrom ? "A list in the DM view (Session). Always sent to phones. Scripts read what the DM picked as hub.values[key]." : sw ? "A switch in the DM view (Session): phones get this only while it is on. Scripts read it as hub.values[key]." : "Shown whenever its Show when allows.")
       .addDropdown((d) =>
         d
           .addOptions({ always: "Always visible", dm: "Toggleable by the DM", choice: "Always visible, the DM picks a value" })
-          .setValue(sw?.choices ? "choice" : sw ? "dm" : "always")
+          .setValue(sw?.choices || sw?.choicesFrom ? "choice" : sw ? "dm" : "always")
           .onChange((v) => {
             const key = sw?.key || newSwitchKey(ed.parts, (owner as { name?: string; label?: string }).name ?? (owner as { label?: string }).label);
-            owner.dmSwitch = v === "always" ? undefined : { ...sw, key, choices: v === "choice" ? ["First", "Second"] : undefined };
+            owner.dmSwitch = v === "always" ? undefined : { ...sw, key, choices: v === "choice" ? (sw?.choices ?? ["First", "Second"]) : undefined, choicesFrom: v === "choice" ? sw?.choicesFrom : undefined };
             ed.changed("tree");
             draw();
           }),
       );
     if (!sw) return;
     textField(ed, box, "Switch key", "What scripts read: hub.values[key]. Parts and elements with the same key share one switch.", () => sw.key, (v) => (sw.key = v.trim()));
-    textField(ed, box, "Label in the DM view", "Empty: the name of ed.", () => sw.label, (v) => (sw.label = v.trim() || undefined));
+    textField(ed, box, "Label in the DM view", "Empty: its name.", () => sw.label, (v) => (sw.label = v.trim() || undefined));
     textField(ed, box, "Description", "", () => sw.desc, (v) => (sw.desc = v.trim() || undefined));
     buttonsField(ed, box, "Buttons", () => sw.buttons, (b) => (sw.buttons = b));
-    if (sw.choices) {
+    if (sw.choices || sw.choicesFrom) {
+      new Setting(box)
+        .setName("Choices")
+        .setDesc("What the DM picks from. The first one counts until they pick.")
+        .addDropdown((d) =>
+          d
+            .addOptions({ typed: "Typed here", table: "A column of a table" })
+            .setValue(sw.choicesFrom ? "table" : "typed")
+            .onChange((v) => {
+              if (v === "table") sw.choicesFrom = { note: "" };
+              else {
+                delete sw.choicesFrom;
+                sw.choices = sw.choices?.length ? sw.choices : ["First", "Second"];
+              }
+              ed.changed("tree");
+              draw();
+            }),
+        );
+      if (sw.choicesFrom) {
+        // (kept with the choices typed before, in case the table goes)
+        tableField(ed, box, () => sw.choicesFrom, (r) => (sw.choicesFrom = r), { name: "Column", desc: "Each cell of this column is a choice (empty ones and repeats left out). The list follows the note." });
+        return;
+      }
       const split = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
       // (emptied while typing: the last list stays)
-      textField(ed, box, "Choices", "What the DM picks from, comma-separated. The first one counts until they pick.", () => sw.choices?.join(", "), (v) => (sw.choices = split(v).length ? split(v) : sw.choices));
+      textField(ed, box, "Typed choices", "Comma-separated.", () => sw.choices?.join(", "), (v) => (sw.choices = split(v).length ? split(v) : sw.choices));
       return;
     }
     new Setting(box)

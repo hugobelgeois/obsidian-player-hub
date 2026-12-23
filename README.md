@@ -164,7 +164,24 @@ An element (usually a group, row, grid, collapse, tabs or list) can read a **cod
 - **A code block of this note**: the first one anywhere in the note (e.g. the ` ```bank ` block under another title).
 - **Code blocks of other notes**: one entry per block, from every note that holds one and that the player may see (optionally only in a folder). Each entry also has `note` (its path) and `title` (its name). Use it on a list: e.g. every ` ```shop `.
 - **Notes the DM picks (session switch)**: the blocks of the notes the DM picked for a session switch (its key, e.g. `merchants`), even notes the player can't browse.
+- **A table of a note**: see [Data from a table](#data-from-a-table).
 - **Read through**: optionally an action given `{ block: { lang, note, source } }`, whose result is read instead of the block's YAML. For example the kit's `inventory` (on an ```inventory block): the character's inventory with its items worked out, at the top (`purse`, `used`, `max`, `items` with `name`, `icon`…, plus `equipment`, `unit`; no `me.`); or `container-view` (inventory, bank and stash blocks of any note). **Then reads**: optionally one value of it.
+
+### Data from a table
+
+**Data from** → **A table of a note** reads a markdown table: **Choose a note** (search it by name), then pick the **Table** in the list (each is named by the heading above it, with its first columns; the number of rows and every column is shown under it). The element gets a list, one entry per row, each cell under its column's name: on a list, `{Name}` or `{item.Name}` shows a cell, and the Data list shows the columns to drag. A table under a heading of its own is found by that heading, so tables added above it don't change which one is read.
+
+**Entries are** → **Its columns (read sideways)** is for a table whose names run along the top:
+
+| | Wild | Camp |
+| --- | --- | --- |
+| **Effect** | Worse | Normal |
+
+reads as two entries, `{ Name: "Wild", Effect: "Worse" }` and `{ Name: "Camp", Effect: "Normal" }` (the first header's name, or `Name` when it is empty; then each row by its first cell).
+
+Players get the table even when they can't browse the note: the DM chose it. The phone follows changes to the note.
+
+Tables are also choices: an **Input** "One of a list" can take **Choices from** → **A column of a table** (each row is a choice, the column's cell shown and given), and so can the DM (see [Shown only when the DM opens it](#shown-only-when-the-dm-opens-it)).
 
 Fields read from such a block are not written back into the note (Editable works on a code block part's fields only).
 
@@ -322,7 +339,7 @@ A part or an element can be **Toggleable by the DM** (its **Visibility** setting
 - **Buttons**: next to the switch, each running an action as the DM. One per line: `icon | tooltip | action | args as JSON`, e.g. `refresh-cw | Restock | restock`.
 - **DM also picks notes**: under the switch (of a part or an element), the DM picks notes, e.g. the open merchants or stashes. Set the key (scripts read the list of note paths as `hub.values[key]`), a label, the code block the notes must hold (`merchant`), a folder, and buttons shown on each picked note (they also get `{ note }`).
 
-**Always visible, the DM picks a value** is the other kind (same setting): the DM view shows a list of **Choices** (comma-separated) instead of a switch, e.g. where the characters are; the DM's choices come first in the Session tab, right under the buttons. It hides nothing. Scripts read the choice as `hub.values[key]`: the first one until the DM picks.
+**Always visible, the DM picks a value** is the other kind (same setting): the DM view shows a list instead of a switch, e.g. where the characters are. Its **Choices** are typed here (comma-separated), or **A column of a table**: pick the note, the table and the column (and *Its columns* for a table whose names run along the top), and each cell of the column is a choice (empty ones and repeats left out); the list follows the note when it changes. The Crafting page's *Lieu* reads the places of the *Lieu* table in `Rappel`, sideways. The DM's choices come first in the Session tab, right under the buttons. It hides nothing. Scripts read the choice as `hub.values[key]`: the first one until the DM picks.
 
 An element's switch sits under the switch of its part (or of an element around it): in the DM view it is drawn inside it, and it is off while that one is off. In the tree, a toggle mark shows what the DM switches.
 

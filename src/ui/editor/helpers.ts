@@ -1,6 +1,6 @@
 /** Small helpers of the layout editor (no editor state). */
 import type { App } from "obsidian";
-import { allElements, newElement, EFFECTS, PASSES, TRIGGERS, type ElementAction, type ElementType, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { allElements, hasSource, newElement, EFFECTS, PASSES, TRIGGERS, type ElementAction, type ElementType, type LayoutElement, type LayoutPart } from "../../layout/model";
 import type { FsLayout } from "../../layout/fantasy";
 import { PIECE_KINDS, type PieceKind } from "../../vault/pieces";
 import { layoutSwitches } from "../../layout/switches";
@@ -159,7 +159,7 @@ export function sampleEntry(v: unknown): unknown {
 
 /** Whether an element changes what the elements inside it read (see render.ts). */
 export function changesData(a: LayoutElement): boolean {
-  return !!a.source?.lang?.trim() || a.type === "list" || (PASSES.has(a.type) && !!a.path?.trim());
+  return hasSource(a.source) || a.type === "list" || (PASSES.has(a.type) && !!a.path?.trim());
 }
 
 /** What elements somewhere read: a value, said as `label`; `key`: the element it comes from ("" for the part). */

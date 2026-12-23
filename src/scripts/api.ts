@@ -1,5 +1,6 @@
 import type { App, TFile } from "obsidian";
 import type { CharacterRef } from "../protocol";
+import type { TableRef } from "../layout/model";
 
 export type { CharacterRef } from "../protocol";
 
@@ -32,6 +33,8 @@ export interface SwitchDef {
   kind: "toggle" | "notes" | "text" | "choice";
   /** choice: what the DM picks from (the first until they do). */
   choices?: string[];
+  /** choice: the choices are a column of this table (filled by the hub once the note is read). */
+  table?: TableRef;
   /** notes: only notes with a code block of this language. */
   block?: string;
   /** notes: only notes in this folder. */

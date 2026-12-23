@@ -1,6 +1,6 @@
 /** The left column: element types, block fields, global elements, and the Data list (code block data to bind). */
 import { Notice, setIcon } from "obsidian";
-import { ELEMENT_TYPES, BLOCKS_ACTION, LANGS_ACTION, PASSES, allElements, newElement, type ElementType, type DataSource, type LayoutElement, type LayoutPart } from "../../layout/model";
+import { ELEMENT_TYPES, BLOCKS_ACTION, LANGS_ACTION, PASSES, allElements, hasSource, sourceName, newElement, type ElementType, type DataSource, type LayoutElement, type LayoutPart } from "../../layout/model";
 import { blockFields, fieldElement, fsFields } from "../../layout/fantasy";
 import { readStatblock } from "../../layout/statblock";
 import { evaluate, type Scope } from "../../layout/expr";
@@ -148,13 +148,13 @@ export async function contextOf(ed: LayoutEditor, part: LayoutPart, around: Layo
   for (const a of around) {
     const name = a.label?.trim() ? `"${a.label.trim()}"` : ELEMENT_TYPES[a.type].name.toLowerCase();
     if (!changesData(a)) continue;
-    if (a.source?.lang?.trim()) {
+    if (hasSource(a.source)) {
       try {
         value = await readSource(a.source, base);
       } catch (e) {
         value = { error: (e as Error).message };
       }
-      label = `the \`${a.source.lang}\` block${a.source.from && a.source.from !== "tab" ? "s" : ""} (${name})`;
+      label = `${sourceName(a.source)} (${name})`;
       if (a.path?.trim()) value = read(value, a.path);
     } else if (!label) continue;
     else if (a.path?.trim()) {

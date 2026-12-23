@@ -4,7 +4,7 @@
  * Uses only `h` and `ui` from `base` to make things, so tests can run it with a fake DOM.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { BLOCKS_ACTION, LINKS_ACTION, PASSES, actionArgs, langList, pathKeys, type DataSource, type ElementAction, type LayoutElement, type LayoutPart, type MenuDef } from "../../layout/model";
+import { BLOCKS_ACTION, LINKS_ACTION, TABLE_ACTION, PASSES, hasSource, actionArgs, langList, pathKeys, type DataSource, type ElementAction, type LayoutElement, type LayoutPart, type MenuDef } from "../../layout/model";
 import { firstBlockOf } from "../../vault/markdown";
 import { linkLabel, linksIn, unwrapLink, withLinks } from "../../layout/links";
 import { parse as parseYaml } from "yaml";
@@ -203,8 +203,8 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
     if (!shown(e.when, scope, onError)) return;
     let value: unknown;
     let from = scope;
-    if (e.source?.lang?.trim()) {
-      // Its own data: a code block (of this tab, the note or other notes); its path reads inside it.
+    if (hasSource(e.source)) {
+      // Its own data: a code block or a note's table (of this tab, the note or other notes); its path reads inside it.
       const key = JSON.stringify(e.source);
       if (!sourced.has(key)) sourced.set(key, readSource(e.source, base).catch((err: Error) => (onError(err), null)));
       const got = await sourced.get(key);
@@ -471,9 +471,11 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
  * block bring that block's fields (the built-in "@links" call).
  */
 export async function readSource(src: DataSource, base: Pick<BaseCtx, "markdown" | "note" | "get" | "block">): Promise<unknown> {
+  const from = src.from ?? "tab";
+  // (a note's table: its rows, keyed by header)
+  if (from === "table") return src.table?.note ? base.get(TABLE_ACTION, src.table) : null;
   const langs = langList(src.lang).map((l) => l.toLowerCase());
   const view = src.view?.trim();
-  const from = src.from ?? "tab";
   if (!langs.length) return null;
   if (from !== "tab") return base.get(BLOCKS_ACTION, { lang: src.lang, from, note: base.note, key: src.key, folder: src.folder, view });
   // (languages in any case: Inventory finds ```inventory)

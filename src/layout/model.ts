@@ -62,6 +62,8 @@ export interface DmSwitch {
    * one picked. It hides nothing: the part or element is always sent.
    */
   choices?: string[];
+  /** Instead of `choices`: the cells of a column of a note's table (`column` set), read when the note changes. */
+  choicesFrom?: TableRef;
   /** While it is on, the DM also picks notes (e.g. the open merchants): `hub.values[notes.key]` is their paths. */
   notes?: {
     key: string;
@@ -106,9 +108,11 @@ export type ElementType =
  * Entries of lists get `note` (the note's path) and `title` (its name) when they don't have them.
  */
 export interface DataSource {
-  /** The block's language; several, comma-separated: the first block of any of them (and a code block drawn in a note, when it is one of them). */
+  /** The block's language; several, comma-separated: the first block of any of them (and a code block drawn in a note, when it is one of them). Empty for a table. */
   lang: string;
-  from?: "tab" | "note" | "notes" | "switch";
+  /** table: the rows of a markdown table of a note (`table`), keyed by header. */
+  from?: "tab" | "note" | "notes" | "switch" | "table";
+  table?: TableRef;
   key?: string;
   folder?: string;
   view?: string;
@@ -318,12 +322,52 @@ export interface LayoutPart {
   origin?: string;
 }
 
+/**
+ * A markdown table of a note: the first table under the heading `heading` (any case), else the
+ * `table`-th of the note (1 for the first). Its rows are entries keyed by header, cells as text.
+ */
+export interface TableRef {
+  /** The note's path. */
+  note: string;
+  table?: number;
+  heading?: string;
+  /** Read sideways: each column (after the first) is an entry, keyed by the first column's cells, its header as `Name` (or the first header). */
+  flip?: boolean;
+  /** The column read (a DM switch's choices, an Input's). */
+  column?: string;
+}
+
+/** Whether a data source reads something: a code block language, or a note's table. */
+export function hasSource(src: DataSource | undefined): src is DataSource {
+  return !!src && (src.from === "table" ? !!src.table?.note : !!src.lang?.trim());
+}
+
+/** What a data source reads, in words: "the `inventory` block", "the table "Lieux" of Règles". */
+export function sourceName(src: DataSource): string {
+  if (src.from === "table") {
+    const t = src.table;
+    const note = (t?.note ?? "").split("/").pop()?.replace(/\.md$/, "") ?? "";
+    return `the table ${t?.heading ? `"${t.heading}"` : `#${t?.table ?? 1}`} of ${note}`;
+  }
+  return `the \`${src.lang}\` block${src.from && src.from !== "tab" ? "s" : ""}`;
+}
+
+/** Every table a list of elements reads (data sources and DM switches' choices). */
+export function* tableRefs(list: LayoutElement[]): Generator<TableRef> {
+  for (const e of allElements(list)) {
+    if (e.source?.from === "table" && e.source.table?.note) yield e.source.table;
+    if (e.dmSwitch?.choicesFrom?.note) yield e.dmSwitch.choicesFrom;
+  }
+}
+
 /** Built-in calls (answered by the plugin, not by an action script; see Scripts.call): code blocks of notes (data sources), */
 export const BLOCKS_ACTION = "@blocks";
 /** …the fields of the code blocks [[links]] point to, */
 export const LINKS_ACTION = "@links";
 /** …and the vault's code block languages. */
 export const LANGS_ACTION = "@langs";
+/** …and the rows of a note's table (`TableRef` as arguments). */
+export const TABLE_ACTION = "@table";
 
 /** Languages written comma-separated ("inventory, bank, stash"). */
 export function langList(text: string | undefined): string[] {

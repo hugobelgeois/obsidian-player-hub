@@ -1595,12 +1595,13 @@
                           "key": "craftingPlace",
                           "label": "Lieu",
                           "desc": "Où sont les joueurs, pour l'artisanat.",
-                          "choices": [
-                            "Zone sauvage",
-                            "Campement",
-                            "Lieu sécurisé",
-                            "Lieu conçu pour"
-                          ]
+                          "choicesFrom": {
+                            "note": "Jeu/Règles/Apprentissages/Misc/Rappel.md",
+                            "table": 3,
+                            "heading": "Lieu",
+                            "flip": true,
+                            "column": "Name"
+                          }
                         }
                       },
                       {
@@ -2211,6 +2212,15 @@
                         ]
                       }
                     ]
+                  },
+                  {
+                    "id": "6bitvu8u",
+                    "type": "group",
+                    "source": {
+                      "lang": "statblock",
+                      "from": "note"
+                    },
+                    "children": []
                   }
                 ]
               }
@@ -3565,7 +3575,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Archives/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1798015431798
+      "lastSeen": 1798016959690
     }
   },
   "session": {

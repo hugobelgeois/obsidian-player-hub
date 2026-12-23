@@ -3,7 +3,8 @@ import { tabLayouts, type HubSettings, type PageTemplate } from "./settings";
 import type { SwitchDef } from "./scripts/api";
 import { layoutSwitches, sessionValues } from "./layout/switches";
 import { findBlocks, type FencedBlock } from "./vault/markdown";
-import { allElements } from "./layout/model";
+import { allElements, tableRefs, type TableRef } from "./layout/model";
+import { columnValues, findTable } from "./vault/pieces";
 import { linkTarget } from "./layout/links";
 import { addTo, removeFrom } from "./maps";
 import type { CharacterRef, NoteRef, TreeNode } from "./protocol";
@@ -59,6 +60,10 @@ export class Hub extends Events {
   private switchCache: SwitchDef[] | null = null;
   /** The vault files of the layouts' script elements (see isPartScript), until the settings change. */
   private partScriptCache: Set<string> | null = null;
+  /** The notes the layouts' tables read (see isTableNote), until the settings change. */
+  private tableNoteCache: Set<string> | null = null;
+  /** DM switches' choices read from tables (`choicesFrom`), by reference, until their note changes. */
+  private tableChoices = new Map<string, string[]>();
   /** Last log lines, newest first, for the DM view. */
   recent: string[] = [];
 
@@ -76,6 +81,7 @@ export class Hub extends Events {
   private forgetSettings() {
     this.switchCache = null;
     this.partScriptCache = null;
+    this.tableNoteCache = null;
     this.folderCache.clear();
   }
 
@@ -220,7 +226,49 @@ export class Hub extends Events {
 
   /** The session switches: the parts and elements of the tabs' layouts that the DM toggles. */
   switches(): SwitchDef[] {
-    return (this.switchCache ??= layoutSwitches(tabLayouts(this.settings)));
+    if (!this.switchCache) {
+      this.switchCache = layoutSwitches(tabLayouts(this.settings));
+      for (const s of this.switchCache) if (s.table) s.choices = this.choicesOf(s.table);
+    }
+    return this.switchCache;
+  }
+
+  /** A column of a note's table as a switch's choices: none until the note is read (then the switches are worked out again). */
+  private choicesOf(ref: TableRef): string[] {
+    const key = JSON.stringify([ref.note, ref.table ?? 1, ref.heading ?? "", !!ref.flip, ref.column ?? ""]);
+    const got = this.tableChoices.get(key);
+    if (got) return got;
+    this.tableChoices.set(key, []);
+    const f = this.app.vault.getAbstractFileByPath(ref.note);
+    if (f instanceof TFile)
+      void this.app.vault.cachedRead(f).then((md) => {
+        const values = columnValues(findTable(md, ref), ref.column);
+        if (!values.length) return;
+        this.tableChoices.set(key, values);
+        this.trigger("session");
+      });
+    return [];
+  }
+
+  /** A note changed (or went): the switch choices read from it are read again. */
+  tableNoteChanged(path: string) {
+    if (!this.isTableNote(path)) return;
+    const prefix = JSON.stringify([path]).slice(0, -1) + ",";
+    let any = false;
+    for (const k of [...this.tableChoices.keys()]) if (k.startsWith(prefix)) any = this.tableChoices.delete(k) || any;
+    if (any) this.trigger("session");
+  }
+
+  /** Whether a note is read by a table of the layouts (a data source or a switch's choices): a set lookup. */
+  isTableNote(path: string): boolean {
+    if (!this.tableNoteCache) {
+      const notes = new Set<string>();
+      const lists = [...tabLayouts(this.settings).flatMap((l) => l.parts.map((p) => p.elements ?? [])), ...this.settings.menus.map((m) => m.elements), this.settings.globalElements];
+      for (const list of lists) for (const r of tableRefs(list)) notes.add(r.note);
+      for (const l of tabLayouts(this.settings)) for (const p of l.parts) if (p.dmSwitch?.choicesFrom?.note) notes.add(p.dmSwitch.choicesFrom.note);
+      this.tableNoteCache = notes;
+    }
+    return this.tableNoteCache.has(path);
   }
 
   /** Whether a vault file is the script file of a layout's script element (a set lookup: runs on every vault change). */

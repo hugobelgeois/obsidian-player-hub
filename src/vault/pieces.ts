@@ -4,7 +4,7 @@
  * number among the pieces of that kind ("table:1" is the first table), so the same element shows
  * the matching piece of every note.
  */
-import { FENCE_OPEN, closesFence, isTableRow, isTableSep, parseTables } from "./markdown";
+import { FENCE_OPEN, closesFence, headings, isTableRow, isTableSep, parseTables } from "./markdown";
 
 export type PieceKind = "table" | "code" | "math" | "callout" | "footnote" | "hr";
 
@@ -135,4 +135,58 @@ export function tabTables(md: string): TableData[] {
     const headers = t.headers.map(plain);
     return { headers, rows: t.cells.map((row) => Object.fromEntries(row.map((c, i) => [headers[i] || `Column ${i + 1}`, plain(c)]))) };
   });
+}
+
+/** A table of a note with the heading it is under (the nearest one above it). */
+export interface NoteTable extends TableData {
+  heading?: string;
+}
+
+/** The markdown tables of a note, each with the heading above it. */
+export function noteTables(md: string): NoteTable[] {
+  const found = parseTables(md);
+  if (!found.length) return [];
+  const hs = headings(md);
+  const plainTables = tabTables(md);
+  let h = -1;
+  return found.map((t, i) => {
+    while (h + 1 < hs.length && hs[h + 1].start < t.start) h++;
+    return { ...plainTables[i], heading: h >= 0 ? hs[h].text : undefined };
+  });
+}
+
+/** The table a reference names: the first under its heading (any case), else the one at its position (1 for the first); read sideways with `flip`. */
+export function findTable(md: string, ref: { table?: number; heading?: string; flip?: boolean }): NoteTable | undefined {
+  const all = noteTables(md);
+  const name = ref.heading?.trim().toLowerCase();
+  const t = (name ? all.find((x) => x.heading?.trim().toLowerCase() === name) : undefined) ?? all[Math.max(1, ref.table ?? 1) - 1];
+  return t && ref.flip ? { ...flipTable(t), heading: t.heading } : t;
+}
+
+/**
+ * A table read sideways: each column after the first is an entry, its header under the first
+ * header's name ("Name" when empty), its cells keyed by the first cell of their row.
+ * | | Camp | Wild |  /  | Effect | +1 | -1 |  →  { Name: "Camp", Effect: "+1" }, { Name: "Wild", Effect: "-1" }
+ */
+export function flipTable(t: TableData): TableData {
+  const first = t.headers[0]?.trim() || "Name";
+  const cells = t.rows.map((r) => Object.values(r));
+  const names = cells.map((c, i) => c[0]?.trim() || `Row ${i + 1}`);
+  const rows = t.headers.slice(1).map((h, j) => {
+    const row: Record<string, string> = { [first]: h };
+    names.forEach((n, i) => (row[n] = cells[i][j + 1] ?? ""));
+    return row;
+  });
+  return { headers: [first, ...names], rows };
+}
+
+/** The cells of a column, without empty ones and repeats ([[links]] shown as their text). */
+export function columnValues(t: TableData | undefined, column: string | undefined): string[] {
+  if (!t || !column) return [];
+  const out = new Set<string>();
+  for (const r of t.rows) {
+    const v = (r[column] ?? "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").trim();
+    if (v) out.add(v);
+  }
+  return [...out];
 }

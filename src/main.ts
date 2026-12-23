@@ -188,6 +188,8 @@ export default class PlayerHubPlugin extends Plugin {
   private registerVaultEvents() {
     const vault = this.app.vault;
     const touched = (path: string) => {
+      // (DM choices read from a table of this note are read again)
+      this.hub.tableNoteChanged(path);
       this.queueRefresh(path);
       this.queueChanged(path, true);
       if (this.scripts.isScriptFile(path)) this.scriptsChanged();

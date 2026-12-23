@@ -6,7 +6,8 @@ import type { Hub } from "../hub";
 import { iconSvg } from "../render/icon";
 import { renderMarkdownToHtml, type LinkResolver } from "../render/html";
 import { frontmatterEnd } from "../vault/markdown";
-import { BLOCKS_ACTION, LANGS_ACTION, LINKS_ACTION, langList } from "../layout/model";
+import { BLOCKS_ACTION, LANGS_ACTION, LINKS_ACTION, TABLE_ACTION, langList, type TableRef } from "../layout/model";
+import { findTable } from "../vault/pieces";
 import { linkedBlock, linksIn, linkTarget, withLinks } from "../layout/links";
 import { inFolder, noteName, vaultFolder } from "../hub";
 import type { CallResult } from "../protocol";
@@ -242,6 +243,7 @@ export class Scripts {
     if (name === BLOCKS_ACTION) return this.blocks(a, player);
     if (name === LANGS_ACTION) return this.langs(player);
     if (name === LINKS_ACTION) return this.links((a.links ?? []).map(String), String(a.note ?? ""), player);
+    if (name === TABLE_ACTION) return this.table(a as unknown as TableRef, player);
     await this.prepare();
     const d = this.defs("actions").find((x) => x.name === name);
     if (!d) throw new ScriptError(`No action named "${name}" (Settings → Scripts → Actions).`, 404);
@@ -305,6 +307,20 @@ export class Scripts {
       if (v && typeof v === "object" && !Array.isArray(v)) out[l] = v;
     }
     return out;
+  }
+
+  /**
+   * The built-in "@table" call (data sources reading a table): the rows of a note's table, keyed
+   * by header, or null. A player reads notes they may see, and the notes the layouts' tables name
+   * (the DM chose to show them).
+   */
+  private async table(ref: TableRef, player: string | null): Promise<Record<string, string>[] | null> {
+    const path = String(ref?.note ?? "").trim();
+    const f = this.hub.app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile) || f.extension !== "md") return null;
+    if (!this.hub.mayRead(player, path) && !this.hub.isTableNote(path)) return null;
+    this.track("reads", path);
+    return findTable(await this.hub.app.vault.cachedRead(f), ref)?.rows ?? null;
   }
 
   /** The built-in "@langs" call: the code block languages of the vault's notes (that the player may see), with how many notes hold each. */

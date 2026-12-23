@@ -8,7 +8,7 @@ import { layoutSwitches } from "../../layout/switches";
 import { globalElementName, makeGlobalElement } from "../../layout/globals";
 import type { LayoutEditor } from "../LayoutEditor";
 import { drawActions } from "./actions";
-import { textField, toggleField, codeField, formatBar, visibilityField, numberField } from "./forms";
+import { textField, toggleField, codeField, formatBar, visibilityField, numberField, tableField } from "./forms";
 import { ELEMENT_SCRIPT_HELP, SETUP_HELP, EXPR_HELP } from "./helpers";
 import { drawPalette } from "./palette";
 
@@ -286,7 +286,8 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
     input: "Starting value",
   };
   if (value[t]) textField(ed, el, value[t]!, EXPR_HELP, () => e.path, (v) => (e.path = v.trim() || undefined), "hp");
-  if (t !== "note" && t !== "script") drawSource(ed, el, e);
+  // (an Input's data is its choices: in its own settings)
+  if (t !== "note" && t !== "script" && t !== "input") drawSource(ed, el, e);
 
   if (t === "field") {
     new Setting(el)
@@ -395,6 +396,23 @@ function drawInputSettings(ed: LayoutEditor, el: HTMLElement, e: LayoutElement) 
     textField(ed, el, "Largest", "A number, or a field (e.g. item.qty). Empty: no limit.", () => e.max, (v) => (e.max = v.trim() || undefined));
   }
   if (e.inputKind === "choice") {
+    const fromTable = e.source?.from === "table";
+    new Setting(el)
+      .setName("Choices from")
+      .addDropdown((d) =>
+        d
+          .addOptions({ data: "A list of the data", table: "A column of a table" })
+          .setValue(fromTable ? "table" : "data")
+          .onChange((v) => {
+            if (v === "table") e.source = { lang: "", from: "table", table: { note: "" } };
+            else delete e.source;
+            ed.changed("all");
+          }),
+      );
+    if (fromTable) {
+      tableField(ed, el, () => e.source?.table, (r) => (e.source = { lang: "", from: "table", table: r }), { name: "Column", desc: "Each row is a choice: this cell is shown, and is what the variable gets." });
+      return;
+    }
     textField(ed, el, "Choices", "A list to pick from: drag one from the Data list (e.g. others).", () => e.choices, (v) => (e.choices = v.trim() || undefined), "others");
     textField(ed, el, "Shown", "What each choice shows (item is the entry). Empty: its name or title.", () => e.choiceLabel, (v) => (e.choiceLabel = v.trim() || undefined), "item.name");
     textField(ed, el, "Gives", "What the variable gets (item is the entry). Empty: its path, id or key, else the entry.", () => e.choiceValue, (v) => (e.choiceValue = v.trim() || undefined), "item.path");
@@ -414,21 +432,34 @@ function drawSource(ed: LayoutEditor, el: HTMLElement, e: LayoutElement) {
   new Setting(el)
     .setName("Data from")
     .setDesc(
-      "What its elements read. Its parent: what the element around it passes down. A code block: its fields (e.g. purse, items), so its elements write `items`, not a long path. Other notes: a list, one entry per code block (each with `note` and `title`).",
+      "What its elements read. Its parent: what the element around it passes down. A code block: its fields (e.g. purse, items), so its elements write `items`, not a long path. Other notes: a list, one entry per code block (each with `note` and `title`). A table: a list, one entry per row, its cells read by the column's name (item.Name).",
     )
     .addDropdown((d) =>
       d
-        .addOptions({ "": "Its parent", tab: "A code block of this tab", note: "A code block of this note", notes: "Code blocks of other notes", switch: "Notes the DM picks (session switch)" })
+        .addOptions({ "": "Its parent", tab: "A code block of this tab", note: "A code block of this note", notes: "Code blocks of other notes", switch: "Notes the DM picks (session switch)", table: "A table of a note" })
         .setValue(src ? (src.from ?? "tab") : "")
         .onChange((v) => {
           if (!v) delete e.source;
-          else e.source = { ...(e.source ?? { lang: "" }), from: v as NonNullable<DataSource["from"]> };
+          else if (v === "table") e.source = { lang: "", from: "table", table: e.source?.table ?? { note: "" } };
+          else {
+            e.source = { ...(e.source ?? { lang: "" }), from: v as NonNullable<DataSource["from"]> };
+            delete e.source.table;
+          }
           if (e.source?.from === "tab") delete e.source.from;
           redraw();
         }),
     );
   if (!src) {
     if (PASSES.has(e.type)) textField(ed, el, "Reads", "Optional: one value of what its parent passes down (its elements then read inside it). Drag a field of the Data list onto it to set it.", () => e.path, (v) => (e.path = v.trim() || undefined), "items");
+    return;
+  }
+  if (src.from === "table") {
+    tableField(ed, el, () => src.table, (r) => {
+      src.table = r;
+      ed.partData.clear();
+      ed.contexts.clear();
+    });
+    if (e.type === "list") el.createDiv({ cls: "phle-hint", text: "Its elements read the row's cells by column name: drag them from the Data list." });
     return;
   }
   new Setting(el)

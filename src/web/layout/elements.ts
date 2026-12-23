@@ -196,11 +196,14 @@ export const DRAWERS: Record<string, Drawer> = {
       return Number.isFinite(n) ? n : undefined;
     };
     if (kind === "choice") {
-      const list = evaluate(e.choices, scope, r.onError);
+      // (a column of a table: the source's rows, each shown and given as that cell)
+      const column = e.source?.from === "table" ? e.source.table?.column : undefined;
+      const list = e.source?.from === "table" ? value : evaluate(e.choices, scope, r.onError);
       const entries = Array.isArray(list) ? list : [];
       const at = (item: unknown) => ({ ...scope, ...(item && typeof item === "object" && !Array.isArray(item) ? (item as Scope) : {}), item });
-      const labelOf = (x: unknown) => (e.choiceLabel?.trim() ? show(evaluate(e.choiceLabel, at(x), r.onError)) : show(pick(x, ["name", "title", "label"]) ?? x));
-      const valueOf = (x: unknown) => (e.choiceValue?.trim() ? evaluate(e.choiceValue, at(x), r.onError) : (pick(x, ["path", "id", "key", "value"]) ?? x));
+      const cell = (x: unknown) => (column && x && typeof x === "object" ? (x as Record<string, unknown>)[column] : undefined);
+      const labelOf = (x: unknown) => (column ? show(cell(x)) : e.choiceLabel?.trim() ? show(evaluate(e.choiceLabel, at(x), r.onError)) : show(pick(x, ["name", "title", "label"]) ?? x));
+      const valueOf = (x: unknown) => (column ? cell(x) : e.choiceValue?.trim() ? evaluate(e.choiceValue, at(x), r.onError) : (pick(x, ["path", "id", "key", "value"]) ?? x));
       const values = entries.map(valueOf);
       const cur = getPath(store, key);
       let i = values.findIndex((v) => same(v, cur));

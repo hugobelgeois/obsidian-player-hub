@@ -68,6 +68,8 @@ export interface LayoutEditorOptions {
    * `menu.elements` equal to that part's elements (Ctrl+Z replaces them).
    */
   menu?: MenuDef;
+  /** Opens a menu in its own layout editor (over this one): the menu icon of elements opening it. */
+  openMenu?: (m: MenuDef) => void;
   /** The part selected when it opens (default: the first). */
   select?: LayoutPart;
   /** Called after every change (the caller saves). */
@@ -77,6 +79,9 @@ export interface LayoutEditorOptions {
 }
 
 type Selection = { part: LayoutPart; el: LayoutElement | null } | null;
+
+/** The editors open, the last on top (a menu's editor opened from another): keys go to the top one only. */
+const openEditors: LayoutEditor[] = [];
 
 /** What Ctrl+C copied: an element or a whole part, kept across editors (paste into another tab's layout). */
 let copied: { els: LayoutElement[]; from: string[] } | { part: LayoutPart; from: string } | null = null;
@@ -112,7 +117,8 @@ export class LayoutEditor extends Modal {
   liveTimer: number | undefined;
   liveCleanup: (() => void) | null = null;
   /** What is being dragged: an element of the tree, or something new from the palette. */
-  dragging: { id: string; from?: LayoutElement[] } | { make: () => LayoutElement; block?: string; data?: string; ctx?: string; source?: string } | null = null;
+  /** What is dragged: an element of the layout, a new one (palette), or an element's ⚡ (`link`: its id; see editor/links.ts). */
+  dragging: { id: string; from?: LayoutElement[] } | { make: () => LayoutElement; block?: string; data?: string; ctx?: string; source?: string } | { link: string } | null = null;
 
   // The Data list (palette.ts).
   /** What each part reads with the drawn note (key: part, its source, note), for the Data list. */
@@ -160,6 +166,7 @@ export class LayoutEditor extends Modal {
     if (first) this.sel = { part: first, el: this.o.globalElement && first.elements.includes(this.o.globalElement) ? this.o.globalElement : null };
     // On the document: clicking a row doesn't focus anything inside the modal.
     activeDocument.addEventListener("keydown", this.onKey, true);
+    openEditors.push(this);
     this.drawAll();
     // Then the Fantasy Statblocks layouts (their fields in the palette).
     try {
@@ -173,6 +180,7 @@ export class LayoutEditor extends Modal {
 
   /** Ctrl/Cmd+C, Ctrl/Cmd+V: copy and paste the selected element or part (not while typing in a field). */
   onKey = (ev: KeyboardEvent) => {
+    if (openEditors[openEditors.length - 1] !== this) return;
     const t = ev.target as HTMLElement | null;
     if (t?.closest?.("input, textarea, select, [contenteditable='true']")) return;
     const mod = ev.ctrlKey || ev.metaKey;
@@ -196,6 +204,7 @@ export class LayoutEditor extends Modal {
 
   onClose() {
     activeDocument.removeEventListener("keydown", this.onKey, true);
+    openEditors.splice(openEditors.indexOf(this) >>> 0, 1);
     window.clearTimeout(this.liveTimer);
     this.liveGen++;
     stopLive(this);

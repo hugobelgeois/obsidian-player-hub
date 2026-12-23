@@ -936,6 +936,33 @@ describe("menus opened and filled without code", () => {
     expect(pct.pct[0]).toBe(55);
   });
 
+  it("an action triggered by another element runs with its own element's data", async () => {
+    resetActionState();
+    const sold: unknown[] = [];
+    (globalThis as Record<string, unknown>).SOLD = sold;
+    const line = newElement("text", { label: "{name}" });
+    const inner = newElement("button", { label: "Sell this" });
+    const outer = newElement("button", { label: "Sell" });
+    line.actions = [{ id: "s", trigger: "tap", effect: "part", fn: "sell", args: "name", by: [outer.id, inner.id] }];
+    const part = newPart("P", { setup: "return { sell: (n) => SOLD.push(n) };", elements: [newElement("list", { path: "[{ name: 'Rope' }, { name: 'Torch' }]", children: [line, inner] }), outer] });
+    const el = await draw(part, base());
+    const tapOn = async (x: El) => {
+      (x.handlers.click as unknown as (e: unknown) => void)(ev);
+      await tick();
+    };
+    const lines = el.all((x) => x.attrs["data-ph-el"] === line.id);
+    // The line itself no longer sells on a tap; the outer button sells the first, then the one last touched.
+    expect(lines[0].handlers.click).toBeUndefined();
+    const sell = el.find((x) => x.attrs["data-ph-el"] === outer.id)!;
+    await tapOn(sell);
+    lines[1].handlers.pointerdown();
+    await tapOn(sell);
+    // A button in an entry sells that entry.
+    await tapOn(el.all((x) => x.attrs["data-ph-el"] === inner.id)[0]);
+    expect(sold).toEqual(["Rope", "Torch", "Rope"]);
+    delete (globalThis as Record<string, unknown>).SOLD;
+  });
+
   it("a Note page shows what its action gives, with its arguments", async () => {
     const page = newElement("page", { action: "item-note", params: [{ key: "key", value: "item.key" }] });
     const asked: unknown[] = [];

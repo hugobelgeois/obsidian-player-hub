@@ -8,6 +8,7 @@ import { sourceText, summary, isInside, insideTest } from "./helpers";
 import { drawInspector } from "./inspector";
 import { drawLive, stopLive } from "./live";
 import { drawPalette, bindDropped, bind } from "./palette";
+import { canLink, editorLinks, linkCarried, linkDropped, linkHandle } from "./links";
 
 /** The middle column: the list of elements, or the live view. */
 export function drawTree(ed: LayoutEditor) {
@@ -64,19 +65,39 @@ interface RowView {
   selected: Set<LayoutElement>;
   /** Whether the selected element is inside this one. */
   holdsSel: (e: LayoutElement) => boolean;
+  /** Ids linked by actions (both ways), those of the selected element, and the rows (and part titles) drawn per id. */
+  links: Map<string, Set<string>>;
+  selLinks: Set<string>;
+  rows: Map<string, HTMLElement[]>;
+}
+
+/** Hovering a row lights up the rows linked to it by actions. */
+function hoverLinks(view: RowView, row: HTMLElement, id: string) {
+  const lit = () => [...(view.links.get(id) ?? [])].flatMap((x) => view.rows.get(x) ?? []);
+  row.addEventListener("mouseenter", () => lit().forEach((r) => r.addClass("is-hover-linked")));
+  row.addEventListener("mouseleave", () => lit().forEach((r) => r.removeClass("is-hover-linked")));
+}
+
+function addRow(view: RowView, id: string, row: HTMLElement) {
+  (view.rows.get(id) ?? view.rows.set(id, []).get(id)!).push(row);
+  if (view.selLinks.has(id)) row.addClass("is-linked");
 }
 
 export function drawList(ed: LayoutEditor) {
   const el = ed.treeEl;
   el.empty();
   const sel = ed.sel?.el;
-  const view: RowView = { selected: new Set(ed.selected()), holdsSel: sel ? insideTest(sel.id) : () => false };
+  const links = editorLinks(ed);
+  const selId = sel?.id ?? (ed.sel && !ed.sel.el ? ed.sel.part.id : undefined);
+  const view: RowView = { selected: new Set(ed.selected()), holdsSel: sel ? insideTest(sel.id) : () => false, links, selLinks: (selId && links.get(selId)) || new Set(), rows: new Map() };
   if (!ed.parts.length) el.createDiv({ cls: "phle-hint", text: "No parts: the tab shows its text as in the vault. Add a part below." });
   ed.parts.forEach((part, i) => {
     // Folded unless opened, or holding the selected element.
     const open = ed.openParts.has(part.id) || (ed.sel?.part === part && !!ed.sel.el);
     const box = el.createDiv({ cls: "phle-part" + (ed.sel?.part === part && !ed.sel.el ? " is-selected" : "") + (open ? "" : " is-folded") });
     const head = box.createDiv({ cls: "phle-part-head" });
+    addRow(view, part.id, head);
+    hoverLinks(view, head, part.id);
     const fold = head.createSpan({ cls: "phle-part-fold", attr: { "aria-label": open ? "Fold" : "Unfold" } });
     setIcon(fold, open ? "chevron-down" : "chevron-right");
     fold.onclick = (ev) => {
@@ -122,6 +143,8 @@ function drawRow(ed: LayoutEditor, view: RowView, parent: HTMLElement, part: Lay
   const info = ELEMENT_TYPES[e.type];
   const row = parent.createDiv({ cls: "phle-row" + (view.selected.has(e) ? " is-selected" : ""), attr: { draggable: "true" } });
   row.style.paddingLeft = `${8 + depth * 18}px`;
+  addRow(view, e.id, row);
+  hoverLinks(view, row, e.id);
   setIcon(row.createSpan({ cls: "phle-row-icon" }), info.icon);
   row.createSpan({ cls: "phle-row-type", text: info.name });
   row.createSpan({ cls: "phle-row-desc", text: summary(e) });
@@ -137,7 +160,18 @@ function drawRow(ed: LayoutEditor, view: RowView, parent: HTMLElement, part: Lay
   if (e.dmSwitch?.key) setIcon(marks.createSpan({ attr: { "aria-label": `Toggled by the DM (${e.dmSwitch.key})` } }), "toggle-right");
   if (e.when?.trim()) setIcon(marks.createSpan({ attr: { "aria-label": `Shown when ${e.when}` } }), "eye");
   if (e.startHidden) setIcon(marks.createSpan({ attr: { "aria-label": "Hidden until an action shows it" } }), "eye-off");
-  if (e.actions?.length) setIcon(marks.createSpan({ attr: { "aria-label": `Actions: ${e.actions.map((a) => TRIGGERS[a.trigger]).join(", ")}` } }), "zap");
+  if (e.actions?.length) linkHandle(ed, marks, e);
+  // The menus its actions open: a click edits one.
+  for (const id of new Set((e.actions ?? []).filter((a) => a.effect === "menu" && a.menu).map((a) => a.menu!))) {
+    const m = ed.o.menus?.find((x) => x.id === id);
+    const icon = marks.createSpan({ cls: "phle-menu-mark" + (m ? "" : " is-gone"), attr: { "aria-label": m ? `Opens the menu "${m.name}"${m !== ed.o.menu && ed.o.openMenu ? ": click to edit it" : ""}` : "Opens a menu that no longer exists" } });
+    setIcon(icon, "app-window");
+    if (m && m !== ed.o.menu && ed.o.openMenu)
+      icon.onclick = (ev) => {
+        ev.stopPropagation();
+        ed.o.openMenu!(m);
+      };
+  }
   if (e.editable) setIcon(marks.createSpan({ attr: { "aria-label": "Editable" } }), "pencil");
   if (e.script?.trim() || e.file) setIcon(marks.createSpan({ attr: { "aria-label": "Has a script" } }), "code");
   row.onclick = (ev) => {
@@ -157,17 +191,26 @@ function drawRow(ed: LayoutEditor, view: RowView, parent: HTMLElement, part: Lay
   // Drop: on the top quarter before it, the bottom quarter after it, the middle inside (containers).
   const zone = (ev: DragEvent) => dropZoneOf(row, ev, info.container);
   row.ondragover = (ev) => {
+    // An element's ⚡: this one would trigger its action.
+    if (linkCarried(ed)) {
+      if (!canLink(ed, part, e)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      row.addClass("drop-link");
+      return;
+    }
     if (!ed.dragging || ("id" in ed.dragging && (ed.dragging.id === e.id || isInside(e, ed.dragging.id)))) return;
     ev.preventDefault();
     ev.stopPropagation();
     row.removeClass("drop-before", "drop-after", "drop-inside");
     row.addClass(`drop-${zone(ev)}`);
   };
-  row.ondragleave = () => row.removeClass("drop-before", "drop-after", "drop-inside");
+  row.ondragleave = () => row.removeClass("drop-before", "drop-after", "drop-inside", "drop-link");
   row.ondrop = (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
-    row.removeClass("drop-before", "drop-after", "drop-inside");
+    row.removeClass("drop-before", "drop-after", "drop-inside", "drop-link");
+    if (linkCarried(ed)) return linkDropped(ed, part, e, ev);
     if (bindDropped(ed, part, e)) return;
     dropBeside(ed, part, e, zone(ev));
   };
@@ -199,7 +242,7 @@ function drawRow(ed: LayoutEditor, view: RowView, parent: HTMLElement, part: Lay
 /** A place to drop on (a part's title, the end of a part). */
 export function dropZone(ed: LayoutEditor, el: HTMLElement, put: (e: LayoutElement) => void, part: LayoutPart) {
   el.ondragover = (ev) => {
-    if (!ed.dragging) return;
+    if (!ed.dragging || linkCarried(ed)) return;
     ev.preventDefault();
     el.addClass("drop-inside");
   };
@@ -215,7 +258,7 @@ export function dropZone(ed: LayoutEditor, el: HTMLElement, put: (e: LayoutEleme
 export function drop(ed: LayoutEditor, put: (e: LayoutElement) => void, part: LayoutPart | undefined) {
   const d = ed.dragging;
   ed.dragging = null;
-  if (!d) return;
+  if (!d || "link" in d) return;
   ed.remember();
   let moved: LayoutElement;
   if ("make" in d) moved = d.make();

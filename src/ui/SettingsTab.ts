@@ -338,6 +338,7 @@ export class HubSettingsTab extends PluginSettingTab {
           }
         : undefined,
       select: layout.parts[0],
+      openMenu: (other) => this.editMenu(other, () => {}),
       onChange: () => {
         // (Ctrl+Z puts copies back: the menu keeps the part's elements)
         m.elements = layout.parts[0]?.elements ?? [];
@@ -404,6 +405,7 @@ export class HubSettingsTab extends PluginSettingTab {
       developer: s.developer,
       globalElements: s.globalElements,
       menus: s.menus,
+      openMenu: (m) => this.editMenu(m, () => {}),
       preview,
       select: frame,
       onChange: () => this.saveSoon(),
@@ -653,6 +655,7 @@ export class HubSettingsTab extends PluginSettingTab {
         developer: this.hub.settings.developer,
         globalElements: this.hub.settings.globalElements,
         menus: this.hub.settings.menus,
+        openMenu: (m) => this.editMenu(m, () => {}),
         preview: this.previewOf(t, title),
         onChange: () => {
           edit(title, (r) => (r.layout = layout));

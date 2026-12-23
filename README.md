@@ -246,6 +246,7 @@ Expression problems are listed under the part on the phone (*N problem(s) in …
 Any element can react to the player: open it in the layout editor and, under **Actions**, press **+**. Actions are folded to one line (*Tap → Part's select()*): click it to unfold it, the trash removes it. Each action has:
 
 - **When**: Tap, Double tap, Hold, Hover (mouse only), Swipe left, Swipe right, Drag and drop, or Changed (an Input whose value was changed: picked, typed, or − / +). An element can have several actions, on different triggers or on the same one.
+- **Triggered by** (optional, not for drags): other elements of the same part whose tap (or other trigger) does this action. Drag an element from the Elements list or the live view onto this box, or pick it in **Add…**; ✕ on its name unlinks it. Or the other way round: in the Elements list, hold the ⚡ of the element with the action and drop it on the element that should trigger it (a row of the list, or an element of the live view); with several actions, a menu asks which one (or all). The action still runs with **this** element's data: e.g. an item line's *Tap → Call the part's function sell(item)*, triggered by a **Sell** button at the top of the part, sells the item line the player touched last (the first one if none). A button inside the same list entry triggers its own entry's line. Once linked, a tap on the element itself no longer does it. Hovering an element (in the Elements list or the live view) lights up the elements its actions link it to, both ways (what triggers it, what it triggers, what it shows or hides, where it is dropped); the selected element's links stay marked (a bar on the left of their rows, dotted in the live view).
 - **Does**:
   - *Show*, *Hide* or *Show / hide* an element or a part of the page (pick it in **Which**);
   - *Scroll to* an element or a part;
@@ -289,6 +290,8 @@ A menu opened from a menu takes its place (a **Back** button is an *Open a menu*
 The *Coins* menu (Bag tab) is the example: the variables `purse`, `from`, `currencies`, `others`, `bank`, `stashes`; three cards: *Amount*, a grid of the currencies with one Input each (`coins.{item}`); *Give*, a row with a choice of the player (style `wide`) and a **Give** button (action `pay`, `to` = `{ kind: "inventory", path: input.to }`); **Deposit in bank** (`to` = `bank.loc`); one **Put in …** button per open stash (`to` = `item.loc`), both in *Put away*, style `wide`.
 
 On the phone a menu is a window closed by ✕ or a tap outside it; in a note's code block, an Obsidian window.
+
+In the layout editor, an element whose action opens a menu shows a window icon in the Elements list (one per menu, its name when the mouse is over it); click it to edit that menu in its own layout editor, over the one open (close it to come back). The *Open a menu* action has the same button next to its **Menu** dropdown.
 
 ### Menus opened by scripts in Obsidian
 

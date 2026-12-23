@@ -4,7 +4,7 @@
  * Uses only `h` and `ui` from `base` to make things, so tests can run it with a fake DOM.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { BLOCKS_ACTION, LINKS_ACTION, TABLE_ACTION, PASSES, hasSource, actionArgs, langList, pathKeys, type DataSource, type ElementAction, type LayoutElement, type LayoutPart, type MenuDef } from "../../layout/model";
+import { BLOCKS_ACTION, LINKS_ACTION, TABLE_ACTION, PASSES, allElements, hasSource, actionArgs, langList, pathKeys, triggeredElsewhere, type DataSource, type ElementAction, type LayoutElement, type LayoutPart, type MenuDef } from "../../layout/model";
 import { firstBlockOf } from "../../vault/markdown";
 import { linkLabel, linksIn, unwrapLink, withLinks } from "../../layout/links";
 import { parse as parseYaml } from "yaml";
@@ -173,6 +173,13 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
   }
   if (!shown(part.when, top, onError)) return done;
 
+  // Actions triggered by other elements (`by`): element id → the actions it triggers, with their element.
+  const byOf = new Map<string, { a: ElementAction; x: LayoutElement }[]>();
+  for (const x of allElements(part.elements)) for (const a of x.actions ?? []) if (triggeredElsewhere(a)) for (const y of a.by!) (byOf.get(y) ?? byOf.set(y, []).get(y)!).push({ a, x });
+  /** Elements with such actions, as drawn: their scope; and the one of each id the player touched last. */
+  const remoteScopes = new Map<Drawn, Scope>();
+  const touched = new Map<string, Drawn>();
+
   /** Writes a statblock field (the element's path) into the note. */
   const setter = (e: LayoutElement) => {
     const field = e.writes?.trim() || e.path;
@@ -249,7 +256,7 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
     base.onElement?.(e, node);
     // (its own actions and script see its data as `item` too)
     const own = from === scope ? scope : { ...scope, item: from.item, parent: from.parent, $sourced: true };
-    if (e.actions?.length && !base.noActions) attach(e, rec, own);
+    if ((e.actions?.length || byOf.has(e.id)) && !base.noActions) attach(e, rec, own);
     if (e.script?.trim()) {
       try {
         await run(e.script, elementCtx(e, rec, own));
@@ -404,9 +411,22 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
   /** Listens for the element's triggers (tap, double tap, hold, hover, swipes). */
   function attach(e: LayoutElement, rec: Drawn, scope: Scope) {
     const { node, value } = rec;
-    const of = (t: string) => (e.actions ?? []).filter((a) => a.trigger === t);
-    const go = (t: string, ev: Event) => of(t).forEach((a) => void fire(a, ev, e, rec, scope));
-    const has = (t: string) => of(t).length > 0;
+    const of = (t: string) => (e.actions ?? []).filter((a) => a.trigger === t && !triggeredElsewhere(a));
+    // What this element triggers on others (their actions' `by`), done with their data.
+    const remote = byOf.get(e.id) ?? [];
+    const go = (t: string, ev: Event) => {
+      of(t).forEach((a) => void fire(a, ev, e, rec, scope));
+      for (const { a, x } of remote) {
+        if (a.trigger !== t) continue;
+        const xr = triggered(x.id, rec, scope.item);
+        if (xr) void fire(a, ev, x, xr, remoteScopes.get(xr)!);
+      }
+    };
+    const has = (t: string) => of(t).length > 0 || remote.some((r) => r.a.trigger === t);
+    if (e.actions?.some(triggeredElsewhere)) {
+      remoteScopes.set(rec, scope);
+      node.addEventListener("pointerdown", () => touched.set(e.id, rec));
+    }
     listenGestures(node, has, go);
     if (has("drag")) {
       const drags = of("drag");
@@ -428,6 +448,15 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
       const name = (scope.item as { name?: unknown } | undefined)?.name;
       ui.draggable(node, { data: carried, label: name === undefined ? fill(e.label, scope, onError) : show(name) });
     }
+  }
+
+  /** The drawn element an action triggered from elsewhere (by `y`) runs with: of the same entry as y, else the one last touched, else the first. */
+  function triggered(id: string, y: Drawn, item: unknown): Drawn | undefined {
+    const { recs, local } = targetsOf(id, item, y.inst);
+    const live = recs.filter((d) => remoteScopes.has(d));
+    if (local) return live[0];
+    const last = touched.get(id);
+    return last && live.includes(last) ? last : live[0];
   }
 
   /** A list's entries (with tabs when they have tabsBy), drawn again when another tab is chosen. */

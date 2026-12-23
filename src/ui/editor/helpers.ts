@@ -62,7 +62,8 @@ export function actionSummary(a: ElementAction, targets: Record<string, string>,
   if (a.closeMenu && effect !== "close" && effect !== "menu") what += ", then close";
   const drop = a.trigger === "drag" ? ` onto ${(a.dropOn ?? []).map(name).join(", ") || "…"}` : "";
   const only = a.trigger !== "drag" && a.when?.trim() ? ` (if ${a.when.trim()})` : "";
-  return `${TRIGGERS[a.trigger] ?? a.trigger}${drop}${only} → ${what}${a.script?.trim() ? " + script" : ""}`;
+  const by = a.trigger !== "drag" && a.by?.length ? ` of ${a.by.map(name).join(", ")}` : "";
+  return `${TRIGGERS[a.trigger] ?? a.trigger}${by}${drop}${only} → ${what}${a.script?.trim() ? " + script" : ""}`;
 }
 
 export function summary(e: LayoutElement): string {

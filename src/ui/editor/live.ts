@@ -10,6 +10,7 @@ import type { LayoutEditor, PreviewSource } from "../LayoutEditor";
 import { isInside } from "./helpers";
 import { bindDropped } from "./palette";
 import { dropBeside, dropZone, dropZoneOf } from "./tree";
+import { canLink, editorLinks, linkCarried, linkDropped } from "./links";
 
 /** Draws the tab as on the phone when the layout or the note changed; otherwise only marks the selection. */
 export function drawLive(ed: LayoutEditor) {
@@ -192,10 +193,15 @@ function indexElements(parts: LayoutPart[]): LiveIndex {
   return { byId, parents };
 }
 
-/** Marks the selected elements and part in the live view. */
+/** Marks the selected elements and part in the live view, and what actions link to the selection. */
 function markLive(ed: LayoutEditor) {
   const ids = new Set(ed.selected().map((e) => e.id));
-  for (const n of Array.from(ed.treeEl.querySelectorAll<HTMLElement>("[data-phle-id]"))) n.toggleClass("phle-pv-selected", ids.has(n.dataset.phleId!));
+  const selId = ed.sel?.el?.id ?? (ed.sel ? ed.sel.part.id : undefined);
+  const linked = (selId && editorLinks(ed).get(selId)) || new Set<string>();
+  for (const n of Array.from(ed.treeEl.querySelectorAll<HTMLElement>("[data-phle-id]"))) {
+    n.toggleClass("phle-pv-selected", ids.has(n.dataset.phleId!));
+    n.toggleClass("phle-pv-linked", linked.has(n.dataset.phleId!));
+  }
   const part = ed.sel && !ed.sel.el ? ed.sel.part.id : null;
   for (const n of Array.from(ed.treeEl.querySelectorAll<HTMLElement>("[data-phle-part]"))) n.toggleClass("is-selected", n.dataset.phlePart === part);
 }
@@ -217,9 +223,25 @@ function hookLive(ed: LayoutEditor, part: LayoutPart, drawn: LayoutElement, node
     ev.dataTransfer?.setData("text/plain", e.id);
   });
   node.addEventListener("dragend", () => (ed.dragging = null));
+  // Hovered: what actions link to it lights up.
+  node.addEventListener("mouseover", (ev) => {
+    ev.stopPropagation();
+    const linked = editorLinks(ed).get(e.id);
+    for (const n of Array.from(ed.treeEl.querySelectorAll<HTMLElement>("[data-phle-id]"))) n.toggleClass("phle-pv-hover-linked", !!linked?.has(n.dataset.phleId!));
+  });
+  node.addEventListener("mouseleave", () => {
+    for (const n of Array.from(ed.treeEl.querySelectorAll<HTMLElement>(".phle-pv-hover-linked"))) n.removeClass("phle-pv-hover-linked");
+  });
   const zone = (ev: DragEvent) => dropZoneOf(node, ev, info.container, across);
-  const clear = () => node.removeClass("phle-drop-before", "phle-drop-after", "phle-drop-inside", "phle-drop-across");
+  const clear = () => node.removeClass("phle-drop-before", "phle-drop-after", "phle-drop-inside", "phle-drop-across", "phle-drop-link");
   node.addEventListener("dragover", (ev) => {
+    if (linkCarried(ed)) {
+      if (!canLink(ed, part, e)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      node.addClass("phle-drop-link");
+      return;
+    }
     if (!ed.dragging || ("id" in ed.dragging && (ed.dragging.id === e.id || isInside(e, ed.dragging.id)))) return;
     ev.preventDefault();
     ev.stopPropagation();
@@ -235,6 +257,7 @@ function hookLive(ed: LayoutEditor, part: LayoutPart, drawn: LayoutElement, node
     ev.preventDefault();
     ev.stopPropagation();
     clear();
+    if (linkCarried(ed)) return linkDropped(ed, part, e, ev);
     if (bindDropped(ed, part, e)) return;
     dropBeside(ed, part, e, zone(ev));
   });

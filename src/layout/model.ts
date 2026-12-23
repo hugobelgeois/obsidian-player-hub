@@ -276,6 +276,9 @@ export const EFFECTS: Record<EffectKind, string> = {
   message: "Show a message",
 };
 
+/** Whether an action is triggered by other elements (`by`) rather than by its own. */
+export const triggeredElsewhere = (a: ElementAction) => a.trigger !== "drag" && !!a.by?.length;
+
 /** One trigger of an element and what it does: an effect (on a target), then an optional script. */
 export interface ElementAction {
   id: string;
@@ -285,6 +288,12 @@ export interface ElementAction {
   target?: string;
   /** Drag: ids of the elements and parts it can be dropped on. */
   dropOn?: string[];
+  /**
+   * Triggered by other elements of the same part (their ids; not for drags): the trigger happens on them, not on
+   * this element, and the action runs with this element's data (in a list: the entry of the one triggering it when
+   * it is in the same entry, else the one last touched, else the first).
+   */
+  by?: string[];
   /** Done only when this is true (read when it happens: input.… is what the player filled). Drag: dropped only where it is true (target, targetParent, targetValue, targetPart: what it is dropped on). */
   when?: string;
   /** Message: the text shown, with {expressions}. */
@@ -491,7 +500,11 @@ function copyElement(e: LayoutElement, ids: Map<string, string>): LayoutElement 
 }
 
 function retarget(list: LayoutElement[], ids: Map<string, string>) {
-  for (const e of allElements(list)) for (const a of e.actions ?? []) if (a.target && ids.has(a.target)) a.target = ids.get(a.target);
+  for (const e of allElements(list))
+    for (const a of e.actions ?? []) {
+      if (a.target && ids.has(a.target)) a.target = ids.get(a.target);
+      if (a.by) a.by = a.by.map((id) => ids.get(id) ?? id);
+    }
 }
 
 /** The list holding an element, and its position. */

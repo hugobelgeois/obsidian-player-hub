@@ -1,6 +1,6 @@
 /** An element's actions (Actions section of the inspector). */
-import { Setting, setIcon } from "obsidian";
-import { ELEMENT_TYPES, EFFECTS, TRIGGERS, type ActionParam, type EffectKind, type ElementAction, type TriggerKind, type LayoutElement, type MenuVar } from "../../layout/model";
+import { Notice, Setting, setIcon } from "obsidian";
+import { ELEMENT_TYPES, EFFECTS, TRIGGERS, allElements, type ActionParam, type EffectKind, type ElementAction, type TriggerKind, type LayoutElement, type MenuVar } from "../../layout/model";
 import type { LayoutEditor } from "../LayoutEditor";
 import { textField, codeField, acceptData } from "./forms";
 import { actionSummary, summary } from "./helpers";
@@ -82,6 +82,7 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
       }),
   );
   if (a.trigger === "drag") drawDropOn(ed, card, a, targets);
+  else drawTriggeredBy(ed, card, e, a, targets);
   new Setting(card).setName(a.trigger === "drag" ? "When dropped" : "Does").addDropdown((d) =>
     d
       .addOptions(EFFECTS)
@@ -133,7 +134,8 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
     // (this menu too: opened again with other values, e.g. a list shown another way)
     for (const m of menus) names[m.id] = m === ed.o.menu ? `${m.name} (this one)` : m.name;
     if (a.menu && !names[a.menu]) names[a.menu] = "(removed)";
-    new Setting(card).setName("Menu").addDropdown((d) =>
+    const m = menus.find((x) => x.id === a.menu);
+    const pick = new Setting(card).setName("Menu").addDropdown((d) =>
       d
         .addOptions(names)
         .setValue(a.menu ?? "")
@@ -145,7 +147,7 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
           redraw();
         }),
     );
-    const m = menus.find((x) => x.id === a.menu);
+    if (m && m !== ed.o.menu && ed.o.openMenu) pick.addExtraButton((b) => b.setIcon("app-window").setTooltip(`Edit the menu "${m.name}"`).onClick(() => ed.o.openMenu!(m)));
     if (m) varRows(ed, card, a, m.vars ?? []);
   }
   if (ed.o.menu && effect !== "menu" && effect !== "close")
@@ -246,6 +248,70 @@ function paramRow(ed: LayoutEditor, card: HTMLElement, p: ActionParam, named: bo
 }
 
 /** A drag action's drop places (chips, × removes one) and its condition. */
+/**
+ * "Triggered by": other elements of the part whose trigger does this action (with this element's data).
+ * Drag an element from the Elements list or the live view onto it, or pick it in the dropdown.
+ */
+function drawTriggeredBy(ed: LayoutEditor, card: HTMLElement, e: LayoutElement, a: ElementAction, targets: Record<string, string>) {
+  const set = new Setting(card)
+    .setName("Triggered by")
+    .setDesc("Empty: this element. Drag another element here (a button…): its trigger does this action, with this element's data.");
+  set.settingEl.addClass("phle-by");
+  const again = () => {
+    card.empty();
+    card.remove();
+    drawInspector(ed);
+  };
+  // (only elements of its own part: the phone links them part by part)
+  const part = ed.parts.find((p) => [...allElements(p.elements)].includes(e));
+  const mine = new Set(part ? [...allElements(part.elements)].map((x) => x.id) : []);
+  const put = (id: string) => {
+    if (id === e.id || a.by?.includes(id)) return;
+    if (!mine.has(id)) return void new Notice("Only an element of the same part can trigger it.");
+    a.by = [...(a.by ?? []), id];
+    ed.changed("none");
+    again();
+  };
+  const chips = set.controlEl.createDiv({ cls: "phle-drop-chips" });
+  for (const id of a.by ?? []) {
+    const chip = chips.createSpan({ cls: "phle-drop-chip", text: (targets[id] ?? "(removed)").replace(/^\u00a0+/, "") });
+    const x = chip.createSpan({ cls: "phle-drop-x", attr: { "aria-label": "Remove" } });
+    setIcon(x, "x");
+    x.onclick = () => {
+      a.by = (a.by ?? []).filter((t) => t !== id);
+      if (!a.by.length) a.by = undefined;
+      ed.changed("none");
+      again();
+    };
+  }
+  set.addDropdown((d) => {
+    d.addOption("", "Add…");
+    for (const [id, name] of Object.entries(targets)) if (mine.has(id) && id !== e.id && !a.by?.includes(id)) d.addOption(id, name.replace(/^\u00a0+/, ""));
+    d.onChange((v) => v && put(v));
+  });
+  // An element dragged from the Elements list or the live view.
+  const carried = () => {
+    const d = ed.dragging;
+    return d && "id" in d && d.id !== e.id && targets[d.id] ? d.id : null;
+  };
+  const zone = set.settingEl;
+  zone.addEventListener("dragover", (ev) => {
+    if (!carried()) return;
+    ev.preventDefault();
+    zone.addClass("is-drop");
+  });
+  zone.addEventListener("dragleave", () => zone.removeClass("is-drop"));
+  zone.addEventListener("drop", (ev) => {
+    const id = carried();
+    zone.removeClass("is-drop");
+    if (!id) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    ed.dragging = null;
+    put(id);
+  });
+}
+
 function drawDropOn(ed: LayoutEditor, card: HTMLElement, a: ElementAction, targets: Record<string, string>) {
   const set = new Setting(card).setName("Drop on").setDesc("The elements and parts it can be dropped on.");
   const chips = set.controlEl.createDiv({ cls: "phle-drop-chips" });

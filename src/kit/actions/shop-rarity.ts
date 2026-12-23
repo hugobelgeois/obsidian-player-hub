@@ -1,10 +1,10 @@
 /**
  * Action "shop-rarity": the DM sets how much of each rarity a merchant stocks, from 0 (none) to 1
- * (all that its note lists). Args: { note: path } opens a window to set them; with
+ * (all that its note lists). Args: { note: path } opens the "shop-rarity" menu to set them; with
  * { ratios: { Rare: 0.3 }, restock? } they are written in the merchant block (`rarity`), and the
  * stock is rolled again when `restock` is true. A rarity left out counts as 1.
  */
-import { Modal, Setting, parseYaml } from "obsidian";
+import { parseYaml } from "obsidian";
 import { findBlocks, replaceBlockBody } from "../../vault/markdown";
 import { catalog, loadLinks } from "../lib/game";
 import { readMerchant, restock, shopStates } from "../lib/shops";
@@ -21,7 +21,15 @@ export async function run(args: { note?: string; ratios?: Record<string, unknown
   if (!args.ratios) {
     const rows = await rarities(path);
     if (!rows.length) throw hub.error("No item of the catalog has a rarity.");
-    new RarityModal(path, rows, !!shopStates()[path]).open();
+    // (the menu shows percents; what is typed is kept in `input`)
+    const input = { pct: Object.fromEntries(rows.map((r, i) => [i, Math.round(r.ratio * 100)])) as Record<number, number> };
+    hub.menu("shop-rarity", {
+      shop: hub.name(path),
+      rows: rows.map((r, i) => ({ ...r, i, info: r.lines ? `${r.lines} item(s) in this shop` : "None in this shop" })),
+      stocked: !!shopStates()[path],
+      input,
+      save: (again?: boolean) => dmCall("shop-rarity", { note: path, ratios: Object.fromEntries(rows.map((r, i) => [r.name, Math.min(100, Math.max(0, Number(input.pct[i]) || 0)) / 100])), restock: !!again }),
+    });
     return null;
   }
   const ratios: Ratios = {};
@@ -67,40 +75,3 @@ async function write(path: string, ratios: Ratios): Promise<void> {
   });
 }
 
-/** One slider per rarity. */
-class RarityModal extends Modal {
-  constructor(
-    private path: string,
-    private rows: { name: string; ratio: number; lines: number }[],
-    private stocked: boolean,
-  ) {
-    super(hub.app);
-  }
-
-  onOpen() {
-    this.titleEl.setText(`Rarities: ${hub.name(this.path)}`);
-    this.contentEl.createEl("p", { cls: "player-hub-muted", text: "How much of each rarity the shop has when its stock is rolled: 1 = all that its note lists, 0 = none." });
-    for (const row of this.rows) {
-      const s = new Setting(this.contentEl).setName(row.name).setDesc(row.lines ? `${row.lines} item(s) in this shop` : "None in this shop");
-      const value = s.controlEl.createSpan({ text: String(row.ratio) });
-      s.addSlider((sl) =>
-        sl
-          .setLimits(0, 1, 0.05)
-          .setValue(row.ratio)
-          .onChange((v) => {
-            row.ratio = Math.round(v * 100) / 100;
-            value.setText(String(row.ratio));
-          }),
-      );
-      // The slider reports its value once released; the number follows it meanwhile.
-      s.controlEl.querySelector("input")?.addEventListener("input", (ev) => value.setText((ev.target as HTMLInputElement).value));
-    }
-    const buttons = new Setting(this.contentEl);
-    const save = async (again: boolean) => {
-      const ratios = Object.fromEntries(this.rows.map((r) => [r.name, r.ratio]));
-      if (await dmCall("shop-rarity", { note: this.path, ratios, restock: again })) this.close();
-    };
-    buttons.addButton((b) => b.setButtonText(this.stocked ? "Save for the next restock" : "Save").onClick(() => void save(false)));
-    if (this.stocked) buttons.addButton((b) => b.setCta().setButtonText("Save and restock").onClick(() => void save(true)));
-  }
-}

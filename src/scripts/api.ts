@@ -121,6 +121,12 @@ export interface HubApi {
   notice(text: string): void;
   /** Tells every phone to reload what it shows. */
   refresh(): void;
+  /**
+   * Opens a menu (Settings → Menus) in Obsidian, for the DM, its variables given (functions too: its buttons'
+   * "Part function" calls them). Opening the menu already shown draws it again with these variables. A variable
+   * `input` (an object) gives its Input elements their values and gets what is typed. Returns at once.
+   */
+  menu(id: string, vars?: Record<string, unknown>): void;
   /** An error for the phone, with an HTTP status (403: not allowed, 409: changed meanwhile). */
   error(message: string, status?: number): Error;
 }

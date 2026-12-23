@@ -211,6 +211,8 @@ export interface LayoutElement {
   inputKind?: "number" | "text" | "choice";
   /** Input (number): its smallest and largest values, expressions. */
   min?: string;
+  /** Input (number): how much its − and + buttons change it (an expression; default 1). */
+  step?: string;
   /** Input (choice): the list it picks from (an expression); each entry shows `choiceLabel` and gives `choiceValue` (item = the entry). */
   choices?: string;
   choiceLabel?: string;
@@ -247,7 +249,7 @@ export interface ActionParam {
   value: string;
 }
 
-export type TriggerKind = "tap" | "double" | "hold" | "hover" | "swipe-left" | "swipe-right" | "drag";
+export type TriggerKind = "tap" | "double" | "hold" | "hover" | "swipe-left" | "swipe-right" | "drag" | "change";
 export type EffectKind = "none" | "show" | "hide" | "toggle" | "scroll" | "link" | "action" | "part" | "menu" | "close" | "message";
 
 export const TRIGGERS: Record<TriggerKind, string> = {
@@ -258,6 +260,7 @@ export const TRIGGERS: Record<TriggerKind, string> = {
   "swipe-left": "Swipe left",
   "swipe-right": "Swipe right",
   drag: "Drag and drop",
+  change: "Changed (an Input)",
 };
 export const EFFECTS: Record<EffectKind, string> = {
   none: "Only the script",

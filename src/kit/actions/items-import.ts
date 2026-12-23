@@ -2,9 +2,8 @@
  * Action "items-import": the DM adds the items of a note to an inventory, bank, stash or merchant
  * block: one line `{ ref: "[[path/to/note#Item]]", qty: 1 }` per named item block (statblock) of the
  * note. Items the block already has are left alone, so a note can be imported again.
- * Args: { block: { lang, note, source }, from? }. Without `from`, a window asks which note.
+ * Args: { block: { lang, note, source }, from? }. Without `from`, the "items-import" menu asks which note.
  */
-import { FuzzySuggestModal } from "obsidian";
 import { findBlocks } from "../../vault/markdown";
 import { parseLooseYaml } from "../../vault/yaml";
 import { EQUIPMENT } from "../lib/config";
@@ -23,7 +22,13 @@ export async function run(args: { block?: BlockRef; from?: string }, player: str
   if (!args.from) {
     const notes = hub.notesWith(EQUIPMENT.itemBlock).sort((a, b) => a.localeCompare(b));
     if (!notes.length) throw hub.error(`No note has a ${EQUIPMENT.itemBlock} code block.`);
-    new NoteModal(notes, (from) => void dmCall("items-import", { block, from })).open();
+    const input = { from: notes[0] };
+    hub.menu("items-import", {
+      target: hub.name(block.note),
+      notes: notes.map((p) => ({ path: p, name: p.replace(/\.md$/i, "") })),
+      input,
+      pick: () => dmCall("items-import", { block, from: input.from }),
+    });
     return null;
   }
   const from = args.from;
@@ -72,27 +77,4 @@ async function itemNames(path: string): Promise<{ names: string[]; skipped: numb
     else if (!names.has(normalizeKey(name))) names.set(normalizeKey(name), name);
   }
   return { names: [...names.values()], skipped };
-}
-
-/** Picks the note to import. */
-class NoteModal extends FuzzySuggestModal<string> {
-  constructor(
-    private notes: string[],
-    private pick: (path: string) => void,
-  ) {
-    super(hub.app);
-    this.setPlaceholder("Import the items of which note?");
-  }
-
-  getItems() {
-    return this.notes;
-  }
-
-  getItemText(path: string) {
-    return path.replace(/\.md$/i, "");
-  }
-
-  onChooseItem(path: string) {
-    this.pick(path);
-  }
 }

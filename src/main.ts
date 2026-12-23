@@ -8,7 +8,7 @@ import { Scripts, langsOf } from "./scripts/runtime";
 import { DmView, DM_VIEW } from "./ui/DmView";
 import { HubSettingsTab } from "./ui/SettingsTab";
 import { cssIndex } from "./render/html";
-import { DrawnBlock, PartBlock, elementBlockLangs, elementFor, removeVaultStyle } from "./render/vaultBlock";
+import { DrawnBlock, HubMenus, PartBlock, elementBlockLangs, elementFor, removeVaultStyle } from "./render/vaultBlock";
 
 /** A code block drawn by a block view script (older settings; global elements draw blocks now, see PartBlock); drawn again on every note change. */
 class ScriptBlock extends DrawnBlock {
@@ -65,7 +65,8 @@ export default class PlayerHubPlugin extends Plugin {
     this.settings = loadSettings(saved);
 
     this.hub = new Hub(this.app, this.settings, () => this.writeSettings(this.settings));
-    this.scripts = new Scripts(this.hub, { refresh: () => this.server.broadcast("refresh", {}) });
+    const menus = new HubMenus(this.app, this.hub, () => this.scripts);
+    this.scripts = new Scripts(this.hub, { refresh: () => this.server.broadcast("refresh", {}), menu: (id, vars) => menus.show(id, vars) });
     this.pages = new Pages(this.hub, () => this.drawnLangs());
     this.server = new HubServer(this.hub, this.scripts, this.pages, () => this.hub.trigger("devices"));
 

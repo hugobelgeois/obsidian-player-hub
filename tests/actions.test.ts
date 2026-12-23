@@ -225,6 +225,16 @@ describe("shops", () => {
     expect(files.get(M)).toMatch(/Relic, qty: 3, rarity: Legendary \}\n```\nAfter\n$/);
     expect(k.block(M, "merchant").rarity).toBeUndefined();
     expect(stock()).toEqual(all);
+
+    // Without ratios: the menu, a percent per rarity; what is typed is saved.
+    expect(await run("shop-rarity", { note: M }, null)).toBeNull();
+    const { id, vars } = k.menus[k.menus.length - 1];
+    expect(id).toBe("shop-rarity");
+    const rows = vars.rows as { name: string; i: number }[];
+    const rare = rows.find((r) => r.name.toLowerCase() === "rare")!;
+    (vars.input as { pct: Record<number, number> }).pct[rare.i] = 40;
+    await (vars.save as (again: boolean) => Promise<unknown>)(false);
+    expect(k.block(M, "merchant").rarity).toEqual({ [rare.name]: 0.4 });
   });
   it("closed merchants refuse players", async () => {
     values.merchants = [];

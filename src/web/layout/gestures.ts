@@ -17,6 +17,9 @@ export function listenGestures(node: HTMLElement, has: (trigger: string) => bool
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // An Input's value changed (its own fields' change events, and its − and + buttons, reach its node).
+  if (has("change")) node.addEventListener("change", (ev: Event) => go("change", ev));
+
   if (has("tap") || has("double")) {
     node.className += " ph-tap";
     node.addEventListener("click", (ev: Event) => {

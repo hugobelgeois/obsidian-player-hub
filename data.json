@@ -2603,7 +2603,7 @@
         "id": "loot-roll",
         "name": "loot-roll",
         "desc": "The DM rolls a loot table for the active players, then distributes (the loot block's button).",
-        "code": "/**\n * Action \"loot-roll\": the DM rolls a loot table for every active player (the loot block's button);\n * a window shows the results, which the DM can edit or roll again before \"Distribute\" hands them\n * out (the \"grant\" action). Args: { note: path, source: the block's YAML }.\n */\nconst { Modal, parseYaml } = require(\"obsidian\");\nconst { catalog, loadLinks, rules, stats } = require(\"game\");\nconst { parseLootTable, rollLoot } = require(\"loot\");\nconst { entryKey, entryName } = require(\"items\");\nconst { formatAmount, parseAmount } = require(\"money\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM rolls loot.\", 403);\n    const note = args.note ?? args.block?.note;\n    const source = args.source ?? args.block?.source;\n    if (!note || source === undefined)\n        throw hub.error(\"Which loot table?\");\n    if (!hub.active().length)\n        throw hub.error(\"No active players. Link a phone to a character in the DM view.\");\n    const t = parseLootTable(parseYaml(source) ?? {}, rules());\n    new LootModal(t, note).open();\n    return null;\n}\n/** Rolls a loot table for every active character; the DM can edit before distributing. */\nclass LootModal extends Modal {\n    t;\n    sourcePath;\n    rows = [];\n    constructor(t, sourcePath) {\n        super(hub.app);\n        this.t = t;\n        this.sourcePath = sourcePath;\n    }\n    async onOpen() {\n        this.titleEl.setText(`Loot: ${hub.name(this.sourcePath)}`);\n        const chars = hub.active();\n        if (!chars.length) {\n            this.contentEl.setText(\"No active players. Link a phone to a character in the DM view.\");\n            return;\n        }\n        for (const c of chars) {\n            const s = await stats(c.path);\n            this.rows.push({ character: c, stats: s, result: rollLoot(this.t, rules(), s, Math.random) });\n        }\n        await this.draw();\n    }\n    async draw() {\n        const el = this.contentEl;\n        const r = rules();\n        const cat = await catalog();\n        await loadLinks(this.rows.flatMap((x) => x.result.drops.flatMap((d) => d.item ?? [])));\n        el.empty();\n        el.addClass(\"player-hub-loot\");\n        for (const row of this.rows) {\n            const res = row.result;\n            const card = el.createDiv({ cls: \"player-hub-block\" });\n            const head = card.createDiv({ cls: \"player-hub-head\" });\n            head.createSpan({ cls: \"player-hub-title\", text: row.character.name });\n            const statText = res.stat ? (res.statValue !== undefined ? `${res.stat} ${res.statValue} (${res.modifier >= 0 ? \"+\" : \"\"}${res.modifier})` : `${res.stat}: not found`) : \"no stat\";\n            head.createSpan({ cls: \"player-hub-muted\", text: `Roll ${res.roll} + ${res.modifier} = ${res.total} · ${statText} · ${res.draws} draw(s)` });\n            head.createEl(\"button\", { text: \"Reroll\" }).onclick = () => {\n                row.result = rollLoot(this.t, r, row.stats, Math.random);\n                void this.draw();\n            };\n            if (!res.drops.length)\n                card.createDiv({ cls: \"player-hub-muted\", text: \"Nothing.\" });\n            res.drops.forEach((d, i) => {\n                const line = card.createDiv({ cls: \"player-hub-loot-row\" });\n                if (d.coins !== undefined) {\n                    line.createSpan({ text: \"Coins: \" });\n                    const input = line.createEl(\"input\", { type: \"text\", value: formatAmount(r, d.coins) });\n                    input.onchange = () => {\n                        try {\n                            d.coins = Math.max(0, Math.round(parseAmount(r, input.value)));\n                            input.removeClass(\"is-invalid\");\n                        }\n                        catch {\n                            input.addClass(\"is-invalid\");\n                        }\n                    };\n                }\n                else if (d.item) {\n                    const item = d.item;\n                    const input = line.createEl(\"input\", { type: \"number\", value: String(item.qty) });\n                    input.min = \"0\";\n                    input.onchange = () => (item.qty = Math.max(0, Number(input.value) || 0));\n                    const known = cat.lookup(entryKey(item));\n                    line.createSpan({ text: ` × ${entryName(item, known)}` });\n                    if (!known)\n                        line.createSpan({ cls: \"player-hub-tag is-unknown\", text: \"not in catalog\" });\n                }\n                line.createEl(\"button\", { text: \"✕\", attr: { \"aria-label\": \"Remove\" } }).onclick = () => {\n                    res.drops.splice(i, 1);\n                    void this.draw();\n                };\n            });\n        }\n        const btns = el.createDiv({ cls: \"player-hub-buttons\" });\n        btns.createEl(\"button\", { text: \"Reroll all\" }).onclick = () => {\n            for (const row of this.rows)\n                row.result = rollLoot(this.t, r, row.stats, Math.random);\n            void this.draw();\n        };\n        const go = btns.createEl(\"button\", { cls: \"mod-cta\", text: \"Distribute\" });\n        go.onclick = async () => {\n            go.disabled = true;\n            const source = hub.name(this.sourcePath);\n            for (const row of this.rows)\n                if (row.result.drops.length)\n                    await dmCall(\"grant\", { path: row.character.path, drops: row.result.drops, source });\n            hub.notice(\"Loot distributed.\");\n            this.close();\n        };\n    }\n}\n\nObject.assign(exports, { run });\n",
+        "code": "/**\n * Action \"loot-roll\": the DM rolls a loot table for every active player (the loot block's button);\n * the \"loot-roll\" menu shows the results, which the DM can edit or roll again before \"Distribute\"\n * hands them out (the \"grant\" action). Args: { note: path, source: the block's YAML }.\n */\nconst { parseYaml } = require(\"obsidian\");\nconst { catalog, loadLinks, rules, stats } = require(\"game\");\nconst { parseLootTable, rollLoot } = require(\"loot\");\nconst { entryKey, entryName } = require(\"items\");\nconst { formatAmount, parseAmount } = require(\"money\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM rolls loot.\", 403);\n    const note = args.note ?? args.block?.note;\n    const source = args.source ?? args.block?.source;\n    if (!note || source === undefined)\n        throw hub.error(\"Which loot table?\");\n    const chars = hub.active();\n    if (!chars.length)\n        throw hub.error(\"No active players. Link a phone to a character in the DM view.\");\n    const r = rules();\n    const t = parseLootTable(parseYaml(source) ?? {}, r);\n    const roll = (s) => rollLoot(t, r, s, Math.random);\n    const rows = [];\n    for (const c of chars) {\n        const s = await stats(c.path);\n        rows.push({ character: c, stats: s, result: roll(s) });\n    }\n    // The menu's Input elements write into `input.rows[i].drops[j]` (coins, qty).\n    const input = { rows: [] };\n    /** What was typed goes back into the results (an amount that can't be read stays as it was). */\n    const sync = () => input.rows.forEach((shown, i) => shown.drops.forEach((d, j) => {\n        const drop = rows[i]?.result.drops[j];\n        if (!drop)\n            return;\n        if (drop.coins !== undefined && d.coins !== undefined) {\n            try {\n                drop.coins = Math.max(0, Math.round(parseAmount(r, String(d.coins))));\n            }\n            catch {\n                /* kept */\n            }\n        }\n        else if (drop.item && d.qty !== undefined)\n            drop.item.qty = Math.max(0, Math.round(Number(d.qty) || 0));\n    }));\n    const show = async () => {\n        const cat = await catalog();\n        await loadLinks(rows.flatMap((x) => x.result.drops.flatMap((d) => d.item ?? [])));\n        input.rows = rows.map((row, i) => ({\n            i,\n            name: row.character.name,\n            line: lineOf(row.result),\n            drops: row.result.drops.map((d, j) => {\n                if (d.coins !== undefined)\n                    return { i, j, kind: \"coins\", coins: formatAmount(r, d.coins) };\n                if (!d.item)\n                    return { i, j, kind: \"other\" };\n                const known = cat.lookup(entryKey(d.item));\n                return { i, j, kind: \"item\", qty: d.item.qty, name: entryName(d.item, known), missing: !known };\n            }),\n        }));\n        hub.menu(\"loot-roll\", {\n            source: hub.name(note),\n            rows: input.rows,\n            input,\n            reroll: (i) => {\n                sync();\n                if (rows[i])\n                    rows[i].result = roll(rows[i].stats);\n                return show();\n            },\n            rerollAll: () => {\n                for (const row of rows)\n                    row.result = roll(row.stats);\n                return show();\n            },\n            remove: (i, j) => {\n                sync();\n                rows[i]?.result.drops.splice(j, 1);\n                return show();\n            },\n            distribute: async () => {\n                sync();\n                const from = hub.name(note);\n                for (const row of rows)\n                    if (row.result.drops.length)\n                        await dmCall(\"grant\", { path: row.character.path, drops: row.result.drops, source: from });\n                hub.notice(\"Loot distributed.\");\n            },\n        });\n    };\n    await show();\n    return null;\n}\n/** \"Roll 14 + 2 = 16 · Chance 12 (+2) · 2 draw(s)\". */\nfunction lineOf(res) {\n    const stat = res.stat ? (res.statValue !== undefined ? `${res.stat} ${res.statValue} (${res.modifier >= 0 ? \"+\" : \"\"}${res.modifier})` : `${res.stat}: not found`) : \"no stat\";\n    return `Roll ${res.roll} + ${res.modifier} = ${res.total} · ${stat} · ${res.draws} draw(s)`;\n}\n\nObject.assign(exports, { run });\n",
         "origin": "loot-roll"
       },
       {
@@ -2617,7 +2617,7 @@
         "id": "items-import",
         "name": "items-import",
         "desc": "The DM adds a note's items (its named statblocks) to an inventory, bank, stash or merchant block (the block's button).",
-        "code": "/**\n * Action \"items-import\": the DM adds the items of a note to an inventory, bank, stash or merchant\n * block: one line `{ ref: \"[[path/to/note#Item]]\", qty: 1 }` per named item block (statblock) of the\n * note. Items the block already has are left alone, so a note can be imported again.\n * Args: { block: { lang, note, source }, from? }. Without `from`, a window asks which note.\n */\nconst { FuzzySuggestModal } = require(\"obsidian\");\nconst { findBlocks } = require(\"markdown\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { EQUIPMENT } = require(\"config\");\nconst { catalog, isCharacter, loadLinks } = require(\"game\");\nconst { sheetBlock } = require(\"equip\");\nconst { blockArg, editLines } = require(\"block-lines\");\nconst { readMerchant, saveShop, shopStates } = require(\"shops\");\nconst { entryKey, linkedItem, linkName, normalizeKey } = require(\"items\");\nconst { thinStock } = require(\"trade\");\nconst { done } = require(\"access\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM can import items.\", 403);\n    const block = blockArg(args.block);\n    if (!args.from) {\n        const notes = hub.notesWith(EQUIPMENT.itemBlock).sort((a, b) => a.localeCompare(b));\n        if (!notes.length)\n            throw hub.error(`No note has a ${EQUIPMENT.itemBlock} code block.`);\n        new NoteModal(notes, (from) => void dmCall(\"items-import\", { block, from })).open();\n        return null;\n    }\n    const from = args.from;\n    const { names, skipped } = await itemNames(from);\n    if (!names.length)\n        throw hub.error(`${hub.name(from)} has no named item.`);\n    let added = [];\n    const missingFrom = (lines) => {\n        const have = new Set(lines.filter((e) => linkedItem(e?.ref) && hub.resolve(e.ref) === from).map((e) => normalizeKey(linkedItem(e.ref))));\n        return names.filter((n) => !have.has(normalizeKey(n))).map((n) => ({ ref: `[[${from.replace(/\\.md$/i, \"\")}#${n}]]`, qty: 1 }));\n    };\n    await editLines(block, (lines) => {\n        added = missingFrom(lines);\n        return added.length ? [...lines, ...added] : lines;\n    });\n    // An open shop sells its session stock: it gets them too (the share of their rarity).\n    const state = block.lang === \"merchant\" ? shopStates()[block.note] : undefined;\n    if (state && added.length) {\n        const has = new Set(state.stock.map(entryKey));\n        const cat = await catalog();\n        await loadLinks(added);\n        const kept = thinStock(await readMerchant(block.note), added.filter((e) => !has.has(entryKey(e))), cat.lookup, Math.random);\n        await saveShop(block.note, { ...state, stock: [...state.stock, ...kept] });\n    }\n    const rest = skipped ? ` ${skipped} block(s) without a name, or that can't be read, were left out.` : \"\";\n    if (!added.length)\n        return { message: `Nothing new in ${hub.name(from)}.${rest}` };\n    const { message } = await done(player, `imported ${added.length} item(s) from ${hub.name(from)} into ${hub.name(block.note)} (${block.lang})`);\n    if (state)\n        hub.refresh();\n    return { message: `${message}.${rest}` };\n}\n/** The items of a note, as links name them (a character's own sheet is not one). */\nasync function itemNames(path) {\n    const text = await hub.read(path);\n    const sheet = isCharacter(path) ? sheetBlock(text)?.start : undefined;\n    const names = new Map();\n    let skipped = 0;\n    for (const b of findBlocks(text, EQUIPMENT.itemBlock)) {\n        if (b.start === sheet)\n            continue;\n        let name = \"\";\n        try {\n            name = linkName(String(parseLooseYaml(b.body)?.name ?? \"\"));\n        }\n        catch {\n            /* not YAML */\n        }\n        if (!name)\n            skipped++;\n        else if (!names.has(normalizeKey(name)))\n            names.set(normalizeKey(name), name);\n    }\n    return { names: [...names.values()], skipped };\n}\n/** Picks the note to import. */\nclass NoteModal extends FuzzySuggestModal {\n    notes;\n    pick;\n    constructor(notes, pick) {\n        super(hub.app);\n        this.notes = notes;\n        this.pick = pick;\n        this.setPlaceholder(\"Import the items of which note?\");\n    }\n    getItems() {\n        return this.notes;\n    }\n    getItemText(path) {\n        return path.replace(/\\.md$/i, \"\");\n    }\n    onChooseItem(path) {\n        this.pick(path);\n    }\n}\n\nObject.assign(exports, { run });\n",
+        "code": "/**\n * Action \"items-import\": the DM adds the items of a note to an inventory, bank, stash or merchant\n * block: one line `{ ref: \"[[path/to/note#Item]]\", qty: 1 }` per named item block (statblock) of the\n * note. Items the block already has are left alone, so a note can be imported again.\n * Args: { block: { lang, note, source }, from? }. Without `from`, the \"items-import\" menu asks which note.\n */\nconst { findBlocks } = require(\"markdown\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { EQUIPMENT } = require(\"config\");\nconst { catalog, isCharacter, loadLinks } = require(\"game\");\nconst { sheetBlock } = require(\"equip\");\nconst { blockArg, editLines } = require(\"block-lines\");\nconst { readMerchant, saveShop, shopStates } = require(\"shops\");\nconst { entryKey, linkedItem, linkName, normalizeKey } = require(\"items\");\nconst { thinStock } = require(\"trade\");\nconst { done } = require(\"access\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM can import items.\", 403);\n    const block = blockArg(args.block);\n    if (!args.from) {\n        const notes = hub.notesWith(EQUIPMENT.itemBlock).sort((a, b) => a.localeCompare(b));\n        if (!notes.length)\n            throw hub.error(`No note has a ${EQUIPMENT.itemBlock} code block.`);\n        const input = { from: notes[0] };\n        hub.menu(\"items-import\", {\n            target: hub.name(block.note),\n            notes: notes.map((p) => ({ path: p, name: p.replace(/\\.md$/i, \"\") })),\n            input,\n            pick: () => dmCall(\"items-import\", { block, from: input.from }),\n        });\n        return null;\n    }\n    const from = args.from;\n    const { names, skipped } = await itemNames(from);\n    if (!names.length)\n        throw hub.error(`${hub.name(from)} has no named item.`);\n    let added = [];\n    const missingFrom = (lines) => {\n        const have = new Set(lines.filter((e) => linkedItem(e?.ref) && hub.resolve(e.ref) === from).map((e) => normalizeKey(linkedItem(e.ref))));\n        return names.filter((n) => !have.has(normalizeKey(n))).map((n) => ({ ref: `[[${from.replace(/\\.md$/i, \"\")}#${n}]]`, qty: 1 }));\n    };\n    await editLines(block, (lines) => {\n        added = missingFrom(lines);\n        return added.length ? [...lines, ...added] : lines;\n    });\n    // An open shop sells its session stock: it gets them too (the share of their rarity).\n    const state = block.lang === \"merchant\" ? shopStates()[block.note] : undefined;\n    if (state && added.length) {\n        const has = new Set(state.stock.map(entryKey));\n        const cat = await catalog();\n        await loadLinks(added);\n        const kept = thinStock(await readMerchant(block.note), added.filter((e) => !has.has(entryKey(e))), cat.lookup, Math.random);\n        await saveShop(block.note, { ...state, stock: [...state.stock, ...kept] });\n    }\n    const rest = skipped ? ` ${skipped} block(s) without a name, or that can't be read, were left out.` : \"\";\n    if (!added.length)\n        return { message: `Nothing new in ${hub.name(from)}.${rest}` };\n    const { message } = await done(player, `imported ${added.length} item(s) from ${hub.name(from)} into ${hub.name(block.note)} (${block.lang})`);\n    if (state)\n        hub.refresh();\n    return { message: `${message}.${rest}` };\n}\n/** The items of a note, as links name them (a character's own sheet is not one). */\nasync function itemNames(path) {\n    const text = await hub.read(path);\n    const sheet = isCharacter(path) ? sheetBlock(text)?.start : undefined;\n    const names = new Map();\n    let skipped = 0;\n    for (const b of findBlocks(text, EQUIPMENT.itemBlock)) {\n        if (b.start === sheet)\n            continue;\n        let name = \"\";\n        try {\n            name = linkName(String(parseLooseYaml(b.body)?.name ?? \"\"));\n        }\n        catch {\n            /* not YAML */\n        }\n        if (!name)\n            skipped++;\n        else if (!names.has(normalizeKey(name)))\n            names.set(normalizeKey(name), name);\n    }\n    return { names: [...names.values()], skipped };\n}\n\nObject.assign(exports, { run });\n",
         "origin": "items-import"
       },
       {
@@ -2643,14 +2643,14 @@
         "id": "shop-rarity",
         "name": "shop-rarity",
         "desc": "The DM sets how much of each rarity a merchant stocks (0 to 1).",
-        "code": "/**\n * Action \"shop-rarity\": the DM sets how much of each rarity a merchant stocks, from 0 (none) to 1\n * (all that its note lists). Args: { note: path } opens a window to set them; with\n * { ratios: { Rare: 0.3 }, restock? } they are written in the merchant block (`rarity`), and the\n * stock is rolled again when `restock` is true. A rarity left out counts as 1.\n */\nconst { Modal, Setting, parseYaml } = require(\"obsidian\");\nconst { findBlocks, replaceBlockBody } = require(\"markdown\");\nconst { catalog, loadLinks } = require(\"game\");\nconst { readMerchant, restock, shopStates } = require(\"shops\");\nconst { setTopLevelKeys } = require(\"sheet\");\nconst { parseRatio, rarityOf, rarityRatio } = require(\"trade\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM can change what a shop stocks.\", 403);\n    const path = args.note;\n    if (!path)\n        throw hub.error(\"Which merchant?\");\n    if (!args.ratios) {\n        const rows = await rarities(path);\n        if (!rows.length)\n            throw hub.error(\"No item of the catalog has a rarity.\");\n        new RarityModal(path, rows, !!shopStates()[path]).open();\n        return null;\n    }\n    const ratios = {};\n    for (const [name, v] of Object.entries(args.ratios)) {\n        const n = parseRatio(v);\n        if (n !== 1)\n            ratios[name] = n;\n    }\n    await write(path, ratios);\n    if (args.restock)\n        await restock(path);\n    hub.refresh();\n    return { message: `${hub.name(path)}: rarities saved${args.restock ? \", restocked\" : \"\"}.` };\n}\n/** Every rarity of the catalog (in its order), of the merchant's stock and of its block, with its ratio. */\nasync function rarities(path) {\n    const m = await readMerchant(path);\n    const cat = await catalog();\n    await loadLinks(m.stock);\n    const stocked = m.stock.map((line) => rarityOf(line, cat.lookup));\n    const names = new Map();\n    for (const name of [...cat.rarities(), ...stocked, ...Object.keys(m.rarity)]) {\n        const key = name?.trim().toLowerCase();\n        if (key && !names.has(key))\n            names.set(key, name.trim());\n    }\n    return [...names].map(([key, name]) => ({ name, ratio: rarityRatio(m, name), lines: stocked.filter((r) => r?.trim().toLowerCase() === key).length }));\n}\n/** Writes the merchant block's `rarity` (none left: the field goes). The rest of the block stays as it is. */\nasync function write(path, ratios) {\n    const any = Object.keys(ratios).length > 0;\n    await hub.process(path, (text) => {\n        const block = findBlocks(text, \"merchant\")[0];\n        if (!block)\n            throw hub.error(`No merchant block in ${path}.`, 404);\n        const body = setTopLevelKeys(block.body, { rarity: any ? ratios : undefined }, (key, v) => `${key}: { ${Object.entries(v).map(([k, n]) => `${JSON.stringify(k)}: ${n}`).join(\", \")} }`);\n        let saved;\n        try {\n            saved = parseYaml(body)?.rarity;\n        }\n        catch {\n            /* refused below */\n        }\n        if (JSON.stringify(saved ?? {}) !== JSON.stringify(ratios))\n            throw hub.error(\"Can't change this merchant block: write its fields one per line.\");\n        return replaceBlockBody(text, block, body);\n    });\n}\n/** One slider per rarity. */\nclass RarityModal extends Modal {\n    path;\n    rows;\n    stocked;\n    constructor(path, rows, stocked) {\n        super(hub.app);\n        this.path = path;\n        this.rows = rows;\n        this.stocked = stocked;\n    }\n    onOpen() {\n        this.titleEl.setText(`Rarities: ${hub.name(this.path)}`);\n        this.contentEl.createEl(\"p\", { cls: \"player-hub-muted\", text: \"How much of each rarity the shop has when its stock is rolled: 1 = all that its note lists, 0 = none.\" });\n        for (const row of this.rows) {\n            const s = new Setting(this.contentEl).setName(row.name).setDesc(row.lines ? `${row.lines} item(s) in this shop` : \"None in this shop\");\n            const value = s.controlEl.createSpan({ text: String(row.ratio) });\n            s.addSlider((sl) => sl\n                .setLimits(0, 1, 0.05)\n                .setValue(row.ratio)\n                .onChange((v) => {\n                row.ratio = Math.round(v * 100) / 100;\n                value.setText(String(row.ratio));\n            }));\n            // The slider reports its value once released; the number follows it meanwhile.\n            s.controlEl.querySelector(\"input\")?.addEventListener(\"input\", (ev) => value.setText(ev.target.value));\n        }\n        const buttons = new Setting(this.contentEl);\n        const save = async (again) => {\n            const ratios = Object.fromEntries(this.rows.map((r) => [r.name, r.ratio]));\n            if (await dmCall(\"shop-rarity\", { note: this.path, ratios, restock: again }))\n                this.close();\n        };\n        buttons.addButton((b) => b.setButtonText(this.stocked ? \"Save for the next restock\" : \"Save\").onClick(() => void save(false)));\n        if (this.stocked)\n            buttons.addButton((b) => b.setCta().setButtonText(\"Save and restock\").onClick(() => void save(true)));\n    }\n}\n\nObject.assign(exports, { run });\n",
+        "code": "/**\n * Action \"shop-rarity\": the DM sets how much of each rarity a merchant stocks, from 0 (none) to 1\n * (all that its note lists). Args: { note: path } opens the \"shop-rarity\" menu to set them; with\n * { ratios: { Rare: 0.3 }, restock? } they are written in the merchant block (`rarity`), and the\n * stock is rolled again when `restock` is true. A rarity left out counts as 1.\n */\nconst { parseYaml } = require(\"obsidian\");\nconst { findBlocks, replaceBlockBody } = require(\"markdown\");\nconst { catalog, loadLinks } = require(\"game\");\nconst { readMerchant, restock, shopStates } = require(\"shops\");\nconst { setTopLevelKeys } = require(\"sheet\");\nconst { parseRatio, rarityOf, rarityRatio } = require(\"trade\");\nconst { dmCall } = require(\"ui\");\nasync function run(args, player) {\n    if (player !== null)\n        throw hub.error(\"Only the DM can change what a shop stocks.\", 403);\n    const path = args.note;\n    if (!path)\n        throw hub.error(\"Which merchant?\");\n    if (!args.ratios) {\n        const rows = await rarities(path);\n        if (!rows.length)\n            throw hub.error(\"No item of the catalog has a rarity.\");\n        // (the menu shows percents; what is typed is kept in `input`)\n        const input = { pct: Object.fromEntries(rows.map((r, i) => [i, Math.round(r.ratio * 100)])) };\n        hub.menu(\"shop-rarity\", {\n            shop: hub.name(path),\n            rows: rows.map((r, i) => ({ ...r, i, info: r.lines ? `${r.lines} item(s) in this shop` : \"None in this shop\" })),\n            stocked: !!shopStates()[path],\n            input,\n            save: (again) => dmCall(\"shop-rarity\", { note: path, ratios: Object.fromEntries(rows.map((r, i) => [r.name, Math.min(100, Math.max(0, Number(input.pct[i]) || 0)) / 100])), restock: !!again }),\n        });\n        return null;\n    }\n    const ratios = {};\n    for (const [name, v] of Object.entries(args.ratios)) {\n        const n = parseRatio(v);\n        if (n !== 1)\n            ratios[name] = n;\n    }\n    await write(path, ratios);\n    if (args.restock)\n        await restock(path);\n    hub.refresh();\n    return { message: `${hub.name(path)}: rarities saved${args.restock ? \", restocked\" : \"\"}.` };\n}\n/** Every rarity of the catalog (in its order), of the merchant's stock and of its block, with its ratio. */\nasync function rarities(path) {\n    const m = await readMerchant(path);\n    const cat = await catalog();\n    await loadLinks(m.stock);\n    const stocked = m.stock.map((line) => rarityOf(line, cat.lookup));\n    const names = new Map();\n    for (const name of [...cat.rarities(), ...stocked, ...Object.keys(m.rarity)]) {\n        const key = name?.trim().toLowerCase();\n        if (key && !names.has(key))\n            names.set(key, name.trim());\n    }\n    return [...names].map(([key, name]) => ({ name, ratio: rarityRatio(m, name), lines: stocked.filter((r) => r?.trim().toLowerCase() === key).length }));\n}\n/** Writes the merchant block's `rarity` (none left: the field goes). The rest of the block stays as it is. */\nasync function write(path, ratios) {\n    const any = Object.keys(ratios).length > 0;\n    await hub.process(path, (text) => {\n        const block = findBlocks(text, \"merchant\")[0];\n        if (!block)\n            throw hub.error(`No merchant block in ${path}.`, 404);\n        const body = setTopLevelKeys(block.body, { rarity: any ? ratios : undefined }, (key, v) => `${key}: { ${Object.entries(v).map(([k, n]) => `${JSON.stringify(k)}: ${n}`).join(\", \")} }`);\n        let saved;\n        try {\n            saved = parseYaml(body)?.rarity;\n        }\n        catch {\n            /* refused below */\n        }\n        if (JSON.stringify(saved ?? {}) !== JSON.stringify(ratios))\n            throw hub.error(\"Can't change this merchant block: write its fields one per line.\");\n        return replaceBlockBody(text, block, body);\n    });\n}\n\nObject.assign(exports, { run });\n",
         "origin": "shop-rarity"
       },
       {
         "id": "conditions",
         "name": "conditions",
         "desc": "The DM's effects: changes of statblock fields (values, turned off, roll modes), applied to the players' sheets and taken off again (DM view buttons).",
-        "code": "/**\n * Action \"conditions\": the DM's effects (presets), applied to the characters' sheets and taken off again.\n * An effect: { name, desc?, duration?, unit?, changes: [{ field, kind, value? }] }. `field` is a field of\n * the character's statblock (`ac`, `speed`, `stats.1` for the 2nd of a list, or the name of its column:\n * `Dextérité`); `kind` what the change does to it:\n *   - \"add\" (Number): a signed number added after the field's value, \"28\" → \"28 -2\" (sheets add these up);\n *   - \"off\" (Turn off): the field is turned off (unchanged; the phone greys it out);\n *   - Dice, how its rolls are made (the field is unchanged; the sheet's setup changes its dice): \"average\",\n *     \"dropLowest\", \"dropHighest\", \"lowest\", \"highest\", \"countOdd\", \"countEven\", \"exploding\"; and, added up with\n *     the others, \"quantity\" (`value` dice more or fewer: +1, 1d20 → 2d20) and \"faces\" (Class: `value` faces more\n *     or fewer, +2 when empty: d6 → d8).\n * Kinds the window no longer offers are still read and applied: \"set\" (the field becomes `value`), \"item\"\n * (`value` added to a list), \"advantage\" / \"disadvantage\" (one die more, the best / worst kept), \"sum\".\n * An effect may last a while: `duration` (a number) of `unit` (turn, combat, day). The DM view's buttons\n * move time on (op \"time\"): a turn, the end of the fight, a day; what is over is taken off.\n * A consumable item can bring effects: its `effects` (or `effets`): a column of its catalog table, a field\n * of its statblock, or of its inventory line (names, comma-separated or a list). The player uses it from\n * their bag: one goes, its effects are applied to them.\n * A field of a list (`stats.1`) is shown with the name of its column in the sheet's Fantasy Statblocks\n * layout (its table headers).\n * What is applied is kept in the statblock (`applied`: name, desc, left, unit, and `changes` written as\n * JSON, each with what undoes it), so the phone shows it and it can be taken off.\n * Effects saved before they had several changes ({ field, value }) and entries applied then are still read.\n *   - {}: the window (DM view button);\n *   - { op: \"apply\", paths, names }: applies these effects to these sheets;\n *   - { op: \"remove\", path, index } / { op: \"clear\", paths }: takes one / all off;\n *   - { op: \"save\", preset, old? } saves an effect (replacing `old`, its former name); { op: \"delete\", name };\n *   - { op: \"time\", unit }: a turn / the fight / a day goes by, for every character;\n *   - players: { op: \"usable\" } → { key: [effect names] } for the items of their bag that bring some;\n *     { op: \"use\", index, key }: uses one.\n */\nconst { Modal } = require(\"obsidian\");\nconst { findBlocks, replaceBlockBody } = require(\"markdown\");\nconst { catalog, readContainer, writeContainer } = require(\"game\");\nconst { entryKey, entryName, removeItem } = require(\"items\");\nconst { EQUIPMENT } = require(\"config\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { sheetBlock } = require(\"equip\");\nconst { setTopLevelKeys, yamlField } = require(\"sheet\");\nconst { dmCall } = require(\"ui\");\n\n/** The effects, in the plugin's saved state. */\nconst PRESETS = \"sheetPresets\";\n/** Where a sheet keeps what was applied. */\nconst APPLIED = \"applied\";\n\nconst norm = (s) => String(s ?? \"\").trim().toLowerCase();\nconst same = (a, b) => JSON.stringify(a) === JSON.stringify(b);\nconst empty = (v) => v === undefined || v === null || v === \"\";\n\n/** What the window offers: a number, turned off, or dice (one of DICE_MODES). */\nconst KINDS = [\n  [\"add\", \"Number\"],\n  [\"off\", \"Turn off\"],\n  [\"dice\", \"Dice\"],\n];\n/** How the field's dice are rolled. */\nconst DICE_MODES = [\n  [\"average\", \"Average\"],\n  [\"dropLowest\", \"Drop lowest\"],\n  [\"dropHighest\", \"Drop highest\"],\n  [\"lowest\", \"Lowest\"],\n  [\"highest\", \"Highest\"],\n  [\"countOdd\", \"Count odd\"],\n  [\"countEven\", \"Count even\"],\n  [\"exploding\", \"Exploding\"],\n  [\"quantity\", \"Quantity\"],\n  [\"faces\", \"Class\"],\n];\n/** Kinds of effects saved before, still read and applied. */\nconst OLD_KINDS = [\n  [\"set\", \"Replace with\"],\n  [\"item\", \"Add to list\"],\n  [\"advantage\", \"Advantage\"],\n  [\"disadvantage\", \"Disadvantage\"],\n  [\"sum\", \"Sum\"],\n];\nconst KIND_LABEL = Object.fromEntries([...KINDS, ...DICE_MODES, ...OLD_KINDS]);\nconst isDice = (kind) => DICE_MODES.some(([k]) => k === kind);\n/** The kinds written with a value. */\nconst WITH_VALUE = new Set([\"add\", \"set\", \"item\", \"quantity\", \"faces\"]);\n/** What a dice change adds, in words. */\nconst ADJUSTS = { quantity: \"dice\", faces: \"faces\" };\n\n/** Units of time, shortest first: a longer one going by ends the shorter ones. */\nconst UNITS = [\"turn\", \"combat\", \"day\"];\n/** Older (French) names of the units. */\nconst UNIT_OF = { turn: \"turn\", combat: \"combat\", day: \"day\", tour: \"turn\", jour: \"day\" };\nconst unitOf = (u) => UNIT_OF[norm(u)] ?? \"\";\nconst TIME = { turn: \"Next turn\", combat: \"End of combat\", day: \"Next day\" };\n/** \"2 turns\", \"1 combat\". */\nconst durText = (n, unit) => (unit ? `${n} ${unit}${n > 1 ? \"s\" : \"\"}` : \"\");\n\n// ---------- fields ----------\n\n/** \"stats.1\" → [\"stats\", 1]. */\nfunction pathOf(field) {\n  const parts = String(field ?? \"\").trim().split(\".\").filter(Boolean);\n  if (!parts.length) throw hub.error(\"Each change needs a statblock field.\");\n  return parts.map((p) => (/^\\d+$/.test(p) ? Number(p) : p));\n}\n\nfunction getAt(data, path) {\n  return path.reduce((o, k) => (o == null ? undefined : o[k]), data);\n}\n\n/** Sets a value (undefined: removes it); returns the top-level key changed. */\nfunction setAt(data, path, v) {\n  let o = data;\n  for (let i = 0; i < path.length - 1; i++) {\n    if (o[path[i]] == null || typeof o[path[i]] !== \"object\") o[path[i]] = typeof path[i + 1] === \"number\" ? [] : {};\n    o = o[path[i]];\n  }\n  const last = path[path.length - 1];\n  if (v === undefined && !Array.isArray(o)) delete o[last];\n  else o[last] = v ?? null;\n  return path[0];\n}\n\nconst isNum = (s) => /^[+-]?\\s*\\d+([.,]\\d+)?$/.test(String(s).trim());\nconst signed = (s) => {\n  const t = String(s).trim().replace(/\\s+/g, \"\");\n  return /^[+-]/.test(t) ? t : \"+\" + t;\n};\n/** Back to a number when it is one. */\nconst tidy = (s) => (typeof s === \"string\" && /^-?\\d+(\\.\\d+)?$/.test(s.trim()) ? Number(s) : s);\n/** A value as YAML would read it (\"3\" → 3, \"true\" → true, other text as is). */\nfunction parsed(text) {\n  try {\n    const v = parseLooseYaml(String(text));\n    return v === null || v === undefined ? String(text) : v;\n  } catch {\n    return String(text);\n  }\n}\n\n/** What a change does to a field: the new value, and what is kept to take it off (null: nothing to undo). */\nfunction applyTo(cur, c) {\n  const v = String(c.value ?? \"\").trim();\n  const replace = (x) => ({ next: x, undo: { mode: \"set\", before: empty(cur) ? null : cur, set: x } });\n  if (c.kind === \"set\") return replace(parsed(v));\n  if (c.kind === \"item\") {\n    if (Array.isArray(cur)) return { next: [...cur, parsed(v)], undo: { mode: \"item\", item: parsed(v) } };\n    if (empty(cur)) return replace([parsed(v)]);\n    throw hub.error(`${c.field} is not a list.`);\n  }\n  if (c.kind === \"add\") {\n    const mod = signed(v);\n    if (empty(cur)) return replace(tidy(mod.replace(/^\\+/, \"\")));\n    return { next: `${cur} ${mod}`, undo: { mode: \"add\", mod } };\n  }\n  // Turned off, or its rolls changed: the field stays as it is.\n  return { next: cur, undo: null };\n}\n\n/** Takes it off again; a field changed since by hand is left as it is. */\nfunction takeOff(cur, undo) {\n  if (!undo || !undo.mode) return cur;\n  if (undo.mode === \"item\") {\n    if (!Array.isArray(cur)) return cur;\n    const i = cur.findIndex((x) => same(x, undo.item));\n    return i < 0 ? cur : cur.filter((_, j) => j !== i);\n  }\n  if (undo.mode === \"add\") {\n    const s = String(cur ?? \"\");\n    const tail = \" \" + undo.mod;\n    const at = s.lastIndexOf(tail);\n    if (at >= 0 && (at + tail.length === s.length || /\\s/.test(s[at + tail.length]))) return tidy((s.slice(0, at) + s.slice(at + tail.length)).trim());\n    return cur;\n  }\n  if (undo.mode === \"set\") return same(cur, undo.set) ? (undo.before === null ? undefined : undo.before) : cur;\n  return cur;\n}\n\n// ---------- effects saved before they had several changes ----------\n\n/** The kind an older value meant: \"\" off, \"avantage\", \"=x\", \"-2\", other text. */\nfunction oldKind(value, mode) {\n  const v = String(value ?? \"\").trim();\n  if (!v || mode === \"off\") return { kind: \"off\" };\n  if (/^(avantage|advantage)$/i.test(v) || mode === \"adv\") return { kind: \"advantage\" };\n  if (/^(d[ée]savantage|disadvantage)$/i.test(v) || mode === \"dis\") return { kind: \"disadvantage\" };\n  if (mode === \"item\") return { kind: \"item\", value: v };\n  if (mode === \"add\" || (!mode && isNum(v))) return { kind: \"add\", value: v };\n  return { kind: \"set\", value: v.replace(/^=\\s*/, \"\") };\n}\n\n/** A change as saved: field, kind, value (only for the kinds that have one). */\nfunction cleanChange(c) {\n  const kind = c?.kind === \"dice\" ? DICE_MODES[0][0] : KIND_LABEL[c?.kind] ? c.kind : \"set\";\n  // (Class: +2 faces when no number is written)\n  const value = String(c?.value ?? \"\").trim() || (kind === \"faces\" ? \"+2\" : \"\");\n  return { field: String(c?.field ?? \"\").trim(), kind, ...(WITH_VALUE.has(kind) ? { value } : {}) };\n}\n\n/** An effect in today's shape. */\nfunction presetOf(p) {\n  const changes = Array.isArray(p.changes) ? p.changes.map(cleanChange) : p.field !== undefined ? [cleanChange({ field: p.field, ...oldKind(p.value) })] : [];\n  const unit = unitOf(p.unit);\n  return { name: String(p.name ?? \"\"), ...(p.desc ? { desc: String(p.desc) } : {}), ...(unit ? { duration: Math.max(1, Number(p.duration) || 1), unit } : {}), changes };\n}\n\nconst presets = () => (hub.state.get(PRESETS) ?? []).filter((p) => p && p.name).map(presetOf);\n/** The presets by name (lower case); the first of a name wins. */\nconst presetsByName = () => {\n  const out = new Map();\n  for (const p of presets()) if (!out.has(norm(p.name))) out.set(norm(p.name), p);\n  return out;\n};\n\n/** An applied entry in today's shape (older ones: one field and value, their undo as JSON text). */\nfunction entryOf(a) {\n  const unit = unitOf(a.unit);\n  const base = { name: String(a.name), ...(a.desc ? { desc: String(a.desc) } : {}), ...(unit ? { left: Math.max(1, Number(a.left) || 1), unit } : {}) };\n  if (Array.isArray(a.changes)) return { ...base, changes: a.changes.filter((c) => c && typeof c === \"object\") };\n  let undo = null;\n  try {\n    undo = typeof a.undo === \"string\" ? JSON.parse(a.undo) : a.undo ?? null;\n  } catch {\n    /* written by hand: nothing to undo */\n  }\n  const k = oldKind(a.value, undo?.mode);\n  const keep = undo && [\"set\", \"item\", \"add\"].includes(undo.mode) ? { undo } : {};\n  return { ...base, changes: a.field === undefined ? [] : [{ field: String(a.field), ...(a.label ? { label: String(a.label) } : {}), ...k, ...keep }] };\n}\n\n// ---------- column names (Fantasy Statblocks layouts) ----------\n\nlet layoutsCache = null;\n\n/** The table headers of each Fantasy Statblocks layout: layout name → field → column names. */\nasync function layoutColumns() {\n  if (layoutsCache) return layoutsCache;\n  const app = hub.app;\n  const plugin = app.plugins?.plugins?.[\"obsidian-5e-statblocks\"];\n  let data = plugin?.settings ?? plugin?.data;\n  if (!data) {\n    try {\n      data = JSON.parse(await app.vault.adapter.read(`${app.vault.configDir}/plugins/obsidian-5e-statblocks/data.json`));\n    } catch {\n      data = {};\n    }\n  }\n  const all = [...(Array.isArray(data.layouts) ? data.layouts : []), ...Object.values(data.defaultLayouts ?? {})];\n  const out = new Map();\n  for (const l of all) {\n    if (!l || !l.name || out.has(l.name)) continue;\n    const cols = {};\n    const walk = (blocks) => {\n      for (const b of blocks ?? []) {\n        if (b.type === \"table\" && Array.isArray(b.headers)) for (const p of b.properties ?? []) cols[p] = b.headers.map(String);\n        walk(b.nested);\n      }\n    };\n    walk(l.blocks);\n    out.set(l.name, cols);\n  }\n  return (layoutsCache = out);\n}\n\n/** The column names of a sheet's list fields (from its `layout`). */\nasync function columnsOf(data) {\n  return (await layoutColumns()).get(String(data?.layout ?? \"\")) ?? {};\n}\n\n/** \"stats.1\" → \"Dextérité\" when its layout names the column (undefined otherwise). */\nconst columnOf = (field, cols) => {\n  const [k, i, ...rest] = String(field).split(\".\");\n  return /^\\d+$/.test(i ?? \"\") && !rest.length ? cols[k]?.[Number(i)] : undefined;\n};\n\n/** \"Dextérité\" or \"stats.Dextérité\" → \"stats.1\" (anything else as written). */\nfunction fieldFrom(text, cols) {\n  const t = String(text ?? \"\").trim();\n  const [k, name] = t.includes(\".\") ? [t.slice(0, t.indexOf(\".\")), t.slice(t.indexOf(\".\") + 1)] : [null, t];\n  for (const [key, heads] of Object.entries(cols)) {\n    if (k && k !== key) continue;\n    const i = heads.findIndex((h) => norm(h) === norm(name));\n    if (i >= 0) return `${key}.${i}`;\n  }\n  return t;\n}\n\n/** What a change does, in words: \"Force -2\", \"AC = 12\", \"Force: advantage\". */\nfunction changeText(c, cols) {\n  const name = c.label || columnOf(c.field, cols ?? {}) || c.field;\n  if (c.kind === \"add\") return `${name} ${signed(c.value)}`;\n  if (c.kind === \"set\") return `${name} = ${c.value}`;\n  if (c.kind === \"item\") return `${name} + ${c.value}`;\n  if (ADJUSTS[c.kind]) return `${name}: ${ADJUSTS[c.kind]} ${signed(c.value || \"+2\")}`;\n  return `${name}: ${norm(KIND_LABEL[c.kind] ?? c.kind)}`;\n}\n\n// ---------- the sheets ----------\n\nfunction sheetOf(text) {\n  const block = sheetBlock(text);\n  if (!block) return null;\n  let data;\n  try {\n    data = parseLooseYaml(block.body) || {};\n  } catch (e) {\n    throw hub.error(`The sheet can't be read: ${e.message}`);\n  }\n  const applied = Array.isArray(data[APPLIED]) ? data[APPLIED].filter((a) => a && typeof a === \"object\" && a.name).map(entryOf) : [];\n  return { block, data, applied };\n}\n\nasync function readSheet(path) {\n  return sheetOf(await hub.read(path));\n}\n\n/** The statblock lines of the applied list: its changes as one JSON line each (YAML reads JSON). */\nfunction writeKey(key, v) {\n  if (key !== APPLIED || !Array.isArray(v)) return yamlField(key, v);\n  const lines = [`${key}:`];\n  for (const a of v) {\n    const fields = Object.entries(a).filter(([, x]) => x !== undefined);\n    fields.forEach(([k, x], i) => {\n      const line = k === \"changes\" ? `${k}: ${JSON.stringify(x)}` : yamlField(k, x);\n      lines.push(`${i === 0 ? \"  - \" : \"    \"}${line}`);\n    });\n  }\n  return lines.join(\"\\n\");\n}\n\n/** Changes a sheet in one write: `fn(data, applied, touched)` changes `data` and returns the new applied list (null: nothing to write). */\nasync function change(path, fn, prepare) {\n  if (prepare) {\n    const s = sheetOf(await hub.read(path));\n    if (s) await prepare(s.data);\n  }\n  await hub.process(path, (text) => {\n    const s = sheetOf(text);\n    if (!s) throw hub.error(`${hub.name(path)} has no character sheet.`);\n    const touched = new Set();\n    const applied = fn(s.data, s.applied.map((a) => ({ ...a })), touched);\n    if (applied === null) return text;\n    const values = Object.fromEntries([...touched].map((k) => [k, s.data[k]]));\n    values[APPLIED] = applied.length ? applied : undefined;\n    return replaceBlockBody(text, s.block, setTopLevelKeys(s.block.body, values, writeKey));\n  });\n}\n\n/** Applies effects to a sheet (each once); returns the names applied. */\nasync function applyPresets(path, list) {\n  const done = [];\n  let cols = null;\n  await change(\n    path,\n    (data, applied, touched) => {\n      for (const pr of list) {\n        if (applied.some((a) => norm(a.name) === norm(pr.name))) continue;\n        const changes = pr.changes.map((c0) => {\n          // (a column's name, \"Dextérité\", becomes its field: \"stats.1\")\n          const c = { ...c0, field: fieldFrom(c0.field, cols ?? {}) };\n          const fp = pathOf(c.field);\n          const before = getAt(data, fp);\n          const { next, undo } = applyTo(before, c);\n          if (!same(before, next)) touched.add(setAt(data, fp, next));\n          const label = columnOf(c.field, cols ?? {});\n          return { ...c, ...(label ? { label } : {}), ...(undo ? { undo } : {}) };\n        });\n        applied.push({ name: pr.name, ...(pr.desc ? { desc: pr.desc } : {}), ...(pr.unit ? { left: pr.duration || 1, unit: pr.unit } : {}), changes });\n        done.push(pr.name);\n      }\n      return done.length ? applied : null;\n    },\n    async (data) => (cols = await columnsOf(data)),\n  );\n  return done;\n}\n\n/** Takes an applied entry off `data`, last change first (a field changed by hand since stays as it is). */\nfunction takeOffEntry(data, a, touched) {\n  for (const c of [...a.changes].reverse()) {\n    if (!c.undo) continue;\n    // (a field left as it is is not written again: its line keeps its look)\n    const fp = pathOf(c.field);\n    const cur = getAt(data, fp);\n    const next = takeOff(cur, c.undo);\n    if (!same(cur, next)) touched.add(setAt(data, fp, next));\n  }\n}\n\n/** A unit of time goes by on a sheet: what is over is taken off. Returns their names. */\nasync function timePasses(path, unit) {\n  const rank = UNITS.indexOf(unit);\n  const over = [];\n  await change(path, (data, applied, touched) => {\n    let changed = false;\n    const out = [];\n    for (const a of applied) {\n      const r = UNITS.indexOf(a.unit);\n      if (r < 0 || r > rank) {\n        out.push(a);\n        continue;\n      }\n      changed = true;\n      // The same unit counts down; a shorter one ends.\n      const left = r === rank ? (Number(a.left) || 1) - 1 : 0;\n      if (left > 0) out.push({ ...a, left });\n      else {\n        takeOffEntry(data, a, touched);\n        over.push(a.name);\n      }\n    }\n    return changed ? out : null;\n  });\n  return over;\n}\n\n// ---------- items bringing effects ----------\n\n/** Effect names from a field: \"a, b\" or a list. */\nconst namesIn = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : String(v).split(\",\")).map((x) => String(x).trim()).filter(Boolean);\nconst EFFECTS = /^(effets?|effects?)$/i;\nconst fieldIn = (o) => Object.entries(o ?? {}).find(([k]) => EFFECTS.test(k))?.[1];\n\n/** The effects an inventory line brings: on the line, in its catalog row, or in its statblock. */\nasync function itemEffects(cat, e, notes) {\n  let names = namesIn(fieldIn(e));\n  const info = cat.lookup(entryKey(e));\n  if (!names.length && info) names = namesIn(fieldIn(info.details));\n  if (!names.length && info?.notePath && info.block) {\n    const text = notes.get(info.notePath) ?? (await hub.read(info.notePath));\n    notes.set(info.notePath, text);\n    for (const b of findBlocks(text, EQUIPMENT.itemBlock)) {\n      let y;\n      try {\n        y = parseLooseYaml(b.body);\n      } catch {\n        continue;\n      }\n      if (y && norm(y.name) === norm(info.block)) {\n        names = namesIn(fieldIn(y));\n        break;\n      }\n    }\n  }\n  const byName = presetsByName();\n  return names.map((n) => byName.get(norm(n))).filter(Boolean);\n}\n\n/** What a player may do: see which items of their bag bring effects, use one. */\nasync function playerOp(args, player) {\n  if (!hub.players().some((c) => c.path === player)) throw hub.error(\"Only characters use items.\", 403);\n  const inv = await readContainer(player, \"inventory\");\n  const cat = await catalog();\n  const notes = new Map();\n  if (args.op === \"usable\") {\n    const out = {};\n    for (const e of inv.items) {\n      const fx = await itemEffects(cat, e, notes);\n      if (fx.length) out[entryKey(e)] = fx.map((p) => p.name);\n    }\n    return out;\n  }\n  if (args.op !== \"use\") throw hub.error(\"Only the DM applies effects.\", 403);\n  const index = Number(args.index);\n  const line = inv.items[index];\n  if (!line || entryKey(line) !== String(args.key ?? \"\")) throw hub.error(\"Your bag changed, try again.\", 409);\n  const fx = await itemEffects(cat, line, notes);\n  if (!fx.length) throw hub.error(\"This item has no effect.\");\n  const name = entryName(line, cat.lookup(entryKey(line)));\n  await writeContainer(player, \"inventory\", (c) => removeItem(c, { index, key: entryKey(line) }, 1).container);\n  const done = await applyPresets(player, fx);\n  await hub.log(`${hub.name(player)} uses ${name}${done.length ? \": \" + done.join(\", \") : \"\"}`);\n  hub.refresh();\n  return { message: `${name} used${done.length ? \": \" + done.join(\", \") : \" (its effects are already on)\"}.` };\n}\n\n// ---------- the action ----------\n\n/** An effect sent by the window, checked: fields resolved (\"Dextérité\" → \"stats.1\"), numbers where needed. */\nasync function cleanPreset(p) {\n  const name = String(p.name ?? \"\").trim();\n  if (!name) throw hub.error(\"Give the effect a name.\");\n  const sample = hub.players()[0];\n  const cols = sample ? await columnsOf((await readSheet(sample.path).catch(() => null))?.data) : {};\n  // A change without a field is on the field of the change above (several changes of one field);\n  // only a row left as it was added (no field, Number, no value) is left out.\n  let above = \"\";\n  const changes = (Array.isArray(p.changes) ? p.changes : [])\n    .map(cleanChange)\n    .filter((c) => c.field || c.kind !== \"add\" || c.value)\n    .map((c) => ({ ...c, field: (above = c.field || above) }));\n  if (!changes.length) throw hub.error(\"Add at least one change.\");\n  for (const c of changes) {\n    c.field = fieldFrom(c.field, cols);\n    pathOf(c.field);\n    if (c.kind === \"add\" && !isNum(c.value)) throw hub.error(`${c.field}: write a number (-2, +1).`);\n    if (c.kind === \"quantity\" && !(isNum(c.value) && Number(c.value.replace(/\\s/g, \"\")))) throw hub.error(`${c.field}: write how many dice to add or take away (+1, -1).`);\n    if (c.kind === \"faces\" && !/^[+-]?\\s*\\d+$/.test(c.value)) throw hub.error(`${c.field}: write how many faces to add or take away (+2, -2).`);\n    if ((c.kind === \"set\" || c.kind === \"item\") && !c.value) throw hub.error(`${c.field}: write a value.`);\n  }\n  const unit = unitOf(p.unit);\n  const desc = String(p.desc ?? \"\").trim();\n  return { name, ...(desc ? { desc } : {}), ...(unit ? { duration: Math.max(1, Math.round(Number(p.duration) || 1)), unit } : {}), changes };\n}\n\nasync function run(args = {}, player) {\n  if (player !== null) return playerOp(args, player);\n  const op = args.op;\n  if (!op) {\n    new PresetsModal().open();\n    return null;\n  }\n  if (op === \"save\") {\n    const clean = await cleanPreset(args.preset ?? {});\n    const old = norm(args.old ?? clean.name);\n    const list = presets();\n    const at = list.findIndex((x) => norm(x.name) === old);\n    if (list.some((x, i) => i !== at && norm(x.name) === norm(clean.name))) throw hub.error(`An effect is already called \"${clean.name}\".`);\n    if (at >= 0) list[at] = clean;\n    else list.push(clean);\n    await hub.state.set(PRESETS, list);\n    return { message: `Effect \"${clean.name}\" saved.` };\n  }\n  if (op === \"time\") {\n    const unit = unitOf(args.unit);\n    if (!unit) throw hub.error(\"A turn, a combat or a day?\");\n    const lines = [];\n    for (const c of hub.players()) {\n      const over = await timePasses(c.path, unit).catch(() => []);\n      if (over.length) {\n        await hub.log(`${c.name}: ${over.join(\", \")} ended`);\n        lines.push(`${c.name}: ${over.join(\", \")}`);\n      }\n    }\n    hub.refresh();\n    return { message: `${TIME[unit]}.${lines.length ? \" Ended: \" + lines.join(\" · \") : \"\"}` };\n  }\n  if (op === \"delete\") {\n    await hub.state.set(PRESETS, presets().filter((x) => norm(x.name) !== norm(args.name)));\n    return { message: `Effect \"${args.name}\" deleted.` };\n  }\n\n  const paths = (Array.isArray(args.paths) ? args.paths : [args.path]).filter(Boolean).map(String);\n  if (!paths.length) throw hub.error(\"Pick at least one player.\");\n  const known = new Set(hub.players().map((c) => c.path));\n  for (const p of paths) if (!known.has(p)) throw hub.error(`${p} is not a character.`);\n  const lines = [];\n\n  if (op === \"apply\") {\n    const names = (Array.isArray(args.names) ? args.names : [args.name]).filter(Boolean);\n    const byName = presetsByName();\n    const list = names.map((n) => byName.get(norm(n)) ?? null);\n    if (!list.length || list.includes(null)) throw hub.error(\"Unknown effect.\");\n    for (const p of paths) {\n      // An effect is on a sheet once.\n      const done = await applyPresets(p, list);\n      if (done.length) await hub.log(`${hub.name(p)}: ${done.join(\", \")}`);\n      lines.push(`${hub.name(p)}: ${done.length ? done.join(\", \") : \"already on\"}`);\n    }\n  } else if (op === \"remove\" || op === \"clear\") {\n    for (const p of paths) {\n      const gone = [];\n      await change(p, (data, applied, touched) => {\n        const out = [];\n        applied.forEach((a, i) => {\n          const hit = op === \"clear\" || (i === Number(args.index) && (!args.name || norm(args.name) === norm(a.name)));\n          if (!hit) return out.push(a);\n          takeOffEntry(data, a, touched);\n          gone.push(a.name);\n        });\n        if (op === \"remove\" && !gone.length) throw hub.error(\"The sheet changed, try again.\", 409);\n        return gone.length ? out : null;\n      });\n      const what = gone.join(\", \") + \" taken off\";\n      if (gone.length) await hub.log(`${hub.name(p)}: ${what}`);\n      lines.push(`${hub.name(p)}: ${gone.length ? what : \"nothing to take off\"}`);\n    }\n  } else throw hub.error(`Unknown operation: ${op}`);\n  hub.refresh();\n  return { message: lines.join(\"\\n\") };\n}\n\n// ---------- the window ----------\n\nconst CSS = `\n.phc h3 { margin: 14px 0 6px; font-size: 1em; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }\n.phc-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }\n.phc-chip { border-radius: 999px; padding: 2px 10px; }\n.phc-chip.is-on { background: var(--interactive-accent); color: var(--text-on-accent); }\n.phc-preset { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--background-modifier-border); }\n.phc-preset .phc-what { color: var(--text-muted); font-size: .9em; white-space: pre-line; }\n.phc-preset .phc-btns { grid-row: span 2; display: flex; gap: 4px; align-items: center; }\n.phc-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); font-size: .9em; }\n.phc-tag button { padding: 0 6px; height: auto; background: none; box-shadow: none; color: var(--text-faint); }\n.phc-sheet { padding: 6px 0; border-top: 1px solid var(--background-modifier-border); }\n.phc-name { font-weight: 700; min-width: 7em; }\n.phc-muted { color: var(--text-faint); font-size: .9em; }\n/* Name | Description, then each change: field | how (its dropdown starts under Description) | ✕ */\n.phc-grid { display: grid; grid-template-columns: 1fr 1fr 2.4em; gap: 6px; align-items: center; margin: 4px 0; }\n.phc-grid > input { width: 100%; min-width: 0; }\n.phc-how { display: flex; gap: 6px; align-items: center; min-width: 0; }\n.phc-how select:first-child { flex: none; }\n.phc-how > select:not(:first-child), .phc-how > input { flex: 1; min-width: 0; }\n`;\n\n/** The fields an effect can aim at: the sheet's keys, and each place of a list of plain values (`stats.1`, with its column's name). */\nfunction fieldsOf(data, cols) {\n  const out = [];\n  for (const [k, v] of Object.entries(data ?? {})) {\n    if (k === APPLIED) continue;\n    if (Array.isArray(v) && v.every((x) => x === null || typeof x !== \"object\")) {\n      out.push([k, `[${v.join(\", \")}]`]);\n      v.forEach((x, i) => out.push([`${k}.${i}`, cols[k]?.[i] ? `${cols[k][i]} = ${x}` : String(x)]));\n    } else out.push([k, v !== null && typeof v === \"object\" ? (Array.isArray(v) ? `list (${v.length})` : \"…\") : String(v)]);\n  }\n  return out;\n}\n\nconst NO_CHANGE = () => ({ field: \"\", kind: \"add\", value: \"\" });\nconst NO_FORM = () => ({ name: \"\", desc: \"\", duration: 1, unit: \"\", changes: [NO_CHANGE()], old: null });\n\nclass PresetsModal extends Modal {\n  constructor() {\n    super(hub.app);\n    this.chars = hub.players();\n    this.active = new Set(hub.active().map((c) => c.path));\n    this.picked = new Set(this.chars.filter((c) => this.active.has(c.path)).map((c) => c.path));\n    /** The effect being written (old: its name before, when it is changed). */\n    this.form = NO_FORM();\n  }\n\n  onOpen() {\n    this.titleEl.setText(\"Players: effects\");\n    this.modalEl.style.width = \"min(760px, 95vw)\";\n    void this.draw();\n  }\n\n  async call(args) {\n    const r = await dmCall(\"conditions\", args);\n    await this.draw();\n    return r;\n  }\n\n  async draw() {\n    const el = this.contentEl;\n    const sheets = new Map(await Promise.all(this.chars.map(async (c) => [c.path, await readSheet(c.path).catch(() => null)])));\n    const paths = () => this.chars.filter((c) => this.picked.has(c.path)).map((c) => c.path);\n    // Column names, from the sheet of the first picked player (else the first player).\n    const sample = sheets.get(paths()[0] ?? this.chars[0]?.path);\n    const cols = await columnsOf(sample?.data);\n    const what = (p) => p.changes.map((c) => changeText(c, cols)).join(\", \");\n    const lasts = (p) => (p.unit ? ` · ${durText(p.duration || 1, p.unit)}` : \"\");\n    const scroll = this.modalEl.scrollTop;\n    el.empty();\n    el.addClass(\"phc\");\n    el.createEl(\"style\", { text: CSS });\n    const n = paths().length;\n\n    // Who\n    el.createEl(\"h3\", { text: \"Players\" });\n    const who = el.createDiv({ cls: \"phc-row\" });\n    for (const c of this.chars) {\n      who.createEl(\"button\", { cls: \"phc-chip\" + (this.picked.has(c.path) ? \" is-on\" : \"\"), text: c.name + (this.active.has(c.path) ? \" ●\" : \"\") }).onclick = () => {\n        this.picked.has(c.path) ? this.picked.delete(c.path) : this.picked.add(c.path);\n        void this.draw();\n      };\n    }\n    const pick = (list) => () => {\n      this.picked = new Set(list);\n      void this.draw();\n    };\n    const quick = el.createDiv({ cls: \"phc-row\" });\n    quick.createEl(\"button\", { text: \"All\" }).onclick = pick(this.chars.map((c) => c.path));\n    quick.createEl(\"button\", { text: \"Connected ●\" }).onclick = pick([...this.active]);\n    quick.createEl(\"button\", { text: \"None\" }).onclick = pick([]);\n\n    // Effects\n    el.createEl(\"h3\", { text: \"Effects\" });\n    const list = presets();\n    if (!list.length) el.createDiv({ cls: \"phc-muted\", text: \"No effect yet. Make one below.\" });\n    for (const p of list) {\n      const row = el.createDiv({ cls: \"phc-preset\" });\n      row.createDiv({ cls: \"phc-name\", text: p.name });\n      const btns = row.createDiv({ cls: \"phc-btns\" });\n      row.createDiv({ cls: \"phc-what\", text: what(p) + lasts(p) + (p.desc ? \"\\n\" + p.desc : \"\") });\n      const go = btns.createEl(\"button\", { cls: \"mod-cta\", text: `Apply (${n})` });\n      go.disabled = !n;\n      go.onclick = () => void this.call({ op: \"apply\", paths: paths(), names: [p.name] });\n      btns.createEl(\"button\", { text: \"✎\", attr: { \"aria-label\": \"Edit\" } }).onclick = () => {\n        this.form = { name: p.name, desc: p.desc ?? \"\", duration: p.duration ?? 1, unit: p.unit ?? \"\", changes: p.changes.map((c) => ({ value: \"\", ...c })), old: p.name };\n        void this.draw();\n      };\n      btns.createEl(\"button\", { text: \"✕\", attr: { \"aria-label\": \"Delete\" } }).onclick = () => void this.call({ op: \"delete\", name: p.name });\n    }\n\n    // New or changed effect\n    el.createEl(\"h3\", { text: this.form.old ? `Edit \"${this.form.old}\"` : \"New effect\" });\n    const f = this.form;\n    const top = el.createDiv({ cls: \"phc-grid\" });\n    const text = (holder, key, placeholder, attr = {}) => {\n      const i = holder.createEl(\"input\", { type: \"text\", value: f[key], attr: { placeholder, ...attr } });\n      i.oninput = () => (f[key] = i.value);\n      return i;\n    };\n    text(top, \"name\", \"Name\");\n    text(top, \"desc\", \"Description (optional)\");\n    // The fields of the first picked sheet, to choose from.\n    const listId = \"phc-fields\";\n    const dl = el.createEl(\"datalist\", { attr: { id: listId } });\n    for (const [k, v] of fieldsOf(sample?.data, cols)) dl.createEl(\"option\", { value: k, text: `${k}: ${v}`.slice(0, 60) });\n    f.changes.forEach((c, i) => {\n      const row = el.createDiv({ cls: \"phc-grid\" });\n      const field = row.createEl(\"input\", { type: \"text\", value: c.field, attr: { placeholder: i ? \"Same field as above\" : \"Statblock field\", list: listId } });\n      field.oninput = () => (c.field = field.value);\n      // Number, Turn off or Dice; Dice shows a second list (how the dice are rolled) where Number shows its number.\n      // (the dropdown, then what it asks for, which takes the rest of the line)\n      const how = row.createDiv({ cls: \"phc-how\" });\n      const kind = how.createEl(\"select\", { cls: \"dropdown\" });\n      const kinds = [...KINDS, ...OLD_KINDS.filter(([k]) => k === c.kind)];\n      for (const [k, label] of kinds) kind.createEl(\"option\", { value: k, text: label });\n      kind.value = isDice(c.kind) ? \"dice\" : c.kind;\n      const mode = how.createEl(\"select\", { cls: \"dropdown\" });\n      for (const [k, label] of DICE_MODES) mode.createEl(\"option\", { value: k, text: label });\n      if (isDice(c.kind)) mode.value = c.kind;\n      const value = how.createEl(\"input\", { type: \"text\", value: c.value ?? \"\", attr: { placeholder: \"Value\" } });\n      const shape = () => {\n        mode.style.display = kind.value === \"dice\" ? \"\" : \"none\";\n        value.style.display = WITH_VALUE.has(c.kind) ? \"\" : \"none\";\n        value.placeholder =\n          { add: \"Number (-2, +1)\", item: \"Added to the list\", quantity: \"Dice added or taken away (+1, -1)\", faces: \"Faces added or taken away (+2, -2)\" }[c.kind] ?? \"New value\";\n        // (Class starts at +2)\n        if (c.kind === \"faces\" && !value.value) value.value = c.value = \"+2\";\n      };\n      shape();\n      kind.onchange = () => {\n        c.kind = kind.value === \"dice\" ? mode.value : kind.value;\n        shape();\n      };\n      mode.onchange = () => {\n        c.kind = mode.value;\n        shape();\n      };\n      value.oninput = () => (c.value = value.value);\n      row.createEl(\"button\", { text: \"✕\", attr: { \"aria-label\": \"Remove this change\" } }).onclick = () => {\n        f.changes.splice(i, 1);\n        void this.draw();\n      };\n    });\n    el.createDiv({ cls: \"phc-row\" }).createEl(\"button\", { text: \"+ Add a change\" }).onclick = () => {\n      f.changes.push(NO_CHANGE());\n      void this.draw();\n    };\n    const dur = el.createDiv({ cls: \"phc-row\" });\n    dur.createSpan({ text: \"Lasts:\" });\n    const num = dur.createEl(\"input\", { type: \"number\", value: String(f.duration || 1), attr: { min: \"1\", style: \"width: 4em\" } });\n    num.oninput = () => (f.duration = num.value);\n    const unit = dur.createEl(\"select\", { cls: \"dropdown\" });\n    for (const [v, label] of [[\"\", \"until taken off\"], [\"turn\", \"turn(s)\"], [\"combat\", \"combat(s)\"], [\"day\", \"day(s)\"]]) unit.createEl(\"option\", { value: v, text: label });\n    unit.value = f.unit || \"\";\n    num.disabled = !unit.value;\n    unit.onchange = () => {\n      f.unit = unit.value;\n      num.disabled = !unit.value;\n    };\n    const end = el.createDiv({ cls: \"phc-row\" });\n    end.createEl(\"button\", { cls: \"mod-cta\", text: \"Save\" }).onclick = async () => {\n      if (await dmCall(\"conditions\", { op: \"save\", preset: f, old: f.old })) this.form = NO_FORM();\n      await this.draw();\n    };\n    if (f.old)\n      end.createEl(\"button\", { text: \"Cancel\" }).onclick = () => {\n        this.form = NO_FORM();\n        void this.draw();\n      };\n    el.createDiv({\n      cls: \"phc-muted\",\n      text:\n        \"Field: its name (stats.1, or its column's name: Dextérité). Number: added to the field (-2, +1). Turn off: the field is greyed out on the phone. Dice: how the field's dice are rolled. Taking an effect off puts the fields back. An item brings effects with its \\\"effects\\\" column or field.\",\n    });\n\n    // The sheets\n    el.createEl(\"h3\", { text: \"Applied\" });\n    const shown = this.chars.filter((c) => this.picked.has(c.path));\n    if (!shown.length) el.createDiv({ cls: \"phc-muted\", text: \"Pick players to see what is on them.\" });\n    for (const c of shown) {\n      const row = el.createDiv({ cls: \"phc-row phc-sheet\" });\n      row.createSpan({ cls: \"phc-name\", text: c.name });\n      const s = sheets.get(c.path);\n      if (!s) {\n        row.createSpan({ cls: \"phc-muted\", text: \"no sheet\" });\n        continue;\n      }\n      if (!s.applied.length) row.createSpan({ cls: \"phc-muted\", text: \"nothing\" });\n      s.applied.forEach((a, i) => {\n        const tag = row.createSpan({ cls: \"phc-tag\", text: a.name + (a.unit ? ` (${durText(Number(a.left) || 1, a.unit)})` : \"\"), attr: { title: what(a) + (a.desc ? \"\\n\" + a.desc : \"\") } });\n        tag.createEl(\"button\", { text: \"✕\", attr: { \"aria-label\": \"Take off\" } }).onclick = () => void this.call({ op: \"remove\", path: c.path, index: i, name: a.name });\n      });\n    }\n    if (shown.some((c) => sheets.get(c.path)?.applied.length))\n      el.createDiv({ cls: \"phc-row\" }).createEl(\"button\", { text: \"Take all off\" }).onclick = () => void this.call({ op: \"clear\", paths: paths() });\n    this.modalEl.scrollTop = scroll;\n  }\n\n  onClose() {\n    this.contentEl.empty();\n  }\n}\n\nObject.assign(exports, {\n  run,\n  dmButton: [\n    { label: \"Players: effects\", icon: \"heart-pulse\" },\n    ...UNITS.map((unit) => ({ label: TIME[unit], icon: { turn: \"skip-forward\", combat: \"swords\", day: \"sun\" }[unit], args: { op: \"time\", unit } })),\n  ],\n});\n"
+        "code": "/**\n * Action \"conditions\": the DM's effects (presets), applied to the characters' sheets and taken off again.\n * An effect: { name, desc?, duration?, unit?, changes: [{ field, kind, value? }] }. `field` is a field of\n * the character's statblock (`ac`, `speed`, `stats.1` for the 2nd of a list, or the name of its column:\n * `Dextérité`); `kind` what the change does to it:\n *   - \"add\" (Number): a signed number added after the field's value, \"28\" → \"28 -2\" (sheets add these up);\n *   - \"off\" (Turn off): the field is turned off (unchanged; the phone greys it out);\n *   - Dice, how its rolls are made (the field is unchanged; the sheet's setup changes its dice): \"average\",\n *     \"dropLowest\", \"dropHighest\", \"lowest\", \"highest\", \"countOdd\", \"countEven\", \"exploding\"; and, added up with\n *     the others, \"quantity\" (`value` dice more or fewer: +1, 1d20 → 2d20) and \"faces\" (Class: `value` faces more\n *     or fewer, +2 when empty: d6 → d8).\n * Kinds the window no longer offers are still read and applied: \"set\" (the field becomes `value`), \"item\"\n * (`value` added to a list), \"advantage\" / \"disadvantage\" (one die more, the best / worst kept), \"sum\".\n * An effect may last a while: `duration` (a number) of `unit` (turn, combat, day). The DM view's buttons\n * move time on (op \"time\"): a turn, the end of the fight, a day; what is over is taken off.\n * A consumable item can bring effects: its `effects` (or `effets`): a column of its catalog table, a field\n * of its statblock, or of its inventory line (names, comma-separated or a list). The player uses it from\n * their bag: one goes, its effects are applied to them.\n * A field of a list (`stats.1`) is shown with the name of its column in the sheet's Fantasy Statblocks\n * layout (its table headers).\n * What is applied is kept in the statblock (`applied`: name, desc, left, unit, and `changes` written as\n * JSON, each with what undoes it), so the phone shows it and it can be taken off.\n * Effects saved before they had several changes ({ field, value }) and entries applied then are still read.\n *   - {}: the window, the \"effects\" menu (DM view button);\n *   - { op: \"apply\", paths, names }: applies these effects to these sheets;\n *   - { op: \"remove\", path, index } / { op: \"clear\", paths }: takes one / all off;\n *   - { op: \"save\", preset, old? } saves an effect (replacing `old`, its former name); { op: \"delete\", name };\n *   - { op: \"time\", unit }: a turn / the fight / a day goes by, for every character;\n *   - players: { op: \"usable\" } → { key: [effect names] } for the items of their bag that bring some;\n *     { op: \"use\", index, key }: uses one.\n */\nconst { findBlocks, replaceBlockBody } = require(\"markdown\");\nconst { catalog, readContainer, writeContainer } = require(\"game\");\nconst { entryKey, entryName, removeItem } = require(\"items\");\nconst { EQUIPMENT } = require(\"config\");\nconst { parseLooseYaml } = require(\"yaml\");\nconst { sheetBlock } = require(\"equip\");\nconst { setTopLevelKeys, yamlField } = require(\"sheet\");\nconst { dmCall } = require(\"ui\");\n\n/** The effects, in the plugin's saved state. */\nconst PRESETS = \"sheetPresets\";\n/** Where a sheet keeps what was applied. */\nconst APPLIED = \"applied\";\n\nconst norm = (s) => String(s ?? \"\").trim().toLowerCase();\nconst same = (a, b) => JSON.stringify(a) === JSON.stringify(b);\nconst empty = (v) => v === undefined || v === null || v === \"\";\n\n/** What the window offers: a number, turned off, or dice (one of DICE_MODES). */\nconst KINDS = [\n  [\"add\", \"Number\"],\n  [\"off\", \"Turn off\"],\n  [\"dice\", \"Dice\"],\n];\n/** How the field's dice are rolled. */\nconst DICE_MODES = [\n  [\"average\", \"Average\"],\n  [\"dropLowest\", \"Drop lowest\"],\n  [\"dropHighest\", \"Drop highest\"],\n  [\"lowest\", \"Lowest\"],\n  [\"highest\", \"Highest\"],\n  [\"countOdd\", \"Count odd\"],\n  [\"countEven\", \"Count even\"],\n  [\"exploding\", \"Exploding\"],\n  [\"quantity\", \"Quantity\"],\n  [\"faces\", \"Class\"],\n];\n/** Kinds of effects saved before, still read and applied. */\nconst OLD_KINDS = [\n  [\"set\", \"Replace with\"],\n  [\"item\", \"Add to list\"],\n  [\"advantage\", \"Advantage\"],\n  [\"disadvantage\", \"Disadvantage\"],\n  [\"sum\", \"Sum\"],\n];\nconst KIND_LABEL = Object.fromEntries([...KINDS, ...DICE_MODES, ...OLD_KINDS]);\nconst isDice = (kind) => DICE_MODES.some(([k]) => k === kind);\n/** The kinds written with a value. */\nconst WITH_VALUE = new Set([\"add\", \"set\", \"item\", \"quantity\", \"faces\"]);\n/** What a dice change adds, in words. */\nconst ADJUSTS = { quantity: \"dice\", faces: \"faces\" };\n\n/** Units of time, shortest first: a longer one going by ends the shorter ones. */\nconst UNITS = [\"turn\", \"combat\", \"day\"];\n/** Older (French) names of the units. */\nconst UNIT_OF = { turn: \"turn\", combat: \"combat\", day: \"day\", tour: \"turn\", jour: \"day\" };\nconst unitOf = (u) => UNIT_OF[norm(u)] ?? \"\";\nconst TIME = { turn: \"Next turn\", combat: \"End of combat\", day: \"Next day\" };\n/** \"2 turns\", \"1 combat\". */\nconst durText = (n, unit) => (unit ? `${n} ${unit}${n > 1 ? \"s\" : \"\"}` : \"\");\n\n// ---------- fields ----------\n\n/** \"stats.1\" → [\"stats\", 1]. */\nfunction pathOf(field) {\n  const parts = String(field ?? \"\").trim().split(\".\").filter(Boolean);\n  if (!parts.length) throw hub.error(\"Each change needs a statblock field.\");\n  return parts.map((p) => (/^\\d+$/.test(p) ? Number(p) : p));\n}\n\nfunction getAt(data, path) {\n  return path.reduce((o, k) => (o == null ? undefined : o[k]), data);\n}\n\n/** Sets a value (undefined: removes it); returns the top-level key changed. */\nfunction setAt(data, path, v) {\n  let o = data;\n  for (let i = 0; i < path.length - 1; i++) {\n    if (o[path[i]] == null || typeof o[path[i]] !== \"object\") o[path[i]] = typeof path[i + 1] === \"number\" ? [] : {};\n    o = o[path[i]];\n  }\n  const last = path[path.length - 1];\n  if (v === undefined && !Array.isArray(o)) delete o[last];\n  else o[last] = v ?? null;\n  return path[0];\n}\n\nconst isNum = (s) => /^[+-]?\\s*\\d+([.,]\\d+)?$/.test(String(s).trim());\nconst signed = (s) => {\n  const t = String(s).trim().replace(/\\s+/g, \"\");\n  return /^[+-]/.test(t) ? t : \"+\" + t;\n};\n/** Back to a number when it is one. */\nconst tidy = (s) => (typeof s === \"string\" && /^-?\\d+(\\.\\d+)?$/.test(s.trim()) ? Number(s) : s);\n/** A value as YAML would read it (\"3\" → 3, \"true\" → true, other text as is). */\nfunction parsed(text) {\n  try {\n    const v = parseLooseYaml(String(text));\n    return v === null || v === undefined ? String(text) : v;\n  } catch {\n    return String(text);\n  }\n}\n\n/** What a change does to a field: the new value, and what is kept to take it off (null: nothing to undo). */\nfunction applyTo(cur, c) {\n  const v = String(c.value ?? \"\").trim();\n  const replace = (x) => ({ next: x, undo: { mode: \"set\", before: empty(cur) ? null : cur, set: x } });\n  if (c.kind === \"set\") return replace(parsed(v));\n  if (c.kind === \"item\") {\n    if (Array.isArray(cur)) return { next: [...cur, parsed(v)], undo: { mode: \"item\", item: parsed(v) } };\n    if (empty(cur)) return replace([parsed(v)]);\n    throw hub.error(`${c.field} is not a list.`);\n  }\n  if (c.kind === \"add\") {\n    const mod = signed(v);\n    if (empty(cur)) return replace(tidy(mod.replace(/^\\+/, \"\")));\n    return { next: `${cur} ${mod}`, undo: { mode: \"add\", mod } };\n  }\n  // Turned off, or its rolls changed: the field stays as it is.\n  return { next: cur, undo: null };\n}\n\n/** Takes it off again; a field changed since by hand is left as it is. */\nfunction takeOff(cur, undo) {\n  if (!undo || !undo.mode) return cur;\n  if (undo.mode === \"item\") {\n    if (!Array.isArray(cur)) return cur;\n    const i = cur.findIndex((x) => same(x, undo.item));\n    return i < 0 ? cur : cur.filter((_, j) => j !== i);\n  }\n  if (undo.mode === \"add\") {\n    const s = String(cur ?? \"\");\n    const tail = \" \" + undo.mod;\n    const at = s.lastIndexOf(tail);\n    if (at >= 0 && (at + tail.length === s.length || /\\s/.test(s[at + tail.length]))) return tidy((s.slice(0, at) + s.slice(at + tail.length)).trim());\n    return cur;\n  }\n  if (undo.mode === \"set\") return same(cur, undo.set) ? (undo.before === null ? undefined : undo.before) : cur;\n  return cur;\n}\n\n// ---------- effects saved before they had several changes ----------\n\n/** The kind an older value meant: \"\" off, \"avantage\", \"=x\", \"-2\", other text. */\nfunction oldKind(value, mode) {\n  const v = String(value ?? \"\").trim();\n  if (!v || mode === \"off\") return { kind: \"off\" };\n  if (/^(avantage|advantage)$/i.test(v) || mode === \"adv\") return { kind: \"advantage\" };\n  if (/^(d[ée]savantage|disadvantage)$/i.test(v) || mode === \"dis\") return { kind: \"disadvantage\" };\n  if (mode === \"item\") return { kind: \"item\", value: v };\n  if (mode === \"add\" || (!mode && isNum(v))) return { kind: \"add\", value: v };\n  return { kind: \"set\", value: v.replace(/^=\\s*/, \"\") };\n}\n\n/** A change as saved: field, kind, value (only for the kinds that have one). */\nfunction cleanChange(c) {\n  const kind = c?.kind === \"dice\" ? DICE_MODES[0][0] : KIND_LABEL[c?.kind] ? c.kind : \"set\";\n  // (Class: +2 faces when no number is written)\n  const value = String(c?.value ?? \"\").trim() || (kind === \"faces\" ? \"+2\" : \"\");\n  return { field: String(c?.field ?? \"\").trim(), kind, ...(WITH_VALUE.has(kind) ? { value } : {}) };\n}\n\n/** An effect in today's shape. */\nfunction presetOf(p) {\n  const changes = Array.isArray(p.changes) ? p.changes.map(cleanChange) : p.field !== undefined ? [cleanChange({ field: p.field, ...oldKind(p.value) })] : [];\n  const unit = unitOf(p.unit);\n  return { name: String(p.name ?? \"\"), ...(p.desc ? { desc: String(p.desc) } : {}), ...(unit ? { duration: Math.max(1, Number(p.duration) || 1), unit } : {}), changes };\n}\n\nconst presets = () => (hub.state.get(PRESETS) ?? []).filter((p) => p && p.name).map(presetOf);\n/** The presets by name (lower case); the first of a name wins. */\nconst presetsByName = () => {\n  const out = new Map();\n  for (const p of presets()) if (!out.has(norm(p.name))) out.set(norm(p.name), p);\n  return out;\n};\n\n/** An applied entry in today's shape (older ones: one field and value, their undo as JSON text). */\nfunction entryOf(a) {\n  const unit = unitOf(a.unit);\n  const base = { name: String(a.name), ...(a.desc ? { desc: String(a.desc) } : {}), ...(unit ? { left: Math.max(1, Number(a.left) || 1), unit } : {}) };\n  if (Array.isArray(a.changes)) return { ...base, changes: a.changes.filter((c) => c && typeof c === \"object\") };\n  let undo = null;\n  try {\n    undo = typeof a.undo === \"string\" ? JSON.parse(a.undo) : a.undo ?? null;\n  } catch {\n    /* written by hand: nothing to undo */\n  }\n  const k = oldKind(a.value, undo?.mode);\n  const keep = undo && [\"set\", \"item\", \"add\"].includes(undo.mode) ? { undo } : {};\n  return { ...base, changes: a.field === undefined ? [] : [{ field: String(a.field), ...(a.label ? { label: String(a.label) } : {}), ...k, ...keep }] };\n}\n\n// ---------- column names (Fantasy Statblocks layouts) ----------\n\nlet layoutsCache = null;\n\n/** The table headers of each Fantasy Statblocks layout: layout name → field → column names. */\nasync function layoutColumns() {\n  if (layoutsCache) return layoutsCache;\n  const app = hub.app;\n  const plugin = app.plugins?.plugins?.[\"obsidian-5e-statblocks\"];\n  let data = plugin?.settings ?? plugin?.data;\n  if (!data) {\n    try {\n      data = JSON.parse(await app.vault.adapter.read(`${app.vault.configDir}/plugins/obsidian-5e-statblocks/data.json`));\n    } catch {\n      data = {};\n    }\n  }\n  const all = [...(Array.isArray(data.layouts) ? data.layouts : []), ...Object.values(data.defaultLayouts ?? {})];\n  const out = new Map();\n  for (const l of all) {\n    if (!l || !l.name || out.has(l.name)) continue;\n    const cols = {};\n    const walk = (blocks) => {\n      for (const b of blocks ?? []) {\n        if (b.type === \"table\" && Array.isArray(b.headers)) for (const p of b.properties ?? []) cols[p] = b.headers.map(String);\n        walk(b.nested);\n      }\n    };\n    walk(l.blocks);\n    out.set(l.name, cols);\n  }\n  return (layoutsCache = out);\n}\n\n/** The column names of a sheet's list fields (from its `layout`). */\nasync function columnsOf(data) {\n  return (await layoutColumns()).get(String(data?.layout ?? \"\")) ?? {};\n}\n\n/** \"stats.1\" → \"Dextérité\" when its layout names the column (undefined otherwise). */\nconst columnOf = (field, cols) => {\n  const [k, i, ...rest] = String(field).split(\".\");\n  return /^\\d+$/.test(i ?? \"\") && !rest.length ? cols[k]?.[Number(i)] : undefined;\n};\n\n/** \"Dextérité\" or \"stats.Dextérité\" → \"stats.1\" (anything else as written). */\nfunction fieldFrom(text, cols) {\n  const t = String(text ?? \"\").trim();\n  const [k, name] = t.includes(\".\") ? [t.slice(0, t.indexOf(\".\")), t.slice(t.indexOf(\".\") + 1)] : [null, t];\n  for (const [key, heads] of Object.entries(cols)) {\n    if (k && k !== key) continue;\n    const i = heads.findIndex((h) => norm(h) === norm(name));\n    if (i >= 0) return `${key}.${i}`;\n  }\n  return t;\n}\n\n/** What a change does, in words: \"Force -2\", \"AC = 12\", \"Force: advantage\". */\nfunction changeText(c, cols) {\n  const name = c.label || columnOf(c.field, cols ?? {}) || c.field;\n  if (c.kind === \"add\") return `${name} ${signed(c.value)}`;\n  if (c.kind === \"set\") return `${name} = ${c.value}`;\n  if (c.kind === \"item\") return `${name} + ${c.value}`;\n  if (ADJUSTS[c.kind]) return `${name}: ${ADJUSTS[c.kind]} ${signed(c.value || \"+2\")}`;\n  return `${name}: ${norm(KIND_LABEL[c.kind] ?? c.kind)}`;\n}\n\n// ---------- the sheets ----------\n\nfunction sheetOf(text) {\n  const block = sheetBlock(text);\n  if (!block) return null;\n  let data;\n  try {\n    data = parseLooseYaml(block.body) || {};\n  } catch (e) {\n    throw hub.error(`The sheet can't be read: ${e.message}`);\n  }\n  const applied = Array.isArray(data[APPLIED]) ? data[APPLIED].filter((a) => a && typeof a === \"object\" && a.name).map(entryOf) : [];\n  return { block, data, applied };\n}\n\nasync function readSheet(path) {\n  return sheetOf(await hub.read(path));\n}\n\n/** The statblock lines of the applied list: its changes as one JSON line each (YAML reads JSON). */\nfunction writeKey(key, v) {\n  if (key !== APPLIED || !Array.isArray(v)) return yamlField(key, v);\n  const lines = [`${key}:`];\n  for (const a of v) {\n    const fields = Object.entries(a).filter(([, x]) => x !== undefined);\n    fields.forEach(([k, x], i) => {\n      const line = k === \"changes\" ? `${k}: ${JSON.stringify(x)}` : yamlField(k, x);\n      lines.push(`${i === 0 ? \"  - \" : \"    \"}${line}`);\n    });\n  }\n  return lines.join(\"\\n\");\n}\n\n/** Changes a sheet in one write: `fn(data, applied, touched)` changes `data` and returns the new applied list (null: nothing to write). */\nasync function change(path, fn, prepare) {\n  if (prepare) {\n    const s = sheetOf(await hub.read(path));\n    if (s) await prepare(s.data);\n  }\n  await hub.process(path, (text) => {\n    const s = sheetOf(text);\n    if (!s) throw hub.error(`${hub.name(path)} has no character sheet.`);\n    const touched = new Set();\n    const applied = fn(s.data, s.applied.map((a) => ({ ...a })), touched);\n    if (applied === null) return text;\n    const values = Object.fromEntries([...touched].map((k) => [k, s.data[k]]));\n    values[APPLIED] = applied.length ? applied : undefined;\n    return replaceBlockBody(text, s.block, setTopLevelKeys(s.block.body, values, writeKey));\n  });\n}\n\n/** Applies effects to a sheet (each once); returns the names applied. */\nasync function applyPresets(path, list) {\n  const done = [];\n  let cols = null;\n  await change(\n    path,\n    (data, applied, touched) => {\n      for (const pr of list) {\n        if (applied.some((a) => norm(a.name) === norm(pr.name))) continue;\n        const changes = pr.changes.map((c0) => {\n          // (a column's name, \"Dextérité\", becomes its field: \"stats.1\")\n          const c = { ...c0, field: fieldFrom(c0.field, cols ?? {}) };\n          const fp = pathOf(c.field);\n          const before = getAt(data, fp);\n          const { next, undo } = applyTo(before, c);\n          if (!same(before, next)) touched.add(setAt(data, fp, next));\n          const label = columnOf(c.field, cols ?? {});\n          return { ...c, ...(label ? { label } : {}), ...(undo ? { undo } : {}) };\n        });\n        applied.push({ name: pr.name, ...(pr.desc ? { desc: pr.desc } : {}), ...(pr.unit ? { left: pr.duration || 1, unit: pr.unit } : {}), changes });\n        done.push(pr.name);\n      }\n      return done.length ? applied : null;\n    },\n    async (data) => (cols = await columnsOf(data)),\n  );\n  return done;\n}\n\n/** Takes an applied entry off `data`, last change first (a field changed by hand since stays as it is). */\nfunction takeOffEntry(data, a, touched) {\n  for (const c of [...a.changes].reverse()) {\n    if (!c.undo) continue;\n    // (a field left as it is is not written again: its line keeps its look)\n    const fp = pathOf(c.field);\n    const cur = getAt(data, fp);\n    const next = takeOff(cur, c.undo);\n    if (!same(cur, next)) touched.add(setAt(data, fp, next));\n  }\n}\n\n/** A unit of time goes by on a sheet: what is over is taken off. Returns their names. */\nasync function timePasses(path, unit) {\n  const rank = UNITS.indexOf(unit);\n  const over = [];\n  await change(path, (data, applied, touched) => {\n    let changed = false;\n    const out = [];\n    for (const a of applied) {\n      const r = UNITS.indexOf(a.unit);\n      if (r < 0 || r > rank) {\n        out.push(a);\n        continue;\n      }\n      changed = true;\n      // The same unit counts down; a shorter one ends.\n      const left = r === rank ? (Number(a.left) || 1) - 1 : 0;\n      if (left > 0) out.push({ ...a, left });\n      else {\n        takeOffEntry(data, a, touched);\n        over.push(a.name);\n      }\n    }\n    return changed ? out : null;\n  });\n  return over;\n}\n\n// ---------- items bringing effects ----------\n\n/** Effect names from a field: \"a, b\" or a list. */\nconst namesIn = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : String(v).split(\",\")).map((x) => String(x).trim()).filter(Boolean);\nconst EFFECTS = /^(effets?|effects?)$/i;\nconst fieldIn = (o) => Object.entries(o ?? {}).find(([k]) => EFFECTS.test(k))?.[1];\n\n/** The effects an inventory line brings: on the line, in its catalog row, or in its statblock. */\nasync function itemEffects(cat, e, notes) {\n  let names = namesIn(fieldIn(e));\n  const info = cat.lookup(entryKey(e));\n  if (!names.length && info) names = namesIn(fieldIn(info.details));\n  if (!names.length && info?.notePath && info.block) {\n    const text = notes.get(info.notePath) ?? (await hub.read(info.notePath));\n    notes.set(info.notePath, text);\n    for (const b of findBlocks(text, EQUIPMENT.itemBlock)) {\n      let y;\n      try {\n        y = parseLooseYaml(b.body);\n      } catch {\n        continue;\n      }\n      if (y && norm(y.name) === norm(info.block)) {\n        names = namesIn(fieldIn(y));\n        break;\n      }\n    }\n  }\n  const byName = presetsByName();\n  return names.map((n) => byName.get(norm(n))).filter(Boolean);\n}\n\n/** What a player may do: see which items of their bag bring effects, use one. */\nasync function playerOp(args, player) {\n  if (!hub.players().some((c) => c.path === player)) throw hub.error(\"Only characters use items.\", 403);\n  const inv = await readContainer(player, \"inventory\");\n  const cat = await catalog();\n  const notes = new Map();\n  if (args.op === \"usable\") {\n    const out = {};\n    for (const e of inv.items) {\n      const fx = await itemEffects(cat, e, notes);\n      if (fx.length) out[entryKey(e)] = fx.map((p) => p.name);\n    }\n    return out;\n  }\n  if (args.op !== \"use\") throw hub.error(\"Only the DM applies effects.\", 403);\n  const index = Number(args.index);\n  const line = inv.items[index];\n  if (!line || entryKey(line) !== String(args.key ?? \"\")) throw hub.error(\"Your bag changed, try again.\", 409);\n  const fx = await itemEffects(cat, line, notes);\n  if (!fx.length) throw hub.error(\"This item has no effect.\");\n  const name = entryName(line, cat.lookup(entryKey(line)));\n  await writeContainer(player, \"inventory\", (c) => removeItem(c, { index, key: entryKey(line) }, 1).container);\n  const done = await applyPresets(player, fx);\n  await hub.log(`${hub.name(player)} uses ${name}${done.length ? \": \" + done.join(\", \") : \"\"}`);\n  hub.refresh();\n  return { message: `${name} used${done.length ? \": \" + done.join(\", \") : \" (its effects are already on)\"}.` };\n}\n\n// ---------- the action ----------\n\n/** An effect sent by the window, checked: fields resolved (\"Dextérité\" → \"stats.1\"), numbers where needed. */\nasync function cleanPreset(p) {\n  const name = String(p.name ?? \"\").trim();\n  if (!name) throw hub.error(\"Give the effect a name.\");\n  const sample = hub.players()[0];\n  const cols = sample ? await columnsOf((await readSheet(sample.path).catch(() => null))?.data) : {};\n  // A change without a field is on the field of the change above (several changes of one field);\n  // only a row left as it was added (no field, Number, no value) is left out.\n  let above = \"\";\n  const changes = (Array.isArray(p.changes) ? p.changes : [])\n    .map(cleanChange)\n    .filter((c) => c.field || c.kind !== \"add\" || c.value)\n    .map((c) => ({ ...c, field: (above = c.field || above) }));\n  if (!changes.length) throw hub.error(\"Add at least one change.\");\n  for (const c of changes) {\n    c.field = fieldFrom(c.field, cols);\n    pathOf(c.field);\n    if (c.kind === \"add\" && !isNum(c.value)) throw hub.error(`${c.field}: write a number (-2, +1).`);\n    if (c.kind === \"quantity\" && !(isNum(c.value) && Number(c.value.replace(/\\s/g, \"\")))) throw hub.error(`${c.field}: write how many dice to add or take away (+1, -1).`);\n    if (c.kind === \"faces\" && !/^[+-]?\\s*\\d+$/.test(c.value)) throw hub.error(`${c.field}: write how many faces to add or take away (+2, -2).`);\n    if ((c.kind === \"set\" || c.kind === \"item\") && !c.value) throw hub.error(`${c.field}: write a value.`);\n  }\n  const unit = unitOf(p.unit);\n  const desc = String(p.desc ?? \"\").trim();\n  return { name, ...(desc ? { desc } : {}), ...(unit ? { duration: Math.max(1, Math.round(Number(p.duration) || 1)), unit } : {}), changes };\n}\n\nasync function run(args = {}, player) {\n  if (player !== null) return playerOp(args, player);\n  const op = args.op;\n  if (!op) {\n    await showWindow();\n    return null;\n  }\n  if (op === \"save\") {\n    const clean = await cleanPreset(args.preset ?? {});\n    const old = norm(args.old ?? clean.name);\n    const list = presets();\n    const at = list.findIndex((x) => norm(x.name) === old);\n    if (list.some((x, i) => i !== at && norm(x.name) === norm(clean.name))) throw hub.error(`An effect is already called \"${clean.name}\".`);\n    if (at >= 0) list[at] = clean;\n    else list.push(clean);\n    await hub.state.set(PRESETS, list);\n    return { message: `Effect \"${clean.name}\" saved.` };\n  }\n  if (op === \"time\") {\n    const unit = unitOf(args.unit);\n    if (!unit) throw hub.error(\"A turn, a combat or a day?\");\n    const lines = [];\n    for (const c of hub.players()) {\n      const over = await timePasses(c.path, unit).catch(() => []);\n      if (over.length) {\n        await hub.log(`${c.name}: ${over.join(\", \")} ended`);\n        lines.push(`${c.name}: ${over.join(\", \")}`);\n      }\n    }\n    hub.refresh();\n    return { message: `${TIME[unit]}.${lines.length ? \" Ended: \" + lines.join(\" · \") : \"\"}` };\n  }\n  if (op === \"delete\") {\n    await hub.state.set(PRESETS, presets().filter((x) => norm(x.name) !== norm(args.name)));\n    return { message: `Effect \"${args.name}\" deleted.` };\n  }\n\n  const paths = (Array.isArray(args.paths) ? args.paths : [args.path]).filter(Boolean).map(String);\n  if (!paths.length) throw hub.error(\"Pick at least one player.\");\n  const known = new Set(hub.players().map((c) => c.path));\n  for (const p of paths) if (!known.has(p)) throw hub.error(`${p} is not a character.`);\n  const lines = [];\n\n  if (op === \"apply\") {\n    const names = (Array.isArray(args.names) ? args.names : [args.name]).filter(Boolean);\n    const byName = presetsByName();\n    const list = names.map((n) => byName.get(norm(n)) ?? null);\n    if (!list.length || list.includes(null)) throw hub.error(\"Unknown effect.\");\n    for (const p of paths) {\n      // An effect is on a sheet once.\n      const done = await applyPresets(p, list);\n      if (done.length) await hub.log(`${hub.name(p)}: ${done.join(\", \")}`);\n      lines.push(`${hub.name(p)}: ${done.length ? done.join(\", \") : \"already on\"}`);\n    }\n  } else if (op === \"remove\" || op === \"clear\") {\n    for (const p of paths) {\n      const gone = [];\n      await change(p, (data, applied, touched) => {\n        const out = [];\n        applied.forEach((a, i) => {\n          const hit = op === \"clear\" || (i === Number(args.index) && (!args.name || norm(args.name) === norm(a.name)));\n          if (!hit) return out.push(a);\n          takeOffEntry(data, a, touched);\n          gone.push(a.name);\n        });\n        if (op === \"remove\" && !gone.length) throw hub.error(\"The sheet changed, try again.\", 409);\n        return gone.length ? out : null;\n      });\n      const what = gone.join(\", \") + \" taken off\";\n      if (gone.length) await hub.log(`${hub.name(p)}: ${what}`);\n      lines.push(`${hub.name(p)}: ${gone.length ? what : \"nothing to take off\"}`);\n    }\n  } else throw hub.error(`Unknown operation: ${op}`);\n  hub.refresh();\n  return { message: lines.join(\"\\n\") };\n}\n\n// ---------- the window (the \"effects\" menu, Settings → Menus) ----------\n\n/** The fields an effect can aim at: the sheet's keys, and each place of a list of plain values (`stats.1`, with its column's name). */\nfunction fieldsOf(data, cols) {\n  const out = [];\n  for (const [k, v] of Object.entries(data ?? {})) {\n    if (k === APPLIED) continue;\n    if (Array.isArray(v) && v.every((x) => x === null || typeof x !== \"object\")) {\n      out.push([k, `[${v.join(\", \")}]`]);\n      v.forEach((x, i) => out.push([`${k}.${i}`, cols[k]?.[i] ? `${cols[k][i]} = ${x}` : String(x)]));\n    } else out.push([k, v !== null && typeof v === \"object\" ? (Array.isArray(v) ? `list (${v.length})` : \"…\") : String(v)]);\n  }\n  return out;\n}\n\nconst NO_CHANGE = () => ({ field: \"\", kind: \"add\", value: \"\" });\nconst NO_FORM = () => ({ name: \"\", desc: \"\", duration: 1, unit: \"\", changes: [NO_CHANGE()], old: null });\n/** What the value of a change is, by kind (the label of its box). */\nconst HINTS = { add: \"Number (-2, +1)\", item: \"Added to the list\", quantity: \"Dice added or taken away (+1, -1)\", faces: \"Faces added or taken away (+2, -2)\", set: \"New value\" };\nconst UNIT_CHOICES = [\n  { value: \"\", label: \"until taken off\" },\n  { value: \"turn\", label: \"turn(s)\" },\n  { value: \"combat\", label: \"combat(s)\" },\n  { value: \"day\", label: \"day(s)\" },\n];\n\n/** The players picked in the window (null: not opened yet, the connected ones), and the effect being written (old: its name before). */\nlet picked = null;\nlet form = NO_FORM();\n\n/** Opens the window, or draws it again with what changed (its inputs write into `form`). */\nasync function showWindow() {\n  const chars = hub.players();\n  const active = new Set(hub.active().map((c) => c.path));\n  if (!picked) picked = new Set(chars.filter((c) => active.has(c.path)).map((c) => c.path));\n  const paths = () => chars.filter((c) => picked.has(c.path)).map((c) => c.path);\n  const sheets = new Map(await Promise.all(chars.map(async (c) => [c.path, await readSheet(c.path).catch(() => null)])));\n  // Column names, from the sheet of the first picked player (else the first player).\n  const sample = sheets.get(paths()[0] ?? chars[0]?.path);\n  const cols = await columnsOf(sample?.data);\n  const what = (p) => p.changes.map((c) => changeText(c, cols)).join(\", \");\n  const lasts = (p) => (p.unit ? ` · ${durText(p.duration || 1, p.unit)}` : \"\");\n  const n = paths().length;\n\n  // The fields to pick from: the sample sheet's, and those the effect already names.\n  const fields = [{ value: \"\", label: \"(the field above)\" }, ...fieldsOf(sample?.data, cols).map(([k, v]) => ({ value: k, label: `${k}: ${v}`.slice(0, 60) }))];\n  for (const c of form.changes) if (c.field && !fields.some((f) => f.value === c.field)) fields.push({ value: c.field, label: c.field });\n  // A new effect starts on the first field.\n  if (!form.old && form.changes[0] && !form.changes[0].field && fields[1]) form.changes[0].field = fields[1].value;\n  const kinds = [...KINDS.filter(([k]) => k !== \"dice\"), ...DICE_MODES.map(([k, l]) => [k, `Dice: ${l}`]), ...OLD_KINDS.filter(([k]) => form.changes.some((c) => c.kind === k))].map(([value, label]) => ({ value, label }));\n\n  const act = async (args) => {\n    await dmCall(\"conditions\", args);\n    await showWindow();\n  };\n  hub.menu(\"effects\", {\n    n,\n    chars: chars.map((c) => ({ path: c.path, name: c.name, picked: picked.has(c.path), active: active.has(c.path) })),\n    presets: presets().map((p) => ({ name: p.name, what: what(p) + lasts(p) + (p.desc ? \"\\n\" + p.desc : \"\") })),\n    editTitle: form.old ? `Edit \"${form.old}\"` : \"New effect\",\n    editing: !!form.old,\n    fields,\n    kinds,\n    units: UNIT_CHOICES,\n    hints: HINTS,\n    withValue: [...WITH_VALUE],\n    shown: chars\n      .filter((c) => picked.has(c.path))\n      .map((c) => {\n        const s = sheets.get(c.path);\n        return {\n          path: c.path,\n          name: c.name,\n          hasSheet: !!s,\n          applied: (s?.applied ?? []).map((a, at) => ({ path: c.path, at, name: a.name, label: a.name + (a.unit ? ` (${durText(Number(a.left) || 1, a.unit)})` : \"\"), tip: what(a) + (a.desc ? \"\\n\" + a.desc : \"\") })),\n        };\n      }),\n    anyApplied: chars.some((c) => picked.has(c.path) && sheets.get(c.path)?.applied.length),\n    input: form,\n    // What the buttons do.\n    toggle: (path) => {\n      picked.has(path) ? picked.delete(path) : picked.add(path);\n      return showWindow();\n    },\n    pick: (which) => {\n      picked = new Set(which === \"all\" ? chars.map((c) => c.path) : which === \"active\" ? [...active] : []);\n      return showWindow();\n    },\n    apply: (name) => act({ op: \"apply\", paths: paths(), names: [name] }),\n    edit: (name) => {\n      const p = presets().find((x) => x.name === name);\n      if (p) form = { name: p.name, desc: p.desc ?? \"\", duration: p.duration ?? 1, unit: p.unit ?? \"\", changes: p.changes.map((c) => ({ value: \"\", ...c })), old: p.name };\n      return showWindow();\n    },\n    remove: (name) => act({ op: \"delete\", name }),\n    addChange: () => {\n      form.changes.push(NO_CHANGE());\n      return showWindow();\n    },\n    dropChange: (i) => {\n      form.changes.splice(i, 1);\n      return showWindow();\n    },\n    save: async () => {\n      if (await dmCall(\"conditions\", { op: \"save\", preset: form, old: form.old })) form = NO_FORM();\n      await showWindow();\n    },\n    cancel: () => {\n      form = NO_FORM();\n      return showWindow();\n    },\n    takeOff: (path, at, name) => act({ op: \"remove\", path, index: at, name }),\n    clearAll: () => act({ op: \"clear\", paths: paths() }),\n    redraw: () => showWindow(),\n  });\n}\n\nObject.assign(exports, {\n  run,\n  dmButton: [\n    { label: \"Players: effects\", icon: \"heart-pulse\" },\n    ...UNITS.map((unit) => ({ label: TIME[unit], icon: { turn: \"skip-forward\", combat: \"swords\", day: \"sun\" }[unit], args: { op: \"time\", unit } })),\n  ],\n});\n"
       }
     ],
     "blocks": []
@@ -2697,7 +2697,10 @@
     "loot-roll",
     "items-import",
     "item-remove",
-    "place-view"
+    "place-view",
+    "menu:loot-roll",
+    "menu:items-import",
+    "menu:shop-rarity"
   ],
   "kitCode": {
     "libs/game": "c4e9b7cf",
@@ -2736,9 +2739,9 @@
     "actions/merchant-view": "72369950",
     "actions/loot-view": "f60c8faa",
     "actions/shop-open": "7820a249",
-    "actions/shop-rarity": "468fc714",
-    "actions/loot-roll": "fbccdc45",
-    "actions/items-import": "b2ac0ada",
+    "actions/shop-rarity": "584621ef",
+    "actions/loot-roll": "966adef1",
+    "actions/items-import": "1d776e5d",
     "actions/item-remove": "a160f6e4",
     "actions/place-view": "1cd67986"
   },
@@ -5736,6 +5739,874 @@
           ]
         }
       ]
+    },
+    {
+      "id": "effects",
+      "name": "Players: effects",
+      "title": "Players: effects",
+      "vars": [
+        {
+          "name": "n",
+          "desc": "How many players are picked"
+        },
+        {
+          "name": "chars",
+          "desc": "Every character: { path, name, picked, active }"
+        },
+        {
+          "name": "presets",
+          "desc": "The effects: { name, what }"
+        },
+        {
+          "name": "editTitle",
+          "desc": "The title of the effect being written"
+        },
+        {
+          "name": "editing",
+          "desc": "Whether a saved effect is being changed"
+        },
+        {
+          "name": "fields",
+          "desc": "The sheet's fields: { value, label }"
+        },
+        {
+          "name": "kinds",
+          "desc": "What a change can do: { value, label }"
+        },
+        {
+          "name": "units",
+          "desc": "How long an effect lasts: { value, label }"
+        },
+        {
+          "name": "hints",
+          "desc": "The label of a change's value, by kind"
+        },
+        {
+          "name": "withValue",
+          "desc": "The kinds written with a value"
+        },
+        {
+          "name": "shown",
+          "desc": "The picked players: { path, name, hasSheet, applied: [{ path, at, name, label, tip }] }"
+        },
+        {
+          "name": "anyApplied",
+          "desc": "Whether a picked player has an effect on"
+        },
+        {
+          "name": "input",
+          "desc": "The effect being written: name, desc, changes [{ field, kind, value }], duration, unit"
+        },
+        {
+          "name": "toggle",
+          "desc": "Picks or unpicks a player: toggle(path)"
+        },
+        {
+          "name": "pick",
+          "desc": "pick('all' | 'active' | 'none')"
+        },
+        {
+          "name": "apply",
+          "desc": "Applies an effect to the picked players: apply(name)"
+        },
+        {
+          "name": "edit",
+          "desc": "Writes a saved effect in the form: edit(name)"
+        },
+        {
+          "name": "remove",
+          "desc": "Deletes an effect: remove(name)"
+        },
+        {
+          "name": "addChange",
+          "desc": "Adds a change to the form"
+        },
+        {
+          "name": "dropChange",
+          "desc": "Takes a change out of the form: dropChange(index)"
+        },
+        {
+          "name": "save",
+          "desc": "Saves the form"
+        },
+        {
+          "name": "cancel",
+          "desc": "Empties the form"
+        },
+        {
+          "name": "takeOff",
+          "desc": "Takes an applied effect off: takeOff(path, at, name)"
+        },
+        {
+          "name": "clearAll",
+          "desc": "Takes every effect off the picked players"
+        },
+        {
+          "name": "redraw",
+          "desc": "Draws the window again"
+        }
+      ],
+      "elements": [
+        {
+          "id": "effects-1",
+          "type": "text",
+          "label": "Players",
+          "style": "title"
+        },
+        {
+          "id": "effects-4",
+          "type": "list",
+          "path": "chars",
+          "layout": "inline",
+          "empty": "No characters.",
+          "children": [
+            {
+              "id": "effects-3",
+              "type": "button",
+              "label": "{name}{active ? ' ●' : ''}",
+              "style": "{picked ? 'cta' : ''} compact",
+              "actions": [
+                {
+                  "id": "effects-2",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "toggle",
+                  "args": "path"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "effects-11",
+          "type": "row",
+          "children": [
+            {
+              "id": "effects-6",
+              "type": "button",
+              "label": "All",
+              "style": "ghost compact",
+              "actions": [
+                {
+                  "id": "effects-5",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "pick",
+                  "args": "'all'"
+                }
+              ]
+            },
+            {
+              "id": "effects-8",
+              "type": "button",
+              "label": "Connected ●",
+              "style": "ghost compact",
+              "actions": [
+                {
+                  "id": "effects-7",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "pick",
+                  "args": "'active'"
+                }
+              ]
+            },
+            {
+              "id": "effects-10",
+              "type": "button",
+              "label": "None",
+              "style": "ghost compact",
+              "actions": [
+                {
+                  "id": "effects-9",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "pick",
+                  "args": "'none'"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "effects-12",
+          "type": "text",
+          "label": "Effects",
+          "style": "title"
+        },
+        {
+          "id": "effects-23",
+          "type": "list",
+          "path": "presets",
+          "layout": "stack",
+          "empty": "No effect yet. Make one below.",
+          "children": [
+            {
+              "id": "effects-22",
+              "type": "row",
+              "children": [
+                {
+                  "id": "effects-15",
+                  "type": "group",
+                  "children": [
+                    {
+                      "id": "effects-13",
+                      "type": "text",
+                      "label": "{name}",
+                      "style": "bold"
+                    },
+                    {
+                      "id": "effects-14",
+                      "type": "text",
+                      "label": "{what}",
+                      "style": "muted"
+                    }
+                  ]
+                },
+                {
+                  "id": "effects-17",
+                  "type": "button",
+                  "label": "Apply ({n})",
+                  "style": "cta compact end",
+                  "when": "n > 0",
+                  "actions": [
+                    {
+                      "id": "effects-16",
+                      "trigger": "tap",
+                      "effect": "part",
+                      "fn": "apply",
+                      "args": "name"
+                    }
+                  ]
+                },
+                {
+                  "id": "effects-19",
+                  "type": "button",
+                  "label": "✎",
+                  "style": "compact",
+                  "actions": [
+                    {
+                      "id": "effects-18",
+                      "trigger": "tap",
+                      "effect": "part",
+                      "fn": "edit",
+                      "args": "name"
+                    }
+                  ]
+                },
+                {
+                  "id": "effects-21",
+                  "type": "button",
+                  "label": "✕",
+                  "style": "compact",
+                  "actions": [
+                    {
+                      "id": "effects-20",
+                      "trigger": "tap",
+                      "effect": "part",
+                      "fn": "remove",
+                      "args": "name"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "effects-24",
+          "type": "text",
+          "label": "{editTitle}",
+          "style": "title"
+        },
+        {
+          "id": "effects-27",
+          "type": "row",
+          "children": [
+            {
+              "id": "effects-25",
+              "type": "input",
+              "label": "Name",
+              "key": "name",
+              "inputKind": "text"
+            },
+            {
+              "id": "effects-26",
+              "type": "input",
+              "label": "Description (optional)",
+              "key": "desc",
+              "inputKind": "text"
+            }
+          ]
+        },
+        {
+          "id": "effects-35",
+          "type": "list",
+          "path": "input.changes",
+          "layout": "stack",
+          "children": [
+            {
+              "id": "effects-34",
+              "type": "row",
+              "children": [
+                {
+                  "id": "effects-28",
+                  "type": "input",
+                  "label": "Field",
+                  "key": "changes.{index}.field",
+                  "inputKind": "choice",
+                  "choices": "fields"
+                },
+                {
+                  "id": "effects-30",
+                  "type": "input",
+                  "label": "Change",
+                  "key": "changes.{index}.kind",
+                  "inputKind": "choice",
+                  "choices": "kinds",
+                  "actions": [
+                    {
+                      "id": "effects-29",
+                      "trigger": "change",
+                      "effect": "part",
+                      "fn": "redraw"
+                    }
+                  ]
+                },
+                {
+                  "id": "effects-31",
+                  "type": "input",
+                  "label": "{hints[kind] || 'Value'}",
+                  "key": "changes.{index}.value",
+                  "inputKind": "text",
+                  "when": "withValue.includes(kind)"
+                },
+                {
+                  "id": "effects-33",
+                  "type": "button",
+                  "label": "✕",
+                  "style": "compact",
+                  "actions": [
+                    {
+                      "id": "effects-32",
+                      "trigger": "tap",
+                      "effect": "part",
+                      "fn": "dropChange",
+                      "args": "index"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "effects-37",
+          "type": "button",
+          "label": "+ Add a change",
+          "style": "ghost compact",
+          "actions": [
+            {
+              "id": "effects-36",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "addChange"
+            }
+          ]
+        },
+        {
+          "id": "effects-41",
+          "type": "row",
+          "children": [
+            {
+              "id": "effects-39",
+              "type": "input",
+              "label": "Lasts",
+              "key": "unit",
+              "inputKind": "choice",
+              "choices": "units",
+              "actions": [
+                {
+                  "id": "effects-38",
+                  "trigger": "change",
+                  "effect": "part",
+                  "fn": "redraw"
+                }
+              ]
+            },
+            {
+              "id": "effects-40",
+              "type": "input",
+              "label": "How many",
+              "key": "duration",
+              "inputKind": "number",
+              "min": "1",
+              "when": "input.unit"
+            }
+          ]
+        },
+        {
+          "id": "effects-46",
+          "type": "row",
+          "children": [
+            {
+              "id": "effects-43",
+              "type": "button",
+              "label": "Save",
+              "style": "cta",
+              "actions": [
+                {
+                  "id": "effects-42",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "save"
+                }
+              ]
+            },
+            {
+              "id": "effects-45",
+              "type": "button",
+              "label": "Cancel",
+              "when": "editing",
+              "actions": [
+                {
+                  "id": "effects-44",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "cancel"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "effects-47",
+          "type": "text",
+          "style": "muted small",
+          "label": "Field: the sheet's field (stats.1 is the 2nd of a list; its column's name is shown). Number: added to the field (-2, +1). Turn off: the field is greyed out on the phone. Dice: how the field's dice are rolled. Taking an effect off puts the fields back. An item brings effects with its \"effects\" column or field."
+        },
+        {
+          "id": "effects-48",
+          "type": "text",
+          "label": "Applied",
+          "style": "title"
+        },
+        {
+          "id": "effects-56",
+          "type": "list",
+          "path": "shown",
+          "layout": "stack",
+          "empty": "Pick players to see what is on them.",
+          "children": [
+            {
+              "id": "effects-55",
+              "type": "row",
+              "children": [
+                {
+                  "id": "effects-49",
+                  "type": "text",
+                  "label": "{name}",
+                  "style": "bold"
+                },
+                {
+                  "id": "effects-50",
+                  "type": "text",
+                  "label": "no sheet",
+                  "style": "muted",
+                  "when": "!hasSheet"
+                },
+                {
+                  "id": "effects-51",
+                  "type": "text",
+                  "label": "nothing",
+                  "style": "muted",
+                  "when": "hasSheet && !applied.length"
+                },
+                {
+                  "id": "effects-54",
+                  "type": "list",
+                  "path": "applied",
+                  "layout": "inline",
+                  "children": [
+                    {
+                      "id": "effects-53",
+                      "type": "button",
+                      "label": "{label}  ✕",
+                      "style": "compact",
+                      "actions": [
+                        {
+                          "id": "effects-52",
+                          "trigger": "tap",
+                          "effect": "part",
+                          "fn": "takeOff",
+                          "args": "[path, at, name]"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "effects-58",
+          "type": "button",
+          "label": "Take all off",
+          "when": "anyApplied",
+          "actions": [
+            {
+              "id": "effects-57",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "clearAll"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loot-roll",
+      "name": "Loot",
+      "title": "Loot: {source}",
+      "vars": [
+        {
+          "name": "source",
+          "desc": "The loot table's note"
+        },
+        {
+          "name": "rows",
+          "desc": "One per active player: { i, name, line, drops: [{ i, j, kind, coins, qty, name, missing }] }"
+        },
+        {
+          "name": "input",
+          "desc": "What is typed (the rows' coins and quantities)"
+        },
+        {
+          "name": "reroll",
+          "desc": "Rolls one player's loot again: reroll(i)"
+        },
+        {
+          "name": "rerollAll",
+          "desc": "Rolls everyone's again"
+        },
+        {
+          "name": "remove",
+          "desc": "Takes a drop away: remove(i, j)"
+        },
+        {
+          "name": "distribute",
+          "desc": "Hands the loot out"
+        }
+      ],
+      "elements": [
+        {
+          "id": "loot-roll-14",
+          "type": "list",
+          "path": "rows",
+          "layout": "stack",
+          "empty": "No active players.",
+          "children": [
+            {
+              "id": "loot-roll-13",
+              "type": "group",
+              "style": "card",
+              "children": [
+                {
+                  "id": "loot-roll-4",
+                  "type": "row",
+                  "children": [
+                    {
+                      "id": "loot-roll-1",
+                      "type": "text",
+                      "label": "{name}",
+                      "style": "bold"
+                    },
+                    {
+                      "id": "loot-roll-3",
+                      "type": "button",
+                      "label": "Reroll",
+                      "style": "compact",
+                      "actions": [
+                        {
+                          "id": "loot-roll-2",
+                          "trigger": "tap",
+                          "effect": "part",
+                          "fn": "reroll",
+                          "args": "i"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "loot-roll-5",
+                  "type": "text",
+                  "label": "{line}",
+                  "style": "muted"
+                },
+                {
+                  "id": "loot-roll-12",
+                  "type": "list",
+                  "path": "drops",
+                  "layout": "stack",
+                  "empty": "Nothing.",
+                  "children": [
+                    {
+                      "id": "loot-roll-11",
+                      "type": "row",
+                      "children": [
+                        {
+                          "id": "loot-roll-6",
+                          "type": "input",
+                          "label": "Coins",
+                          "key": "rows.{i}.drops.{j}.coins",
+                          "inputKind": "text",
+                          "when": "kind == 'coins'"
+                        },
+                        {
+                          "id": "loot-roll-7",
+                          "type": "input",
+                          "label": "{name}",
+                          "key": "rows.{i}.drops.{j}.qty",
+                          "inputKind": "number",
+                          "min": "0",
+                          "when": "kind == 'item'"
+                        },
+                        {
+                          "id": "loot-roll-8",
+                          "type": "text",
+                          "label": "not in catalog",
+                          "style": "tag",
+                          "when": "missing"
+                        },
+                        {
+                          "id": "loot-roll-10",
+                          "type": "button",
+                          "label": "✕",
+                          "style": "compact",
+                          "actions": [
+                            {
+                              "id": "loot-roll-9",
+                              "trigger": "tap",
+                              "effect": "part",
+                              "fn": "remove",
+                              "args": "[i, j]"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "loot-roll-19",
+          "type": "row",
+          "children": [
+            {
+              "id": "loot-roll-16",
+              "type": "button",
+              "label": "Reroll all",
+              "actions": [
+                {
+                  "id": "loot-roll-15",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "rerollAll"
+                }
+              ]
+            },
+            {
+              "id": "loot-roll-18",
+              "type": "button",
+              "label": "Distribute",
+              "style": "cta",
+              "actions": [
+                {
+                  "id": "loot-roll-17",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "distribute",
+                  "closeMenu": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "items-import",
+      "name": "Import items",
+      "title": "Import items into {target}",
+      "vars": [
+        {
+          "name": "target",
+          "desc": "The note whose block gets the items"
+        },
+        {
+          "name": "notes",
+          "desc": "The notes holding items: { path, name }"
+        },
+        {
+          "name": "input",
+          "desc": "What is picked: from (a note's path)"
+        },
+        {
+          "name": "pick",
+          "desc": "Imports the items of the note picked"
+        }
+      ],
+      "elements": [
+        {
+          "id": "items-import-20",
+          "type": "input",
+          "label": "Items of the note",
+          "key": "from",
+          "inputKind": "choice",
+          "choices": "notes"
+        },
+        {
+          "id": "items-import-22",
+          "type": "button",
+          "label": "Import",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "items-import-21",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "pick",
+              "closeMenu": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shop-rarity",
+      "name": "Shop rarities",
+      "title": "Rarities: {shop}",
+      "vars": [
+        {
+          "name": "shop",
+          "desc": "The merchant's name"
+        },
+        {
+          "name": "rows",
+          "desc": "Each rarity: { name, ratio, lines, info, i }"
+        },
+        {
+          "name": "stocked",
+          "desc": "Whether the shop's stock is rolled already"
+        },
+        {
+          "name": "input",
+          "desc": "What is typed: pct (a percent per rarity)"
+        },
+        {
+          "name": "save",
+          "desc": "Saves; save(true) restocks too"
+        }
+      ],
+      "elements": [
+        {
+          "id": "shop-rarity-23",
+          "type": "text",
+          "label": "How much of each rarity the shop has when its stock is rolled: 100% = all that its note lists, 0% = none.",
+          "style": "muted"
+        },
+        {
+          "id": "shop-rarity-27",
+          "type": "list",
+          "path": "rows",
+          "layout": "stack",
+          "children": [
+            {
+              "id": "shop-rarity-26",
+              "type": "row",
+              "children": [
+                {
+                  "id": "shop-rarity-24",
+                  "type": "input",
+                  "label": "{name} (%)",
+                  "key": "pct.{i}",
+                  "inputKind": "number",
+                  "min": "0",
+                  "max": "100",
+                  "step": "5"
+                },
+                {
+                  "id": "shop-rarity-25",
+                  "type": "text",
+                  "label": "{info}",
+                  "style": "muted"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "shop-rarity-34",
+          "type": "row",
+          "children": [
+            {
+              "id": "shop-rarity-29",
+              "type": "button",
+              "label": "Save for the next restock",
+              "when": "stocked",
+              "actions": [
+                {
+                  "id": "shop-rarity-28",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "save",
+                  "args": "false",
+                  "closeMenu": true
+                }
+              ]
+            },
+            {
+              "id": "shop-rarity-31",
+              "type": "button",
+              "label": "Save and restock",
+              "style": "cta",
+              "when": "stocked",
+              "actions": [
+                {
+                  "id": "shop-rarity-30",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "save",
+                  "args": "true",
+                  "closeMenu": true
+                }
+              ]
+            },
+            {
+              "id": "shop-rarity-33",
+              "type": "button",
+              "label": "Save",
+              "style": "cta",
+              "when": "!stocked",
+              "actions": [
+                {
+                  "id": "shop-rarity-32",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "save",
+                  "args": "false",
+                  "closeMenu": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "state": {
@@ -5810,7 +6681,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Archives/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1798017967663
+      "lastSeen": 1798020277603
     }
   },
   "session": {

@@ -5,6 +5,7 @@
  */
 import type { ScriptDef } from "../scripts/api";
 import { configScript } from "./configScript";
+import { kitMenus, menuOfferId } from "./menus";
 
 import RULESET from "./lib/ruleset.ts?script";
 import EXPR from "./lib/expr.ts?script";
@@ -109,9 +110,9 @@ export const BLOCK_STARTERS: Starter[] = [];
 
 const toDef = (st: Starter): ScriptDef => ({ id: st.id, name: st.name, desc: st.desc, code: st.code, origin: st.id });
 
-/** Ids of every script of the kit. */
+/** Ids of every script of the kit, and of its menus (`menu:<id>`). */
 export function kitIds(): string[] {
-  return [...LIB_STARTERS, ...ACTION_STARTERS, ...BLOCK_STARTERS].map((s) => s.id);
+  return [...[...LIB_STARTERS, ...ACTION_STARTERS, ...BLOCK_STARTERS].map((s) => s.id), ...kitMenus().map((m) => menuOfferId(m.id))];
 }
 
 /** The kit as settings: every script, as on a new install. */

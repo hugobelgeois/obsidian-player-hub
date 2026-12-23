@@ -134,7 +134,7 @@ In the tree, **Shift+click** selects every element between the last click and th
 | **Image** | An image of the vault, by file name or link (`Dara.webp`, `[[Maps/Town.png]]`). | Image. |
 | **Icon** | SVG markup (e.g. an item's type icon). | SVG markup. |
 | **Button** | A button. Its actions say what a tap does. | Label, actions. |
-| **Input** | A number (with − and +), a text or a choice the player fills. What is filled is `input.<its variable>`, for the buttons' actions. | Variable (may hold `{expressions}`: `coins.{item}` gives one number per currency, `input.coins` = `{ gp: 3, sp: 0 }`), kind, smallest and largest value, starting value; a choice's entries (an expression giving a list), what each shows and what it gives. |
+| **Input** | A number (with − and +), a text or a choice the player fills. What is filled is `input.<its variable>`, for the buttons' actions. | Variable (may hold `{expressions}`: `coins.{item}` gives one number per currency, `input.coins` = `{ gp: 3, sp: 0 }`), kind, smallest and largest value, **Step** (how much − and + change it), starting value; a choice's entries (an expression giving a list), what each shows and what it gives. |
 | **Note text** | The tab's text, as in the vault, or one piece of it (a table, code block, math block, callout, footnote, horizontal rule). The whole text's buttons and checkboxes work on the player's own note. | Shows (the whole text, or a piece and which one: 1 for the first), hide statblocks. |
 | **Script** | Whatever its script draws. | Script, or a `.js` file of the vault. |
 | **Note page** | A page an action gives (a note drawn as Obsidian draws it, e.g. an item's note). Nothing when it gives none. | The action, and its arguments (one row each). |
@@ -245,7 +245,7 @@ Expression problems are listed under the part on the phone (*N problem(s) in …
 
 Any element can react to the player: open it in the layout editor and, under **Actions**, press **+**. Actions are folded to one line (*Tap → Part's select()*): click it to unfold it, the trash removes it. Each action has:
 
-- **When**: Tap, Double tap, Hold, Hover (mouse only), Swipe left, Swipe right, or Drag and drop. An element can have several actions, on different triggers or on the same one.
+- **When**: Tap, Double tap, Hold, Hover (mouse only), Swipe left, Swipe right, Drag and drop, or Changed (an Input whose value was changed: picked, typed, or − / +). An element can have several actions, on different triggers or on the same one.
 - **Does**:
   - *Show*, *Hide* or *Show / hide* an element or a part of the page (pick it in **Which**);
   - *Scroll to* an element or a part;
@@ -289,6 +289,19 @@ A menu opened from a menu takes its place (a **Back** button is an *Open a menu*
 The *Coins* menu (Bag tab) is the example: the variables `purse`, `from`, `currencies`, `others`, `bank`, `stashes`; three cards: *Amount*, a grid of the currencies with one Input each (`coins.{item}`); *Give*, a row with a choice of the player (style `wide`) and a **Give** button (action `pay`, `to` = `{ kind: "inventory", path: input.to }`); **Deposit in bank** (`to` = `bank.loc`); one **Put in …** button per open stash (`to` = `item.loc`), both in *Put away*, style `wide`.
 
 On the phone a menu is a window closed by ✕ or a tap outside it; in a note's code block, an Obsidian window.
+
+### Menus opened by scripts in Obsidian
+
+An action run in Obsidian (a DM view button, a button of a block drawn in a note) opens a menu with `hub.menu("loot-roll", { … })`: an Obsidian window, drawn like the phone's, its buttons' actions run as the DM. Its variables may be functions: a button's *Call the part's function* names one (`reroll`, Arguments `i`). The script keeps its state and calls `hub.menu` again with the same menu to show what changed: the window is drawn again in place. A variable `input` (an object) gives the menu's Inputs their values and gets what is typed in it, so what was typed stays when the window is drawn again; an Input's **Changed** action can call a function that draws it again (e.g. to show a box only for some choices).
+
+| Menu | Opened by |
+| --- | --- |
+| *Loot* (`loot-roll`) | **Roll for active players** of a loot block: a card per player (the roll, **Reroll**, each drop: coins typed, an item's quantity, ✕), **Reroll all**, **Distribute**. |
+| *Import items* (`items-import`) | **Import items…** of an inventory, bank, stash or merchant block: the note to import from. |
+| *Shop rarities* (`shop-rarity`) | **Rarities…** of a merchant block: a percent per rarity, **Save** (and **Save and restock** once the shop is stocked). |
+| *Players: effects* (`effects`, this vault's) | The heart button of the DM view: the players picked, the effects (**Apply**, ✎, ✕), the effect being written (its changes: a field, what changes, a value), what is on each picked player (✕ takes one off). |
+
+The first three come with the plugin (added once to existing settings); change their looks in Settings → Menus like any menu, keeping their variables' names.
 
 Every window of this vault's pages is a menu:
 
@@ -438,11 +451,11 @@ The kit's code blocks are drawn this way, by three global elements you can chang
 | --- | --- | --- | --- |
 | Inventory, bank and stash block | `inventory`, `bank`, `stash` | `container-view` | Purse, capacity bar, items by category tab with their type, value and capacity (struck when equipped and free), "Not in catalog". **Import items…** (`items-import`) and a **✕** on each line (`item-remove`). |
 | Merchant block | `merchant` | `merchant-view` | Open or closed, **Open shop** / **Close shop** (`shop-open`), **Restock** once rolled (`restock`), **Rarities…** (`shop-rarity`), stock and prices, buyback terms. **Import items…** and **✕** as above. |
-| Loot table block | `loot` | `loot-view` | Each entry's chance, quantity and threshold, **Roll for active players** (`loot-roll` opens the window to edit and distribute). |
+| Loot table block | `loot` | `loot-view` | Each entry's chance, quantity and threshold, **Roll for active players** (`loot-roll` opens the *Loot* menu to edit and distribute). |
 
 ### How much of each rarity a shop has
 
-A merchant can have fewer items of some rarities. Click **Rarities…** on its drawn block, or the sliders icon next to an open merchant in the DM view's Session tab, and set each rarity from **0** (none) to **1** (all that the note lists). It is saved in the merchant's block, where you can also write it:
+A merchant can have fewer items of some rarities. Click **Rarities…** on its drawn block, or the sliders icon next to an open merchant in the DM view's Session tab, and set each rarity from **0%** (none) to **100%** (all that the note lists) in the *Shop rarities* menu. It is saved in the merchant's block, where you can also write it:
 
 ```yaml
 rarity: { Uncommon: 0.5, Rare: 0.2, Legendary: 0 }
@@ -459,7 +472,7 @@ An item can be a statblock in **any note**; a note can hold several. A line of a
 
 In Obsidian, on the drawn block:
 
-- **Import items…** asks for a note, then adds a line for each of its named statblocks. Items the block already has are left alone, so you can import the same note again after adding to it. A character's own sheet is not imported.
+- **Import items…** asks for a note (the *Import items* menu), then adds a line for each of its named statblocks. Items the block already has are left alone, so you can import the same note again after adding to it. A character's own sheet is not imported.
 - **✕** removes a line (the whole line, whatever its quantity). The item's statblock stays in its note.
 
 On a merchant whose shop is open, both also change the stock being sold. These buttons are for the DM: they are not shown on phones.
@@ -502,7 +515,7 @@ In Text and Field elements and table cells, a link is shown by its alias (`[[Not
 - **Global elements**: elements shared by parts and tabs, and those drawing code blocks in notes (see [Global elements](#global-elements)).
 - **Scripts** (Developer mode): the game itself. The plugin knows no rules; everything game-specific (money, capacity, buying, selling, loot…) is JavaScript you can read and change here. They run inside Obsidian, not on the phone, and get `hub` (notes, players, the DM's switches as `hub.values`, the log…).
   - *Libraries*: shared code, loaded with `require("name")`. The kit's `config` holds the rules' values (currencies, capacity, slots…).
-  - *Actions*: what parts call (`ctx.get("inventory")`, `ctx.call("buy", …)`). They know which player asks and refuse what isn't allowed. An action can also put buttons at the top of the DM view's Session tab: `Object.assign(exports, { run, dmButton: { label: "Players", icon: "users" } })` (`icon`: an Obsidian icon name), or a list of them, each with its own `args`: `dmButton: [{ label: "Next turn", icon: "skip-forward", args: { op: "turn" } }, …]`. The DM view shows each button as its icon, its label when the mouse is over it. A button runs the action as the DM with its `args` (none by default); an action opening a window (`new Modal(hub.app)`) does its work there.
+  - *Actions*: what parts call (`ctx.get("inventory")`, `ctx.call("buy", …)`). They know which player asks and refuse what isn't allowed. An action can also put buttons at the top of the DM view's Session tab: `Object.assign(exports, { run, dmButton: { label: "Players", icon: "users" } })` (`icon`: an Obsidian icon name), or a list of them, each with its own `args`: `dmButton: [{ label: "Next turn", icon: "skip-forward", args: { op: "turn" } }, …]`. The DM view shows each button as its icon, its label when the mouse is over it. A button runs the action as the DM with its `args` (none by default); an action opening a window (`hub.menu(id, vars)`, see [Menus opened by scripts in Obsidian](#menus-opened-by-scripts-in-obsidian)) does its work there.
   - *Block views (old)*: shown only if your settings still have some. Scripts that drew code blocks in notes; global elements do this now (see [Code blocks in notes](#code-blocks-in-notes)). A global element drawing the same language wins. The kit's own block views were replaced by its block elements.
   - Examples from the kit can be added again or reset.
 - What the DM opens during a session (town, merchants, bank, stashes…) is set in the tabs' layouts: see [Shown only when the DM opens it](#shown-only-when-the-dm-opens-it).

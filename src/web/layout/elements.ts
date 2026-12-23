@@ -297,6 +297,7 @@ export const DRAWERS: Record<string, Drawer> = {
     }
     const min = num(e.min);
     const max = num(e.max);
+    const by = num(e.step) || 1;
     const clamp = (n: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, Number.isFinite(n) ? n : 0));
     if (getPath(store, key) === undefined) setPath(store, key, clamp(Number(value ?? min ?? 0)));
     const field = h("input", { type: "number", inputmode: "numeric", min, max, value: String(getPath(store, key)) }) as HTMLInputElement;
@@ -305,8 +306,12 @@ export const DRAWERS: Record<string, Drawer> = {
       field.value = String(getPath(store, key));
     };
     field.addEventListener("change", () => put(Number(field.value)));
-    const step = (by: number) => () => put(Number(getPath(store, key)) + by);
-    node.append(h("div", { class: "ph-stepper" }, h("button", { class: "ph-btn", type: "button", text: "−", onclick: step(-1) }), field, h("button", { class: "ph-btn", type: "button", text: "+", onclick: step(1) })));
+    // (the buttons tell the Input's "Changed" actions, as typing does)
+    const step = (by: number) => () => {
+      put(Number(getPath(store, key)) + by);
+      if (typeof Event === "function") (node as HTMLElement & { dispatchEvent?: (e: Event) => boolean }).dispatchEvent?.(new Event("change"));
+    };
+    node.append(h("div", { class: "ph-stepper" }, h("button", { class: "ph-btn", type: "button", text: "−", onclick: step(-by) }), field, h("button", { class: "ph-btn", type: "button", text: "+", onclick: step(by) })));
     return node;
   },
 };

@@ -13,7 +13,7 @@ import type { OldGlobalPart } from "../layout/globals";
 import type { OldPart } from "../migrate";
 
 /** Settings saved before `kitOffered`: they had every script of the kit but these. */
-export const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link");
+export const KIT_BEFORE_OFFERED = kitIds().filter((id) => id !== "link" && !id.startsWith("menu:"));
 
 type ModuleId = "currencies" | "capacity" | "stats" | "equipment" | "categories" | "trade" | "bank" | "loot";
 const ALL_MODULES: ModuleId[] = ["currencies", "capacity", "stats", "equipment", "categories", "trade", "bank", "loot"];

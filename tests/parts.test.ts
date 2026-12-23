@@ -4,7 +4,8 @@ import { kitHub } from "./kit";
 import { examplePart, KIT_GLOBAL_CSS, kitBlockElements } from "../src/kit/layouts";
 import { blockPart } from "../src/render/vaultBlock";
 import { loadSettings } from "../src/migrate";
-import { renderPart, resetActionState, type BaseCtx } from "../src/web/layout/render";
+import { menuPart, renderPart, resetActionState, type BaseCtx } from "../src/web/layout/render";
+import { kitMenus } from "../src/kit/menus";
 import { newElement, newPart, type LayoutPart, type MenuDef } from "../src/layout/model";
 import { fieldElement, fsFields, fsToElements, type FsLayout } from "../src/layout/fantasy";
 import { readStatblock, writeStatblock } from "../src/layout/statblock";
@@ -889,6 +890,50 @@ describe("menus opened and filled without code", () => {
     expect(got).toEqual([42]);
     expect(opened[1].closed).toBe(true);
     delete (globalThis as Record<string, unknown>).GOT;
+  });
+
+  it("the kit's menus draw what their actions give: Inputs fill the given input, buttons call the given functions", async () => {
+    resetActionState();
+    const [loot, imp, rarity] = kitMenus();
+    const calls: unknown[] = [];
+    const drawMenu = async (m: MenuDef, vars: Record<string, unknown>) => {
+      const body = new El("div");
+      const b = base();
+      await renderPart(menuPart(m), body as unknown as HTMLElement, b.ctx, (l) => l, { vars, api: {}, close: () => calls.push("closed") });
+      return { body, b };
+    };
+    // Loot: a row with coins and an item; the quantity typed lands in input, ✕ and Distribute call theirs.
+    const input = { rows: [{ i: 0, name: "Arek", line: "Roll 9", drops: [{ i: 0, j: 0, kind: "coins", coins: "3 gp" }, { i: 0, j: 1, kind: "item", qty: 2, name: "Rope", missing: true }] }] };
+    const { body, b } = await drawMenu(loot, { source: "Crypt", rows: input.rows, input, reroll: (i: number) => calls.push(["reroll", i]), rerollAll: () => calls.push("all"), remove: (i: number, j: number) => calls.push(["remove", i, j]), distribute: () => calls.push("give") });
+    expect(b.rec.toasts).toEqual([]);
+    expect(body.text()).toContain("not in catalog");
+    const num = body.find((x) => x.tag === "input" && x.attrs.type === "number")!;
+    expect(num.attrs.value).toBe("2");
+    num.attrs.value = "5";
+    (num as unknown as { value: string }).value = "5";
+    num.handlers.change();
+    expect(input.rows[0].drops[1].qty).toBe(5);
+    const buttons = body.all((x) => x.tag === "button" && !!x.attrs["data-ph-el"]);
+    const tapOn = async (label: string) => {
+      const btn = buttons.find((x) => x.text().includes(label))!;
+      (btn.handlers.click as unknown as (e: unknown) => void)({ stopPropagation() {}, preventDefault() {}, clientX: 0, clientY: 0, pointerType: "mouse" });
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    await tapOn("✕");
+    await tapOn("Distribute");
+    expect(calls).toEqual([["remove", 0, 0], "give", "closed"]);
+    // Import: the first note is picked at first.
+    const pick = { from: undefined as unknown };
+    const imported = await drawMenu(imp, { target: "Shop", notes: [{ path: "Items/A.md", name: "Items/A" }, { path: "Items/B.md", name: "Items/B" }], input: pick, pick: () => {} });
+    expect(pick.from).toBe("Items/A.md");
+    expect(imported.body.all((x) => x.tag === "option").map((x) => x.textContent)).toEqual(["Items/A", "Items/B"]);
+    // Rarities: one input per rarity, stepping by 5; "Save and restock" only for a stocked shop.
+    const pct = { pct: { 0: 50 } };
+    const r = await drawMenu(rarity, { shop: "Tom", rows: [{ name: "Rare", ratio: 0.5, lines: 2, info: "2 item(s)", i: 0 }], stocked: false, input: pct, save: () => {} });
+    expect(r.body.all((x) => x.tag === "input").length).toBe(1);
+    expect(r.body.text()).not.toContain("restock");
+    r.body.find((x) => x.tag === "button" && x.textContent === "+")!.handlers.click();
+    expect(pct.pct[0]).toBe(55);
   });
 
   it("a Note page shows what its action gives, with its arguments", async () => {

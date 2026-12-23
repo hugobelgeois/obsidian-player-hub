@@ -87,7 +87,7 @@ export class Scripts {
 
   constructor(
     private hub: Hub,
-    private hooks: { refresh: () => void },
+    private hooks: { refresh: () => void; menu?: (id: string, vars: Record<string, unknown>) => void },
   ) {
     this.api = this.makeApi();
   }
@@ -510,6 +510,10 @@ export class Scripts {
       log: (text) => hub.log(text),
       notice: (text) => void new Notice(text),
       refresh: () => self.hooks.refresh(),
+      menu: (id, vars) => {
+        if (!self.hooks.menu) throw new ScriptError("Menus can't open here.");
+        self.hooks.menu(id, vars ?? {});
+      },
       error: (message, status = 400) => new ScriptError(message, status),
     };
   }

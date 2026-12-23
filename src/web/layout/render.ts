@@ -142,8 +142,11 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
   const names = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
   // `tables`: the tab's markdown tables, rows keyed by header (a name of the data wins over it).
   const tables = parsed(base.markdown).tables();
-  // `input`: what Input elements fill (a menu's own; read by its buttons' actions).
-  const top: Scope = { tables, ...names, ...(menu?.vars ?? {}), data: menu ? menu.vars : data, here: menu ? menu.vars : data, input: {}, note: base.note, tab: base.tab, editable: base.editable, ...(base.block ? { block: base.block } : {}) };
+  // `input`: what Input elements fill (a menu's own; read by its buttons' actions). A menu given an `input`
+  // object starts from its values and fills it (a script keeps what was typed when it draws the menu again).
+  const given = menu?.vars.input;
+  const input = given && typeof given === "object" && !Array.isArray(given) ? given : {};
+  const top: Scope = { tables, ...names, ...(menu?.vars ?? {}), data: menu ? menu.vars : data, here: menu ? menu.vars : data, input, note: base.note, tab: base.tab, editable: base.editable, ...(base.block ? { block: base.block } : {}) };
 
   if (part.css?.trim()) ui.style(part.css);
   /** Where the part's elements are drawn (see Drawn.inst): in the part, inside no global element yet. */

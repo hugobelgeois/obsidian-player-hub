@@ -27,14 +27,16 @@ export function kitHub(files: Record<string, string>, o: KitOptions = {}) {
   settings.scripts.libs.find((d) => d.id === "config")!.code = configScript(o.config);
   o.settings?.(settings);
   const hub = new Hub(app as never, settings, async () => {});
-  const scripts = new Scripts(hub, { refresh: () => {} });
+  /** The menus actions opened (hub.menu), latest last. */
+  const menus: { id: string; vars: Record<string, unknown> }[] = [];
+  const scripts = new Scripts(hub, { refresh: () => {}, menu: (id, vars) => void menus.push({ id, vars }) });
   /** Runs an action for a player (null: the DM) and returns its result. */
   const run = async (name: string, args: unknown, player: string | null) => (await scripts.call(name, args, player)).result;
   /** A library of the kit. */
   const lib = <T = Record<string, (...a: never[]) => unknown>>(name: string) => scripts.require(name) as T;
   /** The YAML of a note's first block of this language. */
   const block = (path: string, lang: string) => parse(findBlocks(app.vault.files.get(path)!, lang)[0].body);
-  return { app, hub, settings, scripts, run, lib, block };
+  return { app, hub, settings, scripts, run, lib, block, menus };
 }
 
 /** Links one device to each of these characters (they become the active players); other devices are forgotten. */

@@ -7,7 +7,8 @@
 import { MarkdownRenderChild, Modal, Notice, Setting, TFile, type App, type MarkdownPostProcessorContext } from "obsidian";
 import { BLOCKS_ACTION, LANGS_ACTION, elementLangs, type LayoutElement, type LayoutPart } from "../layout/model";
 import { globalElementName } from "../layout/globals";
-import { callShowing, renderPart, type BaseCtx } from "../web/layout/render";
+import { callShowing, menuPart, renderPart, type BaseCtx } from "../web/layout/render";
+import { fill, type Scope } from "../layout/expr";
 import { scopeCss } from "../ui/scopeCss";
 import type { Hub } from "../hub";
 import type { Scripts } from "../scripts/runtime";
@@ -246,31 +247,126 @@ export class PartBlock extends DrawnBlock {
   }
 }
 
+type MenuOptions = { title: string; draw(body: HTMLElement, close: () => void): Promise<() => void> };
+
 /** `ctx.ui.menu` in a note: a window drawing the menu's elements (styled as blocks in notes are). */
 class MenuModal extends Modal {
   private stop: (() => void) | null = null;
-  private closed = false;
+  closed = false;
+  /** The latest drawing asked (an older one finishing later is thrown away). */
+  private turn = 0;
 
   constructor(
     app: App,
-    private o: { title: string; draw(body: HTMLElement, close: () => void): Promise<() => void> },
+    private o: MenuOptions,
   ) {
     super(app);
   }
 
   onOpen() {
+    this.paint();
+  }
+
+  /** Draws the window again with these options (drawn off-screen, then swapped in; the scroll is kept). */
+  replace(o: MenuOptions) {
+    this.o = o;
+    this.paint();
+  }
+
+  private paint() {
+    const turn = ++this.turn;
     this.titleEl.setText(this.o.title);
-    const body = this.contentEl.createDiv({ cls: `${SCOPE.slice(1)} player-hub-vault-block` });
+    const body = createDiv({ cls: `${SCOPE.slice(1)} player-hub-vault-block` });
+    const show = () => {
+      const scroll = this.modalEl.scrollTop;
+      this.contentEl.replaceChildren(body);
+      this.modalEl.scrollTop = scroll;
+    };
     this.o
       .draw(body, () => this.close())
-      .then((f) => (this.closed ? f() : (this.stop = f)))
-      .catch((e: Error) => body.createDiv({ cls: "ph-part-errors", text: e.message }));
+      .then((f) => {
+        if (this.closed || turn !== this.turn) return f();
+        this.stop?.();
+        this.stop = f;
+        show();
+      })
+      .catch((e: Error) => {
+        if (turn !== this.turn) return;
+        body.createDiv({ cls: "ph-part-errors", text: e.message });
+        show();
+      });
   }
 
   onClose() {
     this.closed = true;
     this.stop?.();
     this.contentEl.empty();
+  }
+}
+
+/**
+ * Menus opened by actions run in Obsidian (`hub.menu(id, vars)`: a DM button, a button of a block in a note):
+ * one window at a time, drawn with the phone's renderer, its actions run as the DM. Opening the menu already
+ * shown draws it again with the new variables (a script shows what changed); another menu takes its place.
+ */
+export class HubMenus {
+  private shown: { id: string; modal: MenuModal } | null = null;
+
+  constructor(
+    private app: App,
+    private hub: Hub,
+    /** (made after this: the runtime opens menus through it) */
+    private scripts: () => Scripts,
+  ) {}
+
+  show(id: string, vars: Scope = {}) {
+    const menus = this.hub.settings.menus;
+    const m = menus.find((x) => x.id === id) ?? menus.find((x) => x.name === id);
+    if (!m) throw new Error(`The menu "${id}" doesn't exist (Settings → Menus).`);
+    ensureStyle(this.hub.settings.globalCss);
+    const given: Scope = {};
+    for (const v of m.vars ?? []) given[v.name] = undefined;
+    Object.assign(given, vars);
+    const o: MenuOptions = {
+      title: fill(m.title ?? m.name, given, () => {}) || m.name,
+      draw: (body, close) => this.draw(menuPart(m), body, given, close),
+    };
+    if (this.shown?.id === m.id && !this.shown.modal.closed) return this.shown.modal.replace(o);
+    if (this.shown && !this.shown.modal.closed) this.shown.modal.close();
+    const modal = new MenuModal(this.app, o);
+    this.shown = { id: m.id, modal };
+    modal.open();
+  }
+
+  private draw(part: LayoutPart, body: HTMLElement, vars: Scope, close: () => void): Promise<() => void> {
+    const app = this.app;
+    const style = body.createEl("style");
+    const root = body.createDiv();
+    const store = new Map<string, unknown>();
+    const get = async (name: string, args?: unknown) => (await this.scripts().call(name, args ?? {}, null)).result;
+    const ctx: BaseCtx = {
+      ...obsidianBase({
+        text: (el: HTMLElement, html?: string) => {
+          if (html !== undefined) el.innerHTML = html;
+        },
+        sheet: (o: unknown) => new SheetModal(app, o as SheetOptions).open(),
+        menu: (o) => new MenuModal(app, o).open(),
+        style,
+        scope: SCOPE,
+      }),
+      markdown: "",
+      note: "",
+      tab: "",
+      editable: true,
+      store: { get: (k: string) => store.get(k) ?? null, set: (k: string, v: unknown) => void store.set(k, v) },
+      get,
+      call: (name: string, args?: unknown) => callShowing(() => get(name, args), (text) => new Notice(text)),
+      redraw: () => {},
+      setMarkdown: () => {},
+      save: async () => {},
+      menus: this.hub.settings.menus,
+    };
+    return renderPart(part, root, ctx, vaultFileUrl(app, ""), { vars, api: {}, close });
   }
 }
 

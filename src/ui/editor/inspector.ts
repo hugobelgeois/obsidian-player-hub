@@ -439,6 +439,7 @@ function drawInputSettings(ed: LayoutEditor, el: HTMLElement, e: LayoutElement) 
   if ((e.inputKind ?? "number") === "number") {
     textField(ed, el, "Smallest", "A number, or a field (e.g. 0).", () => e.min, (v) => (e.min = v.trim() || undefined), "0");
     textField(ed, el, "Largest", "A number, or a field (e.g. item.qty). Empty: no limit.", () => e.max, (v) => (e.max = v.trim() || undefined));
+    textField(ed, el, "Step", "How much − and + change it (e.g. 5). Empty: 1.", () => e.step, (v) => (e.step = v.trim() || undefined), "1");
   }
   if (e.inputKind === "choice") {
     const fromTable = e.source?.from === "table";

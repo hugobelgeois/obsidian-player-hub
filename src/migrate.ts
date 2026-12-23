@@ -4,6 +4,7 @@
  * parts of earlier versions, its drags and places) is in src/kit/migrate.ts.
  */
 import { kitIds, kitScripts, updateKitScripts } from "./kit";
+import { kitMenus, menuOfferId } from "./kit/menus";
 import {
   addBlockParts, KIT_BEFORE_OFFERED, oldConfig, oldSession, OLD_BLOCK_VIEWS, upgradeCode, upgradeDrags, upgradeKitCss, upgradeKitPart, upgradeOldStarter, upgradePlaces, withKitCss, type KitLegacy,
 } from "./kit/migrate";
@@ -211,6 +212,9 @@ export function loadSettings(saved: unknown): HubSettings {
   // And places holding a global element (global ones inside global ones too).
   out.globalElements = (s.globalElements ?? []).filter((e) => e && e.global);
   out.menus = (s.menus ?? []).filter((m) => m && m.id).map((m) => ({ ...m, elements: Array.isArray(m.elements) ? m.elements : [] }));
+  // Menus the kit gained since are added, once (like its scripts, below).
+  const menusOffered = new Set(s.kitOffered ?? KIT_BEFORE_OFFERED);
+  for (const m of kitMenus()) if (!menusOffered.has(menuOfferId(m.id)) && !out.menus.some((x) => x.id === m.id)) out.menus.push(m);
   linkGlobalElements([out.globalElements, ...out.menus.map((m) => m.elements), ...elementLists([...tabLayouts, { parts: globalParts }])], out.globalElements);
   upgradeLayouts(out, s.layoutsVersion ?? 0, globalParts);
   // (Settings saved by a newer version that still had global parts: none are left.)

@@ -1,6 +1,7 @@
 import type { ScriptDef } from "./scripts/api";
 import { kitHashes, kitIds, kitScripts } from "./kit";
 import { KIT_GLOBAL_CSS, kitBlockElements, kitPlayerTabs } from "./kit/layouts";
+import { kitMenus } from "./kit/menus";
 import { newId, type LayoutElement, type MenuDef, type TabLayout } from "./layout/model";
 
 export interface Device {
@@ -156,7 +157,7 @@ export function defaultSettings(): HubSettings {
     kitCode: kitHashes(),
     layoutsVersion: LAYOUTS_VERSION,
     globalElements: kitBlockElements(),
-    menus: [],
+    menus: kitMenus(),
     state: {},
     vaultAccess: {},
     devices: {},

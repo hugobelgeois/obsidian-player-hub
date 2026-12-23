@@ -1,26 +1,15 @@
 /**
  * Action "loot-roll": the DM rolls a loot table for every active player (the loot block's button);
- * a window shows the results, which the DM can edit or roll again before "Distribute" hands them
- * out (the "grant" action). Args: { note: path, source: the block's YAML }.
+ * the "loot-roll" menu shows the results, which the DM can edit or roll again before "Distribute"
+ * hands them out (the "grant" action). Args: { note: path, source: the block's YAML }.
  */
-import { Modal, parseYaml } from "obsidian";
+import { parseYaml } from "obsidian";
 import type { CharacterRef } from "../../scripts/api";
 import { catalog, loadLinks, rules, stats } from "../lib/game";
-import { parseLootTable, rollLoot, type LootResult, type LootTable } from "../lib/loot";
+import { parseLootTable, rollLoot, type LootResult } from "../lib/loot";
 import { entryKey, entryName } from "../lib/items";
 import { formatAmount, parseAmount } from "../lib/money";
 import { dmCall } from "../lib/ui";
-
-export async function run(args: { note?: string; source?: string; block?: { note: string; source: string } }, player: string | null) {
-  if (player !== null) throw hub.error("Only the DM rolls loot.", 403);
-  const note = args.note ?? args.block?.note;
-  const source = args.source ?? args.block?.source;
-  if (!note || source === undefined) throw hub.error("Which loot table?");
-  if (!hub.active().length) throw hub.error("No active players. Link a phone to a character in the DM view.");
-  const t = parseLootTable(parseYaml(source) ?? {}, rules());
-  new LootModal(t, note).open();
-  return null;
-}
 
 interface Row {
   character: CharacterRef;
@@ -28,87 +17,96 @@ interface Row {
   result: LootResult;
 }
 
-/** Rolls a loot table for every active character; the DM can edit before distributing. */
-class LootModal extends Modal {
-  private rows: Row[] = [];
+/** A drop as the menu shows it: coins as a text ("2 gp 5 sp"), an item as its quantity; `i`, `j`: its row and place. */
+interface ShownDrop {
+  i: number;
+  j: number;
+  kind: "coins" | "item" | "other";
+  coins?: string;
+  qty?: number;
+  name?: string;
+  missing?: boolean;
+}
 
-  constructor(private t: LootTable, private sourcePath: string) {
-    super(hub.app);
+export async function run(args: { note?: string; source?: string; block?: { note: string; source: string } }, player: string | null) {
+  if (player !== null) throw hub.error("Only the DM rolls loot.", 403);
+  const note = args.note ?? args.block?.note;
+  const source = args.source ?? args.block?.source;
+  if (!note || source === undefined) throw hub.error("Which loot table?");
+  const chars = hub.active();
+  if (!chars.length) throw hub.error("No active players. Link a phone to a character in the DM view.");
+  const r = rules();
+  const t = parseLootTable(parseYaml(source) ?? {}, r);
+  const roll = (s: Record<string, number>) => rollLoot(t, r, s, Math.random);
+  const rows: Row[] = [];
+  for (const c of chars) {
+    const s = await stats(c.path);
+    rows.push({ character: c, stats: s, result: roll(s) });
   }
 
-  async onOpen() {
-    this.titleEl.setText(`Loot: ${hub.name(this.sourcePath)}`);
-    const chars = hub.active();
-    if (!chars.length) {
-      this.contentEl.setText("No active players. Link a phone to a character in the DM view.");
-      return;
-    }
-    for (const c of chars) {
-      const s = await stats(c.path);
-      this.rows.push({ character: c, stats: s, result: rollLoot(this.t, rules(), s, Math.random) });
-    }
-    await this.draw();
-  }
-
-  private async draw() {
-    const el = this.contentEl;
-    const r = rules();
+  // The menu's Input elements write into `input.rows[i].drops[j]` (coins, qty).
+  const input: { rows: { i: number; name: string; line: string; drops: ShownDrop[] }[] } = { rows: [] };
+  /** What was typed goes back into the results (an amount that can't be read stays as it was). */
+  const sync = () =>
+    input.rows.forEach((shown, i) =>
+      shown.drops.forEach((d, j) => {
+        const drop = rows[i]?.result.drops[j];
+        if (!drop) return;
+        if (drop.coins !== undefined && d.coins !== undefined) {
+          try {
+            drop.coins = Math.max(0, Math.round(parseAmount(r, String(d.coins))));
+          } catch {
+            /* kept */
+          }
+        } else if (drop.item && d.qty !== undefined) drop.item.qty = Math.max(0, Math.round(Number(d.qty) || 0));
+      }),
+    );
+  const show = async () => {
     const cat = await catalog();
-    await loadLinks(this.rows.flatMap((x) => x.result.drops.flatMap((d) => d.item ?? [])));
-    el.empty();
-    el.addClass("player-hub-loot");
-    for (const row of this.rows) {
-      const res = row.result;
-      const card = el.createDiv({ cls: "player-hub-block" });
-      const head = card.createDiv({ cls: "player-hub-head" });
-      head.createSpan({ cls: "player-hub-title", text: row.character.name });
-      const statText = res.stat ? (res.statValue !== undefined ? `${res.stat} ${res.statValue} (${res.modifier >= 0 ? "+" : ""}${res.modifier})` : `${res.stat}: not found`) : "no stat";
-      head.createSpan({ cls: "player-hub-muted", text: `Roll ${res.roll} + ${res.modifier} = ${res.total} · ${statText} · ${res.draws} draw(s)` });
-      head.createEl("button", { text: "Reroll" }).onclick = () => {
-        row.result = rollLoot(this.t, r, row.stats, Math.random);
-        void this.draw();
-      };
-      if (!res.drops.length) card.createDiv({ cls: "player-hub-muted", text: "Nothing." });
-      res.drops.forEach((d, i) => {
-        const line = card.createDiv({ cls: "player-hub-loot-row" });
-        if (d.coins !== undefined) {
-          line.createSpan({ text: "Coins: " });
-          const input = line.createEl("input", { type: "text", value: formatAmount(r, d.coins) });
-          input.onchange = () => {
-            try {
-              d.coins = Math.max(0, Math.round(parseAmount(r, input.value)));
-              input.removeClass("is-invalid");
-            } catch {
-              input.addClass("is-invalid");
-            }
-          };
-        } else if (d.item) {
-          const item = d.item;
-          const input = line.createEl("input", { type: "number", value: String(item.qty) });
-          input.min = "0";
-          input.onchange = () => (item.qty = Math.max(0, Number(input.value) || 0));
-          const known = cat.lookup(entryKey(item));
-          line.createSpan({ text: ` × ${entryName(item, known)}` });
-          if (!known) line.createSpan({ cls: "player-hub-tag is-unknown", text: "not in catalog" });
-        }
-        line.createEl("button", { text: "✕", attr: { "aria-label": "Remove" } }).onclick = () => {
-          res.drops.splice(i, 1);
-          void this.draw();
-        };
-      });
-    }
-    const btns = el.createDiv({ cls: "player-hub-buttons" });
-    btns.createEl("button", { text: "Reroll all" }).onclick = () => {
-      for (const row of this.rows) row.result = rollLoot(this.t, r, row.stats, Math.random);
-      void this.draw();
-    };
-    const go = btns.createEl("button", { cls: "mod-cta", text: "Distribute" });
-    go.onclick = async () => {
-      go.disabled = true;
-      const source = hub.name(this.sourcePath);
-      for (const row of this.rows) if (row.result.drops.length) await dmCall("grant", { path: row.character.path, drops: row.result.drops, source });
-      hub.notice("Loot distributed.");
-      this.close();
-    };
-  }
+    await loadLinks(rows.flatMap((x) => x.result.drops.flatMap((d) => d.item ?? [])));
+    input.rows = rows.map((row, i) => ({
+      i,
+      name: row.character.name,
+      line: lineOf(row.result),
+      drops: row.result.drops.map((d, j): ShownDrop => {
+        if (d.coins !== undefined) return { i, j, kind: "coins", coins: formatAmount(r, d.coins) };
+        if (!d.item) return { i, j, kind: "other" };
+        const known = cat.lookup(entryKey(d.item));
+        return { i, j, kind: "item", qty: d.item.qty, name: entryName(d.item, known), missing: !known };
+      }),
+    }));
+    hub.menu("loot-roll", {
+      source: hub.name(note),
+      rows: input.rows,
+      input,
+      reroll: (i: number) => {
+        sync();
+        if (rows[i]) rows[i].result = roll(rows[i].stats);
+        return show();
+      },
+      rerollAll: () => {
+        for (const row of rows) row.result = roll(row.stats);
+        return show();
+      },
+      remove: (i: number, j: number) => {
+        sync();
+        rows[i]?.result.drops.splice(j, 1);
+        return show();
+      },
+      distribute: async () => {
+        sync();
+        const from = hub.name(note);
+        for (const row of rows) if (row.result.drops.length) await dmCall("grant", { path: row.character.path, drops: row.result.drops, source: from });
+        hub.notice("Loot distributed.");
+      },
+    });
+  };
+  await show();
+  return null;
+}
+
+/** "Roll 14 + 2 = 16 · Chance 12 (+2) · 2 draw(s)". */
+function lineOf(res: LootResult): string {
+  const stat = res.stat ? (res.statValue !== undefined ? `${res.stat} ${res.statValue} (${res.modifier >= 0 ? "+" : ""}${res.modifier})` : `${res.stat}: not found`) : "no stat";
+  return `Roll ${res.roll} + ${res.modifier} = ${res.total} · ${stat} · ${res.draws} draw(s)`;
 }

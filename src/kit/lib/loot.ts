@@ -1,6 +1,6 @@
 import { evaluate, type Rng } from "./expr";
 import { parseAmount } from "./money";
-import { statModifier, type Ruleset } from "./ruleset";
+import { statModifier, statTotal, type Ruleset, type StatValue } from "./ruleset";
 import type { StackEntry } from "./items";
 
 export interface LootEntry {
@@ -101,12 +101,13 @@ function pick(entries: LootEntry[], rng: Rng): LootEntry | undefined {
 export function rollLoot(
   table: LootTable,
   rules: Ruleset,
-  stats: Record<string, number>,
+  stats: Record<string, StatValue>,
   rng: Rng,
 ): LootResult {
   const statKey = table.stat ? Object.keys(stats).find((k) => k.toLowerCase() === table.stat!.toLowerCase()) : undefined;
-  const statValue = statKey !== undefined ? stats[statKey] : undefined;
-  const modifier = statValue !== undefined ? statModifier(rules, statValue) : 0;
+  const stat = statKey !== undefined ? stats[statKey] : undefined;
+  const statValue = stat !== undefined ? statTotal(stat) : undefined;
+  const modifier = stat !== undefined ? statModifier(rules, stat) : 0;
   const roll = evaluate(rules.loot.die, { rng });
   const total = roll + modifier;
   let draws = Math.max(0, Math.round(evaluate(table.draws, { rng })));

@@ -20,6 +20,8 @@ export interface PartRun {
   linked(text: string): (HTMLElement | string)[];
   /** Writes a statblock field (the element's path) into the note; null when it can't. */
   setter(e: LayoutElement): ((v: unknown) => Promise<void>) | null;
+  /** Texts reading `input`: drawn again whenever an Input of this drawing changes (true: it changed a value too). */
+  live: Set<() => void | boolean>;
   draw(e: LayoutElement, parent: HTMLElement, scope: Scope, at: Place, noTitle?: boolean): Promise<void>;
   drawList(e: LayoutElement, node: HTMLElement, scope: Scope, value: unknown, inst: string[], sub: (i: number) => Place): Promise<void>;
 }
@@ -116,7 +118,11 @@ export const DRAWERS: Record<string, Drawer> = {
     const { h } = r.base;
     const text = fill(e.label, scope, r.onError);
     const props = { class: r.classes(e, scope, "ph-text"), style: formatCss(e.format) || undefined };
-    return text.includes("[[") ? h("div", props, ...r.linked(text)) : h("div", { ...props, text });
+    if (text.includes("[[")) return h("div", props, ...r.linked(text));
+    const node = h("div", { ...props, text });
+    // (what an Input holds, as it changes: "P3: 6 energy")
+    if (/\binput\b/.test(e.label ?? "")) r.live.add(() => void (node.textContent = fill(e.label, scope, r.onError)));
+    return node;
   },
 
   field(r, { e, scope, from, value }) {
@@ -267,7 +273,11 @@ export const DRAWERS: Record<string, Drawer> = {
     const key = fill(e.key, scope, r.onError).trim() || e.id;
     const kind = e.inputKind ?? "number";
     const label = fill(e.label, scope, r.onError);
-    const node = h("label", { class: r.classes(e, scope, "ph-field ph-input") }, label || null);
+    const title = label ? h("span", { class: "ph-input-label", text: label }) : null;
+    const node = h("label", { class: r.classes(e, scope, "ph-field ph-input") }, title);
+    const changed = () => refreshLive(r.live);
+    // (a label reading input follows it: "Zone · 6 m")
+    if (title && /\binput\b/.test(e.label ?? "")) r.live.add(() => void (title.textContent = fill(e.label, scope, r.onError)));
     const num = (x: string | undefined) => {
       const n = x?.trim() ? Number(evaluate(x, scope, r.onError)) : NaN;
       return Number.isFinite(n) ? n : undefined;
@@ -285,25 +295,73 @@ export const DRAWERS: Record<string, Drawer> = {
       const cur = getPath(store, key);
       let i = values.findIndex((v) => same(v, cur));
       if (i < 0 && values.length) setPath(store, key, values[(i = 0)]);
-      const select = h("select", { onchange: (ev: Event) => setPath(store, key, values[Number((ev.target as HTMLSelectElement).value)]) });
+      const select = h("select", { onchange: (ev: Event) => (setPath(store, key, values[Number((ev.target as HTMLSelectElement).value)]), changed()) });
       entries.forEach((x, j) => select.append(h("option", { value: String(j), text: labelOf(x), selected: j === i })));
       node.append(select);
       return node;
     }
     if (kind === "text") {
       if (getPath(store, key) === undefined) setPath(store, key, empty(value) ? "" : show(value));
-      node.append(h("input", { type: "text", value: show(getPath(store, key)), oninput: (ev: Event) => setPath(store, key, (ev.target as HTMLInputElement).value) }));
+      node.append(h("input", { type: "text", value: show(getPath(store, key)), oninput: (ev: Event) => (setPath(store, key, (ev.target as HTMLInputElement).value), changed()) }));
       return node;
     }
-    const min = num(e.min);
-    const max = num(e.max);
+    let min = num(e.min);
+    let max = num(e.max);
     const by = num(e.step) || 1;
     const clamp = (n: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, Number.isFinite(n) ? n : 0));
     if (getPath(store, key) === undefined) setPath(store, key, clamp(Number(value ?? min ?? 0)));
+    /** Bounds reading other Inputs ("magic.max - input.zone") follow them; the value is kept inside (true: it moved). */
+    const follow = (show: () => void) => {
+      if (!/\binput\b/.test(`${e.min ?? ""} ${e.max ?? ""}`)) return;
+      r.live.add(() => {
+        min = num(e.min);
+        max = num(e.max);
+        const was = getPath(store, key);
+        setPath(store, key, clamp(Number(was)));
+        show();
+        return getPath(store, key) !== was;
+      });
+    };
+    if (kind === "slider") {
+      // A range from Smallest to Largest, "value / largest" beside it.
+      const top = () => max ?? 10;
+      const said = () => `${getPath(store, key)} / ${top()}`;
+      const shown = h("span", { class: "ph-slider-value", text: said() });
+      const slide = h("input", { type: "range", min: min ?? 0, max: top(), step: by, value: String(getPath(store, key)), disabled: e.shownOnly || undefined }) as HTMLInputElement;
+      if (!e.shownOnly)
+        follow(() => {
+          slide.setAttribute("min", String(min ?? 0));
+          slide.setAttribute("max", String(top()));
+          slide.value = String(getPath(store, key));
+          shown.textContent = said();
+        });
+      if (e.shownOnly)
+        // Its starting value, worked out again whenever an Input changes (not clamped: "-4 / 44" says it is beyond).
+        r.live.add(() => {
+          const v = Number(e.path?.trim() ? evaluate(e.path, scope, r.onError) : 0);
+          setPath(store, key, Number.isFinite(v) ? v : 0);
+          slide.value = String(getPath(store, key));
+          shown.textContent = said();
+        });
+      else
+        slide.addEventListener("input", () => {
+          setPath(store, key, clamp(Number(slide.value)));
+          shown.textContent = said();
+          changed();
+        });
+      node.append(h("div", { class: "ph-slider" + (e.shownOnly ? " ph-slider-shown" : "") }, slide, shown));
+      return node;
+    }
     const field = h("input", { type: "number", inputmode: "numeric", min, max, value: String(getPath(store, key)) }) as HTMLInputElement;
+    follow(() => {
+      if (min !== undefined) field.setAttribute("min", String(min));
+      if (max !== undefined) field.setAttribute("max", String(max));
+      field.value = String(getPath(store, key));
+    });
     const put = (n: number) => {
       setPath(store, key, clamp(n));
       field.value = String(getPath(store, key));
+      changed();
     };
     field.addEventListener("change", () => put(Number(field.value)));
     // (the buttons tell the Input's "Changed" actions, as typing does)
@@ -315,6 +373,17 @@ export const DRAWERS: Record<string, Drawer> = {
     return node;
   },
 };
+
+/** Runs what follows the Inputs; again while one of them moved a value (a bound following another Input), 3 times at most. */
+export function refreshLive(live: Set<() => void | boolean>): void {
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    live.forEach((f) => {
+      if (f() === true) moved = true;
+    });
+    if (!moved) return;
+  }
+}
 
 /** The first of these fields an object has. */
 function pick(x: unknown, keys: string[]): unknown {

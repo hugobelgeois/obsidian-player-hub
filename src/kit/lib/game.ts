@@ -4,8 +4,9 @@
  */
 import { parseYaml } from "obsidian";
 import { findAnySection, findBlocks, upsertBlock } from "../../vault/markdown";
+import { parseLooseYaml } from "../../vault/yaml";
 import { CATEGORY_TABS, EQUIPMENT, HEADINGS, OBJECT_FOLDER, RULES } from "./config";
-import { parseRuleset, type Ruleset } from "./ruleset";
+import { parseRuleset, readStat, statTotal, type Ruleset, type StatValue } from "./ruleset";
 import { blockItems, Catalog, inFolder, type LinkedItem } from "./catalog";
 import { parseContainerBlock, serializeContainerBlock, type BlockKind, type ContainerBlock } from "./blocks";
 import { characterCapacity, entryKey, linkedItem, linkName, normalizeKey, type ItemInfo, type StackEntry } from "./items";
@@ -228,35 +229,59 @@ export function purseValue(c: ContainerBlock): number {
 
 // ---------- characters ----------
 
-/** Stats of a character, keyed by the rules' stat names. */
-export async function stats(path: string): Promise<Record<string, number>> {
+/** Stats of a character, keyed by the rules' stat names ("16+2" on the sheet: { value: 18, base: 16 }). */
+export async function stats(path: string): Promise<Record<string, StatValue>> {
   const r = rules().stats;
-  const out: Record<string, number> = {};
-  let src: unknown;
-  if (r.source === "frontmatter") {
-    const fm = hub.frontmatter(path);
-    src = r.field ? fm[r.field] : fm;
-  } else {
-    const block = findBlocks(await hub.read(path), r.block)[0];
-    if (!block) return out;
-    try {
-      const data = parseYaml(block.body) as Record<string, unknown>;
-      src = r.field ? data?.[r.field] : data;
-    } catch {
-      return out;
+  const out: Record<string, StatValue> = {};
+  const { values, data } = await rawStats(path);
+  // With a bonus field, what the stat's field says is all base ("20+5": 25); the bonus comes from that field.
+  const extra = r.bonusField ? perStat(data?.[r.bonusField]) : null;
+  for (const [k, v] of Object.entries(values)) {
+    const s = readStat(v);
+    if (isNaN(statTotal(s))) continue;
+    if (!extra) out[k] = s;
+    else {
+      const base = statTotal(s);
+      const bonus = Number(extra[k]) || 0;
+      out[k] = bonus ? { value: base + bonus, base } : base;
     }
   }
-  if (Array.isArray(src)) r.names.forEach((n, i) => (out[n] = Number(src[i])));
-  else if (src && typeof src === "object") {
-    const o = src as Record<string, unknown>;
+  return out;
+}
+
+/** One value per stat name, from a list (in the order of names), an object, or "0, 2, 0". */
+function perStat(src: unknown): Record<string, unknown> {
+  const r = rules().stats;
+  const out: Record<string, unknown> = {};
+  const list = typeof src === "string" ? src.split(",").map((x) => x.trim()) : src;
+  if (Array.isArray(list)) r.names.forEach((n, i) => (out[n] = list[i]));
+  else if (list && typeof list === "object") {
+    const o = list as Record<string, unknown>;
     const names = r.names.length ? r.names : Object.keys(o);
     for (const n of names) {
       const k = Object.keys(o).find((x) => x.toLowerCase() === n.toLowerCase());
-      if (k !== undefined) out[n] = Number(o[k]);
+      if (k !== undefined) out[n] = o[k];
     }
   }
-  for (const k of Object.keys(out)) if (isNaN(out[k])) delete out[k];
   return out;
+}
+
+async function rawStats(path: string): Promise<{ values: Record<string, unknown>; data: Record<string, unknown> | null }> {
+  const r = rules().stats;
+  let data: Record<string, unknown> | null = null;
+  if (r.source === "frontmatter") data = hub.frontmatter(path);
+  else {
+    const block = findBlocks(await hub.read(path), r.block)[0];
+    if (!block) return { values: {}, data };
+    try {
+      data = parseLooseYaml(block.body) as Record<string, unknown>;
+    } catch {
+      return { values: {}, data };
+    }
+  }
+  const src = r.field ? data?.[r.field] : data;
+  if (Array.isArray(src)) return { values: perStat(src), data };
+  return { values: src && typeof src === "object" ? perStat(src) : {}, data };
 }
 
 /** Is this note a character (a note of the player page)? */

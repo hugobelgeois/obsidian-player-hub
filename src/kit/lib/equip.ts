@@ -10,7 +10,7 @@ import { entryKey, entryName, normalizeKey, type StackEntry } from "./items";
 import { typeFor, type EquipType } from "./equipment";
 import { evaluateFormula, FormulaError, toText, type FormulaEnv, type FormulaItem } from "./formula";
 import { setTopLevelKeys } from "./sheet";
-import { statModifier } from "./ruleset";
+import { statModifier, statTotal, type StatValue } from "./ruleset";
 
 const ENTRY_KEYS = new Set(["ref", "name", "qty", "equipped", "slot"]);
 
@@ -119,12 +119,12 @@ async function sheetEnv(characterPath: string): Promise<{ sheet: Record<string, 
   } catch {
     /* no sheet */
   }
-  const st = await stats(characterPath).catch(() => ({}) as Record<string, number>);
+  const st = await stats(characterPath).catch(() => ({}) as Record<string, StatValue>);
   return { sheet, stat: statFn(st) };
 }
 
 /** Stat lookup for formulas: the rules' names and aliases, prefixes of 3+ letters. */
-export function statFn(values: Record<string, number>): FormulaEnv["stat"] {
+export function statFn(values: Record<string, StatValue>): FormulaEnv["stat"] {
   const r = rules();
   const aliases = new Map(Object.entries(r.stats.aliases).map(([a, n]) => [normHeading(a), n]));
   const names = Object.keys(values);
@@ -135,7 +135,7 @@ export function statFn(values: Record<string, number>): FormulaEnv["stat"] {
     const target = names.find((n) => normHeading(n) === w) ?? (alias !== undefined && alias in values ? alias : undefined) ?? (w.length >= 3 ? names.find((n) => normHeading(n).startsWith(w)) : undefined);
     const aliasPrefix = w.length >= 3 ? [...aliases].find(([a, n]) => a.startsWith(w) && n in values)?.[1] : undefined;
     const name = target ?? aliasPrefix;
-    if (name === undefined || !(name in values) || isNaN(values[name])) return null;
+    if (name === undefined || !(name in values) || isNaN(statTotal(values[name]))) return null;
     const mod = statModifier(r, values[name]);
     return qualified ? Math.max(0, mod * r.stats.qualifiedFactor) : mod;
   };
@@ -190,7 +190,7 @@ export async function applySheet(characterPath: string): Promise<void> {
     for (const m of EQUIPMENT.mappings) {
       if (!m.target.trim() || !m.formula.trim()) continue;
       const set = mappedItems(items, m.types);
-      if (!set.length) {
+      if (!set.length && !m.always) {
         values[m.target.trim()] = undefined;
         continue;
       }
@@ -233,7 +233,7 @@ export async function preview(characterPath: string): Promise<{ target: string; 
   const sheet = block ? ((parseLooseYaml(block.body) as Record<string, unknown>) ?? {}) : {};
   return EQUIPMENT.mappings.map((m) => {
     const set = mappedItems(items, m.types);
-    if (!set.length) return { target: m.target, value: "(removed: nothing equipped)" };
+    if (!set.length && !m.always) return { target: m.target, value: "(removed: nothing equipped)" };
     try {
       return { target: m.target, value: JSON.stringify(evaluateFormula(m.formula, { items: set, sheet, stat })) };
     } catch (e) {

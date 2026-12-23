@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { evaluate, seededRng, parsePercent } from "../src/kit/lib/expr";
-import { parseRuleset, RulesetError, statModifier } from "../src/kit/lib/ruleset";
+import { parseRuleset, readStat, RulesetError, statModifier } from "../src/kit/lib/ruleset";
 import { adjustPurse, coinsValue, formatAmount, formatPurse, makeChange, parseAmount, parseCoins } from "../src/kit/lib/money";
 import { addItem, characterCapacity, linkTarget, removeItem, usedCapacity, type ItemInfo } from "../src/kit/lib/items";
 import { parseLootTable, rollLoot } from "../src/kit/lib/loot";
@@ -90,6 +90,16 @@ describe("ruleset", () => {
   });
   it("computes modifiers", () => {
     expect(statModifier(rules, 20)).toBe(5);
+  });
+  it("reads a base plus bonuses, for the modifier", () => {
+    expect(readStat("16+2")).toEqual({ value: 18, base: 16 });
+    expect(readStat(" 13 ")).toBe(13);
+    expect(readStat("")).toBeNaN();
+    const capped = parseRuleset({ stats: { modifier: "floor((min(min(base, 20) + bonus, 30) - 10) / 2)" } });
+    expect(statModifier(capped, readStat("20+4"))).toBe(7);
+    expect(statModifier(capped, readStat("22+4"))).toBe(7);
+    expect(statModifier(capped, readStat("20+15"))).toBe(10);
+    expect(statModifier(capped, 15)).toBe(2);
   });
 });
 

@@ -7,13 +7,14 @@ import { parseYaml } from "obsidian";
 import type { CharacterRef } from "../../scripts/api";
 import { catalog, loadLinks, rules, stats } from "../lib/game";
 import { parseLootTable, rollLoot, type LootResult } from "../lib/loot";
+import type { StatValue } from "../lib/ruleset";
 import { entryKey, entryName } from "../lib/items";
 import { formatAmount, parseAmount } from "../lib/money";
 import { dmCall } from "../lib/ui";
 
 interface Row {
   character: CharacterRef;
-  stats: Record<string, number>;
+  stats: Record<string, StatValue>;
   result: LootResult;
 }
 
@@ -37,7 +38,7 @@ export async function run(args: { note?: string; source?: string; block?: { note
   if (!chars.length) throw hub.error("No active players. Link a phone to a character in the DM view.");
   const r = rules();
   const t = parseLootTable(parseYaml(source) ?? {}, r);
-  const roll = (s: Record<string, number>) => rollLoot(t, r, s, Math.random);
+  const roll = (s: Record<string, StatValue>) => rollLoot(t, r, s, Math.random);
   const rows: Row[] = [];
   for (const c of chars) {
     const s = await stats(c.path);

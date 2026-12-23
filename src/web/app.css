@@ -903,6 +903,25 @@ button.ph-sheet-item {
   width: 36px;
   padding: 0;
 }
+/* A slider: the range, then its value. */
+.ph-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ph-slider > input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--interactive-accent);
+}
+.ph-slider-value {
+  flex: none;
+  min-width: 2ch;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 /* In a row, an input takes the free space and the buttons line up with its box. */
 .ph-flex > .ph-input {
   flex: 1;

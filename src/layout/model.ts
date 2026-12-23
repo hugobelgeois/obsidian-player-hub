@@ -208,7 +208,9 @@ export interface LayoutElement {
   /** Input: the name of the variable it fills (`input.<key>`; may hold {expressions}, and dots: "coins.{item}"). */
   key?: string;
   /** Input: a number, a text, or one of a list (a dropdown). */
-  inputKind?: "number" | "text" | "choice";
+  inputKind?: "number" | "slider" | "text" | "choice";
+  /** Input (number, slider): shown only, its value following its starting value as the other Inputs change. */
+  shownOnly?: boolean;
   /** Input (number): its smallest and largest values, expressions. */
   min?: string;
   /** Input (number): how much its − and + buttons change it (an expression; default 1). */

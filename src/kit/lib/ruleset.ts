@@ -42,12 +42,17 @@ export interface Ruleset {
     block: string;
     field: string;
     names: string[];
-    /** Formula using `x` = raw stat value. */
+    /** Formula using `x` = the stat's value, `base` = its first number, `bonus` = the rest ("16+2": 18, 16, 2). */
     modifier: string;
     /** Other names of the stats in texts (alias -> stat name), e.g. { Force: Strength }. */
     aliases: Record<string, string>;
     /** "Strength(...)" in an equipment text counts as max(0, modifier × this). */
     qualifiedFactor: number;
+    /**
+     * A sheet field holding a bonus per stat (a list, or "0, 2, 0" in the order of names), e.g. written by an
+     * equipment mapping. When set, the stat's own field is all base, and the modifier gets this as `bonus`.
+     */
+    bonusField: string;
   };
   trade: {
     buyback: number;
@@ -82,7 +87,7 @@ export const DEFAULT_RULESET: Ruleset = {
     round: "none",
     stackByCategory: false,
   },
-  stats: { source: "frontmatter", block: "statblock", field: "", names: [], modifier: "floor((x - 10) / 2)", aliases: {}, qualifiedFactor: 1 },
+  stats: { source: "frontmatter", block: "statblock", field: "", names: [], modifier: "floor((x - 10) / 2)", aliases: {}, qualifiedFactor: 1, bonusField: "" },
   trade: { buyback: 0.5, tax: 0, market: { Normal: 1 } },
   bank: { withdrawFee: 0 },
   loot: { die: "1d20", baseline: 10, extraDrawEvery: 0 },
@@ -149,7 +154,7 @@ export function parseRuleset(raw: unknown): Ruleset {
     throw new RulesetError(`stats.source must be statblock or frontmatter (got "${String(source)}")`);
   const modifier = String(stats.modifier ?? d.stats.modifier);
   try {
-    evaluate(modifier, { vars: { x: 10 } });
+    evaluate(modifier, { vars: { x: 10, base: 10, bonus: 0 } });
   } catch (e) {
     throw new RulesetError(`stats.modifier: ${(e as Error).message}`);
   }
@@ -209,6 +214,7 @@ export function parseRuleset(raw: unknown): Ruleset {
         Object.entries(stats.aliases && typeof stats.aliases === "object" ? (stats.aliases as Record<string, unknown>) : {}).map(([k, v]) => [k, String(v)]),
       ),
       qualifiedFactor: num(stats.qualifiedFactor, 1, "stats.qualifiedFactor"),
+      bonusField: String(stats.bonusField ?? "").trim(),
     },
     trade: {
       buyback: parsePercent(trade.buyback, d.trade.buyback),
@@ -229,6 +235,23 @@ export function parseRuleset(raw: unknown): Ruleset {
   };
 }
 
-export function statModifier(rules: Ruleset, value: number): number {
-  return evaluate(rules.stats.modifier, { vars: { x: value } });
+/** A stat as written on a sheet: a number, or a base plus bonuses ("16+2" → { value: 18, base: 16 }). */
+export type StatValue = number | { value: number; base: number };
+
+export const statTotal = (s: StatValue): number => (typeof s === "number" ? s : s.value);
+
+/** "16+2" → { value: 18, base: 16 }, "13" or 13 → 13; nothing readable → NaN. */
+export function readStat(v: unknown): StatValue {
+  if (typeof v === "number") return v;
+  const parts = String(v ?? "").match(/[+-]?\s*\d+(\.\d+)?/g);
+  if (!parts) return NaN;
+  const nums = parts.map((p) => parseFloat(p.replace(/\s/g, "")));
+  const value = nums.reduce((a, b) => a + b, 0);
+  return nums.length === 1 ? value : { value, base: nums[0] };
+}
+
+export function statModifier(rules: Ruleset, stat: StatValue): number {
+  const x = statTotal(stat);
+  const base = typeof stat === "number" ? stat : stat.base;
+  return evaluate(rules.stats.modifier, { vars: { x, base, bonus: x - base } });
 }

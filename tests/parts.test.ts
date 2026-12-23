@@ -294,10 +294,14 @@ describe("Fantasy Statblocks layouts", () => {
     expect(f.find((x) => x.key === "lvl")!.label).toBe("Level");
     expect(fieldElement(f.find((x) => x.key === "stats")!)).toMatchObject({ type: "table", path: "stats", headers: "Force, Dextérité" });
   });
-  it("reads a block whatever the case of its language, forgiving its YAML as element sources do; writes need YAML read as written", async () => {
+  it("reads a block whatever the case of its language, forgiving its YAML as element sources do; writes need YAML read as written, but for one-line fields", async () => {
     const md = "```Inventory\npurse: 3 gp\ndesc: [[Rope]], long\n```\n";
     expect(readStatblock(md, "inventory")).toEqual({ purse: "3 gp", desc: "[[Rope]], long" });
-    expect(() => writeStatblock(md, ["purse"], "5 gp", "inventory")).toThrow(/can't be read/);
+    // (YAML only Fantasy Statblocks reads: a one-line field is still written, as a line; nothing deeper)
+    expect(writeStatblock(md, ["purse"], "5 gp", "inventory")).toBe("```Inventory\npurse: 5 gp\ndesc: [[Rope]], long\n```\n");
+    expect(writeStatblock(md, ["energy"], 12, "inventory")).toBe("```Inventory\npurse: 3 gp\ndesc: [[Rope]], long\nenergy: 12\n```\n");
+    expect(() => writeStatblock(md, ["stats", 1], 5, "inventory")).toThrow(/can't be read/);
+    expect(() => writeStatblock(md, ["purse"], { a: 1 }, "inventory")).toThrow(/can't be read/);
     expect(writeStatblock("```Inventory\npurse: 3 gp\n```\n", ["purse"], "5 gp", "inventory")).toBe("```Inventory\npurse: 5 gp\n```\n");
     // An empty block is empty data; a block that can't be read is none.
     expect(readStatblock("```inventory\n```\n", "inventory")).toEqual({});
@@ -1000,4 +1004,62 @@ describe("bars players change", () => {
     expect(off.find((x) => x.className.includes("ph-meter-edit"))).toBeUndefined();
     expect(off.find((x) => x.className.includes("ph-bar-value"))?.textContent).toBe("12 / 20");
   });
+});
+
+it("draws slider Inputs (one shown only), and texts and labels reading input follow them", async () => {
+  const m: MenuDef = {
+    id: "m",
+    name: "M",
+    title: "",
+    vars: [],
+    elements: [
+      { id: "left", type: "input", label: "Left", key: "left", inputKind: "slider", shownOnly: true, min: "0", max: "10", path: "10 - 2 * input.p" },
+      { id: "p", type: "input", label: "Power {input.p}", key: "p", inputKind: "slider", min: "0", max: "5", path: "1" },
+      { id: "t", type: "text", label: "P{input.p}: {input.p * 2} energy" },
+      { id: "u", type: "text", label: "Fixed" },
+    ],
+  };
+  const body = new El("div");
+  const b = base();
+  await renderPart(menuPart(m), body as unknown as HTMLElement, b.ctx, (l) => l, { vars: {}, api: {}, close: () => {} });
+  const [left, slide] = body.all((x) => x.tag === "input" && x.attrs.type === "range");
+  // (the shown-only one can't be moved, and starts from the others' first values)
+  expect(left.attrs.disabled).toBeTruthy();
+  expect((left as unknown as { value: string }).value).toBe("8");
+  expect(slide.attrs).toMatchObject({ min: "0", max: "5", value: "1" });
+  const text = body.find((x) => x.textContent.startsWith("P1"))!;
+  expect(text.textContent).toBe("P1: 2 energy");
+  (slide as unknown as { value: string }).value = "9";
+  slide.handlers.input();
+  // (clamped to the largest)
+  expect(text.textContent).toBe("P5: 10 energy");
+  const values = body.all((x) => x.className === "ph-slider-value").map((x) => x.textContent);
+  expect(values).toEqual(["0 / 10", "5 / 5"]);
+  expect(body.find((x) => x.className === "ph-input-label" && x.textContent.startsWith("Power"))!.textContent).toBe("Power 5");
+});
+
+it("keeps sliders whose bounds read other Inputs inside them, both ways", async () => {
+  const m: MenuDef = {
+    id: "m",
+    name: "M",
+    title: "",
+    vars: [],
+    elements: [
+      { id: "left", type: "input", key: "left", inputKind: "slider", shownOnly: true, min: "0", max: "10", path: "10 - input.a - input.b" },
+      { id: "a", type: "input", key: "a", inputKind: "slider", min: "0", max: "5 - input.b", path: "2" },
+      { id: "b", type: "input", key: "b", inputKind: "slider", min: "0", max: "5 - input.a", path: "0" },
+    ],
+  };
+  const body = new El("div");
+  await renderPart(menuPart(m), body as unknown as HTMLElement, base().ctx, (l) => l, { vars: {}, api: {}, close: () => {} });
+  const values = () => body.all((x) => x.className === "ph-slider-value").map((x) => x.textContent);
+  expect(values()).toEqual(["8 / 10", "2 / 5", "0 / 3"]);
+  const [, a, b] = body.all((x) => x.tag === "input" && x.attrs.type === "range");
+  (b as unknown as { value: string }).value = "3";
+  b.handlers.input();
+  expect(values()).toEqual(["5 / 10", "2 / 2", "3 / 3"]);
+  // (a bound that shrinks moves the value back inside it)
+  (a as unknown as { value: string }).value = "2";
+  a.handlers.input();
+  expect(a.attrs.max).toBe("2");
 });

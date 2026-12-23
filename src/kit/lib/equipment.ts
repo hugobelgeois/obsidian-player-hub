@@ -27,6 +27,8 @@ export interface SheetMapping {
   formula: string;
   /** Only items of these equipment types (empty = every equipped item). */
   types: string[];
+  /** Also computed when none of them is equipped (sum() gives 0…); else the field is removed then. */
+  always?: boolean;
 }
 
 export interface EquipmentConfig {

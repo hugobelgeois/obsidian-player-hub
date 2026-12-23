@@ -14,7 +14,7 @@ import { tabTables } from "../../vault/pieces";
 import { addDrawn, addDrop, drawn, dropHere, hiddenBy, isHidden, setHidden, setHiddenBy, wantDrop, type ActionDrag, type DropHandler, type Drawn } from "./drawn";
 import { listenGestures } from "./gestures";
 import { count } from "../../maps";
-import { DRAWERS, gridStyle, type PartRun } from "./elements";
+import { DRAWERS, gridStyle, refreshLive, type PartRun } from "./elements";
 
 export { resetActionState } from "./drawn";
 
@@ -211,7 +211,7 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
     [own, ...fill(e.style, scope, onError).split(/\s+/).filter(Boolean).map((w) => STYLES[w] ?? w)].filter(Boolean).join(" ");
 
   // ---------- elements ----------
-  const partRun: PartRun = { base, fileUrl, onError, classes, linked, setter, draw, drawList };
+  const partRun: PartRun = { base, fileUrl, onError, classes, linked, setter, draw, drawList, live: new Set() };
   const sourced = new Map<string, Promise<unknown>>();
   async function draw(e: LayoutElement, parent: HTMLElement, scope: Scope, at: Place, noTitle = false): Promise<void> {
     if (!shown(e.when, scope, onError)) return;
@@ -513,6 +513,8 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
   }
 
   for (const [i, e] of (part.elements ?? []).entries()) await draw(e, el, top, { inst: partInst, pos: String(i) });
+  // (texts drawn before the Inputs they read got their first values)
+  refreshLive(partRun.live);
   if (errors.size) el.append(h("details", { class: "ph-part-errors" }, h("summary", { text: `${errors.size} problem(s) in ${part.name}` }), ...[...errors].map((m) => h("div", { text: m }))));
   return done;
 }

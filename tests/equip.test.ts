@@ -87,6 +87,28 @@ describe("equipment slots", () => {
     expect(sheet().ac).toBeUndefined();
     expect(sheet().equipped).toBeUndefined();
   });
+  it("computes an 'always' field with nothing equipped, and stat bonuses from items over the stat's base", async () => {
+    const eq = EQUIPMENT();
+    eq.mappings.push({ target: "armour", formula: "18 + sum(tag('AC', material))", types: ["body"], always: true });
+    eq.mappings.push({ target: "bonus", formula: `"{sum(tag('Strength', enchant))}, 0"`, types: [], always: true });
+    const rules = { ...RULES, stats: { ...RULES.stats, bonusField: "bonus", modifier: "floor((min(min(base, 20) + bonus, 30) - 10) / 2)" } };
+    k = kitHub(
+      {
+        "Object/Equipment/Ring.md": item("Ring", "body", "material:\n  - { name: M, desc: \"-2 AC\" }\nenchant:\n  - { name: E, desc: \"+4 Strength\" }\n"),
+        [A]: "## Sheet\n```statblock\nname: Arek\nstats: [20+5, 10]\n```\n## Inventory\n```inventory\npurse: 0\nitems:\n  - { ref: \"[[Ring]]\", qty: 1 }\n```\n",
+      },
+      { config: { RULES: rules, EQUIPMENT: eq }, settings: (s) => (s.logPath = "") },
+    );
+    await k.scripts.modified(A);
+    expect(sheet()).toMatchObject({ armour: 18, bonus: "0, 0" });
+    // 20+5 is a base of 25: no bonus, +5.
+    expect(await k.lib("game").stats(A as never)).toEqual({ Strength: 25, Dexterity: 10 });
+    await equip({ index: 0, key: "ring", equipped: true });
+    expect(sheet()).toMatchObject({ armour: 16, bonus: "4, 0" });
+    const st = (await k.lib("game").stats(A as never)) as Record<string, unknown>;
+    expect(st.Strength).toEqual({ value: 29, base: 25 });
+    expect(k.lib<{ statModifier: (r: unknown, s: unknown) => number }>("ruleset").statModifier(k.lib<{ rules: () => unknown }>("game").rules(), st.Strength)).toBe(7);
+  });
   it("previews the sheet fields", async () => {
     await equip({ index: 2, key: "plate", equipped: true });
     const out = (await k.run("sheet", { preview: A }, null)) as { target: string; value: string }[];

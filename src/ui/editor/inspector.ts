@@ -429,17 +429,27 @@ function drawInputSettings(ed: LayoutEditor, el: HTMLElement, e: LayoutElement) 
   textField(ed, el, "Variable", "What buttons read: input.<this name> (drag it from the Data list). In a list, {item} makes one per entry: coins.{item} gives input.coins, one value per entry.", () => e.key, (v) => (e.key = v.trim() || undefined), "amount");
   new Setting(el).setName("Kind").addDropdown((d) =>
     d
-      .addOptions({ number: "A number", text: "A text", choice: "One of a list" })
+      .addOptions({ number: "A number", slider: "A number on a slider", text: "A text", choice: "One of a list" })
       .setValue(e.inputKind ?? "number")
       .onChange((v) => {
         e.inputKind = v as LayoutElement["inputKind"];
         ed.changed("all");
       }),
   );
-  if ((e.inputKind ?? "number") === "number") {
+  if ((e.inputKind ?? "number") === "number" || e.inputKind === "slider") {
     textField(ed, el, "Smallest", "A number, or a field (e.g. 0).", () => e.min, (v) => (e.min = v.trim() || undefined), "0");
     textField(ed, el, "Largest", "A number, or a field (e.g. item.qty). Empty: no limit.", () => e.max, (v) => (e.max = v.trim() || undefined));
-    textField(ed, el, "Step", "How much − and + change it (e.g. 5). Empty: 1.", () => e.step, (v) => (e.step = v.trim() || undefined), "1");
+    textField(ed, el, "Step", "How much − and + (or a notch of the slider) change it (e.g. 5). Empty: 1.", () => e.step, (v) => (e.step = v.trim() || undefined), "1");
+    if (e.inputKind === "slider")
+      new Setting(el)
+        .setName("Shown only")
+        .setDesc("The player can't move it: it shows its starting value, worked out again whenever another Input changes (e.g. the energy left after a spell).")
+        .addToggle((t) =>
+          t.setValue(!!e.shownOnly).onChange((v) => {
+            e.shownOnly = v || undefined;
+            ed.changed("all");
+          }),
+        );
   }
   if (e.inputKind === "choice") {
     const fromTable = e.source?.from === "table";

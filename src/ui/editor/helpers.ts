@@ -58,9 +58,11 @@ export function actionSummary(a: ElementAction, targets: Record<string, string>,
   else if (effect === "action") what = `Action ${a.action ?? "…"}`;
   else if (effect === "part") what = `${a.fnOf === "target" ? "Its" : "Part's"} ${a.fn ?? "…"}()`;
   else if (effect === "menu") what = `Menu ${menus?.[a.menu ?? ""] ?? "…"}`;
+  else if (effect === "message") what = `Message "${a.message ?? "…"}"`;
   if (a.closeMenu && effect !== "close" && effect !== "menu") what += ", then close";
   const drop = a.trigger === "drag" ? ` onto ${(a.dropOn ?? []).map(name).join(", ") || "…"}` : "";
-  return `${TRIGGERS[a.trigger] ?? a.trigger}${drop} → ${what}${a.script?.trim() ? " + script" : ""}`;
+  const only = a.trigger !== "drag" && a.when?.trim() ? ` (if ${a.when.trim()})` : "";
+  return `${TRIGGERS[a.trigger] ?? a.trigger}${drop}${only} → ${what}${a.script?.trim() ? " + script" : ""}`;
 }
 
 export function summary(e: LayoutElement): string {

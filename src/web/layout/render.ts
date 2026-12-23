@@ -24,7 +24,8 @@ export type H = (tag: string, props?: Record<string, unknown> | null, ...childre
 export interface BaseCtx {
   h: H;
   ui: {
-    text(el: HTMLElement, html?: string): unknown;
+    /** Rendered HTML (default: the tab's text), with its CSS (default: the tab's). */
+    text(el: HTMLElement, html?: string, css?: string): unknown;
     sheet(o: unknown): unknown;
     style(css: string): unknown;
     draggable(el: HTMLElement, o: { data: unknown; label?: string }): unknown;
@@ -89,6 +90,7 @@ const STYLES: Record<string, string> = {
   center: "ph-s-center",
   end: "ph-s-end",
   wide: "ph-s-wide",
+  indent: "ph-s-indent",
   h1: "ph-s-h1",
   h2: "ph-s-h2",
   h3: "ph-s-h3",
@@ -149,7 +151,8 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
   /** What tells uses of global elements apart in remembered state (open tabs…): nothing outside global elements. */
   const instKey = (inst: string[]) => inst.slice(1).join("/");
 
-  const partCtx = Object.assign(Object.create(base) as BaseCtx, { el, data });
+  // ctx.menu(id, vars): scripts open a menu too (its buttons call the part's functions).
+  const partCtx = Object.assign(Object.create(base) as BaseCtx, { el, data, menu: (id: string, vars: Scope = {}) => showMenu(id, vars) });
   /** Runs a script with `ctx`; what it returns (the setup's: the part's functions). */
   const exec = (code: string, ctx: object) => new AsyncFunction("ctx", code)(ctx);
   /** Runs an element's or action's script: a function it returns is called when the part goes. */
@@ -169,7 +172,8 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
 
   /** Writes a statblock field (the element's path) into the note. */
   const setter = (e: LayoutElement) => {
-    const keys = part.source === "block" && e.path ? pathKeys(e.path) : null;
+    const field = e.writes?.trim() || e.path;
+    const keys = part.source === "block" && field ? pathKeys(field) : null;
     if (!keys) return null;
     return async (v: unknown) => {
       if (!base.editable) return base.toast("This page is read-only.");
@@ -304,6 +308,8 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
   async function fire(a: ElementAction, ev: Event | null, e: LayoutElement, rec: Drawn, scope: Scope, extra: Scope = {}) {
     const { node, value } = rec;
     const at: Scope = { ...scope, value, ...extra };
+    // Only when (read now: what the player filled counts). A drag's is checked where it is dropped.
+    if (a.trigger !== "drag" && a.when?.trim() && !evaluate(a.when, at, onError)) return;
     const { recs, local } = a.target ? targetsOf(a.target, scope.item, rec.inst) : { recs: [] as Drawn[], local: false };
     const nodes = recs.map((d) => d.node);
     const hide = (on: boolean) => {
@@ -345,10 +351,17 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
         case "close":
           menu?.close();
           break;
+        case "message": {
+          const text = fill(a.message, at, onError).trim();
+          if (text) base.toast(text);
+          break;
+        }
         case "part": {
           const name = a.fn?.trim() ?? "";
           const owner = (a.fnOf === "target" ? extra.targetPart : api) as Record<string, unknown> | undefined;
-          const f = name ? owner?.[name] : undefined;
+          let f = name ? owner?.[name] : undefined;
+          // (in a menu, a variable given a function: what its opener does with the answer)
+          if (typeof f !== "function" && a.fnOf !== "target" && typeof at[name] === "function") f = at[name];
           if (typeof f !== "function") throw new Error(`${a.fnOf === "target" ? "the part it was dropped on" : "the part"} has no function "${name}".`);
           const v = a.args?.trim() ? evaluate(a.args, at, onError) : undefined;
           await (f as (...x: unknown[]) => unknown).apply(owner, Array.isArray(v) ? v : v === undefined ? [] : [v]);
@@ -365,12 +378,20 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
 
   /** Opens the menu an action names, its variables filled by the action's values (worked out in `at`). */
   function openMenu(a: ElementAction, at: Scope) {
-    const m = base.menus?.find((x) => x.id === a.menu);
-    if (!m) throw new Error("its menu no longer exists (Settings → Menus).");
+    const given: Scope = {};
+    for (const p of a.params ?? []) if (p.key.trim()) given[p.key.trim()] = p.value.trim() ? evaluate(p.value, at, onError) : undefined;
+    showMenu(a.menu ?? "", given, at);
+  }
+
+  /** Opens a menu by id (or name), its variables given; one opened from a menu takes its place. */
+  function showMenu(id: string, given: Scope, at: Scope = top) {
+    const m = base.menus?.find((x) => x.id === id) ?? base.menus?.find((x) => x.name === id);
+    if (!m) throw new Error(`the menu "${id}" no longer exists (Settings → Menus).`);
     if (!ui.menu) throw new Error("menus can't open here.");
     const vars: Scope = {};
     for (const v of m.vars ?? []) vars[v.name] = undefined;
-    for (const p of a.params ?? []) if (p.key.trim()) vars[p.key.trim()] = p.value.trim() ? evaluate(p.value, at, onError) : undefined;
+    Object.assign(vars, given);
+    menu?.close();
     ui.menu({
       title: fill(m.title ?? m.name, { ...at, ...vars }, onError) || m.name,
       draw: (body, close) => renderPart(menuPart(m), body, base, fileUrl, { vars, api, close }),
@@ -448,7 +469,7 @@ export async function renderPart(part: LayoutPart, el: HTMLElement, base: BaseCt
         return;
       }
       const mode = e.layout || "lines";
-      const box = mode === "lines" ? h("ul", { class: "ph-lines" }) : h("div", { class: mode === "grid" ? "ph-grid" : "ph-group", style: mode === "grid" ? gridStyle(e.columns) : undefined });
+      const box = mode === "lines" ? h("ul", { class: "ph-lines" }) : h("div", { class: mode === "grid" ? "ph-grid" : mode === "inline" ? "ph-flex" : "ph-group", style: mode === "grid" ? gridStyle(e.columns) : undefined });
       body.append(box);
       for (const { s } of shownEntries) {
         const cell = h(mode === "lines" ? "li" : "div", { class: "ph-entry" });

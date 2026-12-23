@@ -830,3 +830,102 @@ describe("tables of notes", () => {
     expect(options).toEqual(["Wild", "Camp"]);
   });
 });
+
+describe("menus opened and filled without code", () => {
+  const ev = { stopPropagation() {}, preventDefault() {}, clientX: 0, clientY: 0, pointerType: "mouse" };
+  const click = (el: El) => (el.handlers.click as unknown as (e: unknown) => void)(ev);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  /** A base whose ui opens menus into bodies (kept, with whether they were closed). */
+  function withMenus(menus: MenuDef[], o: Parameters<typeof base>[0] = {}) {
+    const b = base(o);
+    const opened: { title: string; body: El; closed: boolean }[] = [];
+    Object.assign(b.ctx, { menus });
+    Object.assign(b.ctx.ui, {
+      menu: (x: { title: string; draw(body: HTMLElement, close: () => void): Promise<() => void> }) => {
+        const m = { title: x.title, body: new El("div"), closed: false };
+        opened.push(m);
+        void x.draw(m.body as unknown as HTMLElement, () => (m.closed = true));
+      },
+    });
+    return { b, opened };
+  }
+
+  it("an action happens only when its condition holds; a message shows a text", async () => {
+    resetActionState();
+    const btn = newElement("button", {
+      label: "Go",
+      actions: [
+        { id: "a", trigger: "tap", effect: "message", message: "{who} is turned off.", when: "off" },
+        { id: "b", trigger: "tap", effect: "action", action: "go", when: "!off" },
+      ],
+    });
+    const calls: string[] = [];
+    const b = base({ markdown: "```statblock\nwho: Arek\noff: true\n```", call: async (n) => (calls.push(n), null) });
+    const el = await draw(newPart("P", { source: "block", elements: [btn] }), b);
+    click(el.find((x) => x.attrs["data-ph-el"] === btn.id)!);
+    await tick();
+    expect(b.rec.toasts).toEqual(["Arek is turned off."]);
+    expect(calls).toEqual([]);
+  });
+
+  it("a menu opened from a menu takes its place; a setup opens one with ctx.menu; a function given as a variable is called", async () => {
+    resetActionState();
+    const second: MenuDef = { id: "two", name: "Two", title: "Two {n}", vars: [{ name: "n" }, { name: "done" }], elements: [newElement("button", { label: "Done", actions: [{ id: "d", trigger: "tap", effect: "part", fn: "done", args: "n * 2", closeMenu: true }] })] };
+    const first: MenuDef = { id: "one", name: "One", elements: [newElement("button", { label: "Next", actions: [{ id: "n", trigger: "tap", effect: "menu", menu: "two", params: [{ key: "n", value: "21" }, { key: "done", value: "part.got" }] }] })] };
+    const got: number[] = [];
+    const { b, opened } = withMenus([first, second]);
+    const opener = newElement("button", { label: "Open", actions: [{ id: "o", trigger: "tap", effect: "part", fn: "open" }] });
+    const part = newPart("P", { setup: "return { open: () => ctx.menu('one'), got: (x) => GOT.push(x) };", elements: [opener] });
+    (globalThis as Record<string, unknown>).GOT = got;
+    const el = await draw(part, b);
+    click(el.find((x) => x.attrs["data-ph-el"] === opener.id)!);
+    await tick();
+    expect(opened.map((m) => m.title)).toEqual(["One"]);
+    click(opened[0].body.find((x) => x.tag === "button")!);
+    await tick();
+    expect(opened.map((m) => [m.title, m.closed])).toEqual([["One", true], ["Two 21", false]]);
+    click(opened[1].body.find((x) => x.tag === "button")!);
+    await tick();
+    expect(got).toEqual([42]);
+    expect(opened[1].closed).toBe(true);
+    delete (globalThis as Record<string, unknown>).GOT;
+  });
+
+  it("a Note page shows what its action gives, with its arguments", async () => {
+    const page = newElement("page", { action: "item-note", params: [{ key: "key", value: "item.key" }] });
+    const asked: unknown[] = [];
+    const shown: unknown[] = [];
+    const b = base({ get: async (n, a) => (asked.push([n, a]), { html: "<p>Rope</p>", css: ".x{}" }) });
+    Object.assign(b.ctx.ui, { text: (_: unknown, html: string, css: string) => shown.push([html, css]) });
+    await draw(newPart("P", { elements: [newElement("list", { path: "[{ key: 'rope' }]", children: [page] })] }), b);
+    expect(asked).toEqual([["item-note", { key: "rope" }]]);
+    expect(shown).toEqual([["<p>Rope</p>", ".x{}"]]);
+  });
+});
+
+describe("bars players change", () => {
+  const bar = () => newElement("bar", { path: "hp", max: "20", editable: true, writes: "current_hp", showValue: true, min: "0" });
+
+  it("its number, tapped, becomes a box; what is typed is written into the field it names", async () => {
+    const b = base({ markdown: "```statblock\nhp: 12\n```" });
+    const el = await draw(newPart("P", { source: "block", elements: [bar()] }), b);
+    const num = el.find((x) => x.className.includes("ph-bar-value"))!;
+    expect(num.textContent).toBe("12 / 20");
+    num.handlers.click();
+    const input = el.find((x) => x.tag === "input") as El & { value?: string };
+    expect(input).toBeDefined();
+    input.value = "7";
+    (input.handlers.keydown as unknown as (e: unknown) => void)({ key: "Enter" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(b.rec.markdown).toContain("current_hp: 7");
+    expect(b.rec.saved).toBe(1);
+  });
+
+  it("is a plain bar when players can't change it (read-only page, or Only when false)", async () => {
+    const ro = await draw(newPart("P", { source: "block", elements: [bar()] }), base({ markdown: "```statblock\nhp: 12\n```", editable: false }));
+    expect(ro.find((x) => x.className.includes("ph-meter-edit"))).toBeUndefined();
+    const off = await draw(newPart("P", { source: "block", elements: [{ ...bar(), editWhen: "false" }] }), base({ markdown: "```statblock\nhp: 12\n```" }));
+    expect(off.find((x) => x.className.includes("ph-meter-edit"))).toBeUndefined();
+    expect(off.find((x) => x.className.includes("ph-bar-value"))?.textContent).toBe("12 / 20");
+  });
+});

@@ -7,7 +7,7 @@ import { PART_EXAMPLES, examplePart } from "../../kit/layouts";
 import { layoutSwitches } from "../../layout/switches";
 import { globalElementName, makeGlobalElement } from "../../layout/globals";
 import type { LayoutEditor } from "../LayoutEditor";
-import { drawActions } from "./actions";
+import { drawActions, paramRows } from "./actions";
 import { textField, toggleField, codeField, formatBar, visibilityField, numberField, tableField } from "./forms";
 import { ELEMENT_SCRIPT_HELP, SETUP_HELP, EXPR_HELP } from "./helpers";
 import { drawPalette } from "./palette";
@@ -287,7 +287,7 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
   };
   if (value[t]) textField(ed, el, value[t]!, EXPR_HELP, () => e.path, (v) => (e.path = v.trim() || undefined), "hp");
   // (an Input's data is its choices: in its own settings)
-  if (t !== "note" && t !== "script" && t !== "input") drawSource(ed, el, e);
+  if (t !== "note" && t !== "script" && t !== "input" && t !== "page") drawSource(ed, el, e);
 
   if (t === "field") {
     new Setting(el)
@@ -314,8 +314,28 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
     drawColumns(ed, el, e);
     textField(ed, el, "When empty", "", () => e.fallback, (v) => (e.fallback = v || undefined), "—");
   }
-  if (t === "bar") textField(ed, el, "Maximum", EXPR_HELP, () => e.max, (v) => (e.max = v.trim() || undefined), "max");
+  if (t === "bar") {
+    textField(ed, el, "Maximum", EXPR_HELP, () => e.max, (v) => (e.max = v.trim() || undefined), "max");
+    toggleField(ed, el, "Show the number", "\"12 / 20\" after the bar.", () => !!e.showValue, (v) => (e.showValue = v || undefined));
+    toggleField(
+      ed,
+      el,
+      "Players can change it",
+      part.source === "block" ? "They hold the bar and slide to the new value, or tap its number to type it. It is written into the note's code block." : "Only bars of a code block part can be changed.",
+      () => !!e.editable,
+      (v) => {
+        e.editable = v || undefined;
+        ed.changed("all");
+      },
+    );
+    if (e.editable) {
+      textField(ed, el, "Field written", "The code block's field it changes (e.g. current_hp). Empty: its Value, when that is a field.", () => e.writes, (v) => (e.writes = v.trim() || undefined), "current_hp");
+      textField(ed, el, "Smallest", "The lowest it can be slid or typed to (empty: 0).", () => e.min, (v) => (e.min = v.trim() || undefined), "0");
+      textField(ed, el, "Only when", "Optional: players change it only when this is true (e.g. !part.off('hp')).", () => e.editWhen, (v) => (e.editWhen = v.trim() || undefined));
+    }
+  }
   if (t === "input") drawInputSettings(ed, el, e);
+  if (t === "page") drawPageSettings(ed, el, e);
   if (t === "grid") numberField(ed, el, "Columns", "None: as many as fit.", () => e.columns, (v) => (e.columns = v));
   if (t === "collapse") toggleField(ed, el, "Open at first", "", () => !!e.open, (v) => (e.open = v || undefined));
   if (t === "note") {
@@ -342,7 +362,7 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
       .setName("Look")
       .addDropdown((d) =>
         d
-          .addOptions({ lines: "Lines", grid: "Grid", stack: "Stacked" })
+          .addOptions({ lines: "Lines", grid: "Grid", stack: "Stacked", inline: "Side by side" })
           .setValue(e.layout ?? "lines")
           .onChange((v) => {
             e.layout = v;
@@ -377,6 +397,31 @@ function drawElementSettings(ed: LayoutEditor, el: HTMLElement, part: LayoutPart
     return;
   }
   codeField(ed, el, t === "script" ? "Script" : "Script (optional)", ELEMENT_SCRIPT_HELP, () => e.script, (v) => (e.script = v.trim() ? v : undefined), t === "script" ? 14 : 6);
+}
+
+/** A Note page: the action giving it, and that action's arguments. */
+function drawPageSettings(ed: LayoutEditor, el: HTMLElement, e: LayoutElement) {
+  const box = el.createDiv();
+  const draw = () => {
+    box.empty();
+    const names: Record<string, string> = { "": "Choose…" };
+    for (const n of ed.o.actions) names[n] = n;
+    if (e.action && !names[e.action]) names[e.action] = `${e.action} (missing)`;
+    new Setting(box)
+      .setName("Page from")
+      .setDesc("An action giving a page ({ html, css }: a note drawn by Obsidian, through hub.render), with its arguments. Nothing is shown when it gives none.")
+      .addDropdown((d) =>
+        d
+          .addOptions(names)
+          .setValue(e.action ?? "")
+          .onChange((v) => {
+            e.action = v || undefined;
+            ed.changed("tree");
+          }),
+      );
+    paramRows(ed, box, e, draw);
+  };
+  draw();
 }
 
 /** An Input's variable, its kind, and its bounds or choices. */

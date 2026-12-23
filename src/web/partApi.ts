@@ -68,8 +68,8 @@ export function makeUi(deps: UiDeps) {
 
   const ui = {
     /** Renders HTML (default: the tab's text) with Obsidian's CSS, tappable dice and live controls. */
-    text(el: HTMLElement, html: string = deps.html) {
-      const app = mount(HtmlPage, { target: el, props: { html, css: deps.css, onInteract: html === deps.html ? deps.onInteract : undefined } });
+    text(el: HTMLElement, html: string = deps.html, css: string = deps.css) {
+      const app = mount(HtmlPage, { target: el, props: { html, css, onInteract: html === deps.html ? deps.onInteract : undefined } });
       return track(() => void unmount(app));
     },
     /**

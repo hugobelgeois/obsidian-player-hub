@@ -126,17 +126,18 @@ In the tree, **Shift+click** selects every element between the last click and th
 | **Grid** | Its elements in columns. | Columns (empty: as many as fit). |
 | **Collapse** | A title that opens to show its elements. | Title, open at first. |
 | **Tabs** | One tab per element inside; the element's title is the tab's name. | |
-| **List** | Its elements repeated for each entry of a list; inside, `item` is the entry. | Entries, look (lines, grid, stacked), keep when, tabs by, tab order, "All" tab, text next to the tabs, text when empty. |
+| **List** | Its elements repeated for each entry of a list; inside, `item` is the entry. | Entries, look (lines, grid, stacked, side by side: as many on a line as fit, e.g. a list of buttons), keep when, tabs by, tab order, "All" tab, text next to the tabs, text when empty. |
 | **Text** | A text, with `{expressions}`. | Text. |
 | **Field** | A value with its label. | Value, display (label: value, label above, value only), text when empty, **Editable**. |
 | **Table** | A list of values, or of rows, under headers. | Value; **columns** as tabs (click one to set its header, the name it reads in each row and its format; drag to reorder; **+** adds one); header row shown or not, and its format. |
-| **Bar** | A value out of a maximum. | Value, maximum. |
+| **Bar** | A value out of a maximum. | Value, maximum, **Show the number** (`12 / 20` after it), **Players can change it**: they hold the bar and slide to the new value, or tap its number and type it; written into the code block's **Field written** (e.g. `current_hp`; empty: its Value), not under **Smallest** when typed, and only when **Only when** is true (e.g. `!part.off('hp')`). |
 | **Image** | An image of the vault, by file name or link (`Dara.webp`, `[[Maps/Town.png]]`). | Image. |
 | **Icon** | SVG markup (e.g. an item's type icon). | SVG markup. |
 | **Button** | A button. Its actions say what a tap does. | Label, actions. |
 | **Input** | A number (with − and +), a text or a choice the player fills. What is filled is `input.<its variable>`, for the buttons' actions. | Variable (may hold `{expressions}`: `coins.{item}` gives one number per currency, `input.coins` = `{ gp: 3, sp: 0 }`), kind, smallest and largest value, starting value; a choice's entries (an expression giving a list), what each shows and what it gives. |
 | **Note text** | The tab's text, as in the vault, or one piece of it (a table, code block, math block, callout, footnote, horizontal rule). The whole text's buttons and checkboxes work on the player's own note. | Shows (the whole text, or a piece and which one: 1 for the first), hide statblocks. |
 | **Script** | Whatever its script draws. | Script, or a `.js` file of the vault. |
+| **Note page** | A page an action gives (a note drawn as Obsidian draws it, e.g. an item's note). Nothing when it gives none. | The action, and its arguments (one row each). |
 
 A field with no value and no "When empty" text is hidden.
 
@@ -231,9 +232,10 @@ In **Text**, **Label**, **Title** and **Style**, anything between braces is an e
 | `h1`, `h2`, `h3` | Heading sizes. |
 | `right`, `center` | Text alignment. |
 | `end` | Pushed to the right of a row. |
-| `wide` | Takes the free space of a row; a button elsewhere takes the whole width. |
+| `wide` | Takes the free space of a row; a button elsewhere takes the whole width (buttons are otherwise as wide as their text). |
 | `tag` | A pill. |
-| `ghost`, `compact` | On a button: no frame; small. |
+| `ghost`, `compact`, `cta` | On a button: no frame; small; the accent color (the main button). |
+| `indent` | Set in, under the line above. |
 
 Any other word is a class for the part's CSS: write `ph-slot` in the Style and `.ph-slot { … }` in the part's CSS.
 
@@ -251,8 +253,10 @@ Any element can react to the player: open it in the layout editor and, under **A
   - *Run an action* (Settings → Scripts → Actions), with **Arguments**: one row per name the action reads, its value an expression (`item.key`, `input.amount`). Drag a field of the Data list or a menu variable onto a value box to write its name there. In Developer mode, with no rows, **Arguments** is one expression such as `{ key: item.key }`;
   - *Open a menu* (see Menus below), with a value for each of its variables;
   - *Close the menu* (in a menu);
-  - *Call the part's function*: one of the functions the part's setup script returns (`ctx.part`), such as `select` in the inventory examples; in Developer mode, **Arguments** is an expression, and an array gives several (`[parent, item]`);
+  - *Call the part's function*: one of the functions the part's setup script returns (`ctx.part`), such as `select` in the inventory examples; **Arguments** is a value (drag a Data field), or several in brackets (`[item, input.qty]`). In a menu, a variable given a function can be called the same way (its name as the function);
+  - *Show a message*: a text at the bottom of the screen, with `{expressions}` (`{item.name} is turned off.`);
   - *Only the script*.
+- **Only when** (optional): an expression read at the moment; the action is done only when it is true. It reads what the player filled (`input.name`), so two actions on the same trigger with opposite conditions do one thing or the other: e.g. a stat's tap shows *"Force is turned off."* when `item.off`, else opens the *Stat* menu.
 - **Then close the menu** (actions of elements of a menu): the menu closes once the action is done.
 - **Script** (Developer mode): runs after it, with the element's `ctx` (see below) plus `ctx.event`, `ctx.trigger` and `ctx.targets` (the elements it showed or hid).
 
@@ -261,7 +265,7 @@ Turn on **Hidden at first** on an element to keep it out of sight until an actio
 **Drag and drop**: hold the element (or drag it with the mouse) and drop it on one of the places listed in **Drop on**: elements or whole parts, of any part of the page. The places that accept it light up. **Only when** (optional) is an expression that must be true where it is dropped; with **When dropped**, it can read what it is dropped on: `target` (its list entry, or the data of an element reading its own data), `targetParent`, `targetValue`, and `targetPart` (that part's functions). *Call the part's function* then offers **Function of**: this element's part, or the part it is dropped on. An element can have several drag actions, each with its own drop places.
 
 The inventory examples are made with actions only:
-- an item line's tap calls the part's `select` (its sheet); the Coins… button opens the *Coins* menu; Withdraw… calls `coins`; Haggle calls `haggle`;
+- an item line's tap calls the part's `select` (its sheet); the Coins… button opens the *Coins* menu, Withdraw… and Take coins… the *Take coins* menu; Haggle calls `haggle`;
 - a bag item drags onto an equipment slot, the bank, a stash or a shop: Only when `targetPart.accepts(target, { from: "bag", item })`, then that part's `dropped`;
 - an equipped item drags onto another slot or those places the same way, and onto the bag (unequipped);
 - an item of the bank, a stash or a shop drags onto the bag (its part's `toBag`: take or buy).
@@ -280,9 +284,19 @@ A menu has a **Name** (shown in the actions' menu list), a **Title** (may hold `
 
 Inputs and buttons do the work: a button's *Run an action* gives the action what the player filled (`amount` = `input.coins`), and **Then close the menu** closes it after.
 
+A menu opened from a menu takes its place (a **Back** button is an *Open a menu* action on the menu before it); a menu can open itself again with other values (the *Skills* menu's button showing or hiding the skills not unlocked). A setup script opens one too: `ctx.menu("bag-item", { object: it, … })` (by id or name), e.g. when what it gets depends on the part (the Container list's tap calls `part.select`, and each part's setup opens its menu). Its buttons call the opener's part functions (`part.rollCheck`), so the setup keeps the rules and the menu the looks.
+
 The *Coins* menu (Bag tab) is the example: the variables `purse`, `from`, `currencies`, `others`, `bank`, `stashes`; three cards: *Amount*, a grid of the currencies with one Input each (`coins.{item}`); *Give*, a row with a choice of the player (style `wide`) and a **Give** button (action `pay`, `to` = `{ kind: "inventory", path: input.to }`); **Deposit in bank** (`to` = `bank.loc`); one **Put in …** button per open stash (`to` = `item.loc`), both in *Put away*, style `wide`.
 
 On the phone a menu is a window closed by ✕ or a tap outside it; in a note's code block, an Obsidian window.
+
+Every window of this vault's pages is a menu:
+
+| Menus | Opened by |
+| --- | --- |
+| *Bag item* (an item: use, equip, and **To…**), *Send an item* (the players, the bank, the stashes, the shops buying it), *Item, how many* (take, buy, put in, sell a stack), *Coins* (amounts, then **To…**), *Send coins*, *Take coins* | The Bag, Equipment and Bank, stashes and shops parts (`part.select`, drops, the Coins… and Withdraw… buttons). Both item menus hold the global element *Item details* (the item's note, else its fields). |
+| *Stat*, *Skills* (the eye shows or hides the skills not unlocked), *Unlock a skill*, *Raise*, *Finals lost*, *To spend*, *Effect*, *Magic* | The Character tab (a stat, the badges, an effect, an element). Its Life and Crystal bars open no menu: players slide them or tap their number. |
+| *Place*, *Harvest*, *Trade*, *Who helps*, *New recipe*, *Recipe*, *Make*, *Make again*, *Save a work*, *Abandon* | The Crafting page. |
 
 ## Scripts on elements
 
@@ -303,9 +317,10 @@ A script on an element runs once the element is drawn, and only concerns that el
 | `set(value)` | Writes the element's field into the note's code block (code block parts). |
 | `get(action, args)` | What an action returns (cached, shared by the parts on screen). |
 | `call(action, args)` | Runs an action for this player; its `{ message }` is shown. |
+| `menu(id, vars)` | Opens a menu (Settings → Menus) by id or name, its variables given; its buttons call this part's functions. Prefer it to `ui.sheet`: a menu can be changed in the layout editor. |
 | `ui.sheet({...})` | A panel over the page: title, text (its line breaks and tabs are kept), fields, list, inputs, buttons. `list: [{ label, text?, group?, dim?, indent?, run? }]` shows lines with an explanation: `group` puts a title above, `dim` fades a line (something not owned yet), `indent` sets it in under the line above, `run` makes it tappable. `icons: [{ icon, label, badge?, run }]` puts small buttons right of the title (`icon`: SVG markup). |
 | `ui.pickPlayer({...})` | Asks which player. |
-| `ui.text(el, html)` | Shows HTML like a note. Without `html`: the tab's text as Obsidian draws it (also in `ctx.html`). Obsidian draws it only when a part has a Note text showing the whole text, or a script that mentions `html` or calls `text(`; otherwise it is empty. |
+| `ui.text(el, html, css)` | Shows HTML like a note (with its CSS; default the tab's). Without `html`: the tab's text as Obsidian draws it (also in `ctx.html`). Obsidian draws it only when a part has a Note text showing the whole text, or a script that mentions `html` or calls `text(`; otherwise it is empty. |
 | `ui.style(css)` | Adds CSS. |
 | `h(tag, props, ...children)` | Makes an element. |
 | `toast(text)`, `roll("1d20+3")` | A message; dice thrown on screen. |

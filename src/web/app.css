@@ -912,3 +912,18 @@ button.ph-sheet-item {
 }
 /* Style "wide" on a button outside a row: the whole width. */
 .ph-btn.ph-s-wide { width: 100%; }
+/* Texts of a menu keep their line breaks (a description, then what it changes…). */
+.ph-menu-body .ph-text { white-space: pre-line; }
+.ph-page { min-width: 0; }
+/* Style "indent": pushed right, under the line above it. */
+.ph-s-indent { margin-left: 16px; }
+/* A button takes the width of its text (in a group too), not the whole line; style "wide" makes it full. */
+.ph-group > .ph-btn,
+.ph-entry > .ph-btn { align-self: flex-start; }
+.ph-group > .ph-btn.ph-s-wide { align-self: stretch; }
+/* A bar with its number; one players change: held and slid (no page scroll on it), the number typed. */
+.ph-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ph-bar > .ph-meter { flex: 1; }
+.ph-bar-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ph-meter-edit { height: 14px; border-radius: 7px; cursor: ew-resize; touch-action: none; }
+.ph-bar-input { width: 5em; font-size: 16px; padding: 4px 6px; }

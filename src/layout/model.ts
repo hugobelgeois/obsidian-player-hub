@@ -93,7 +93,8 @@ export type ElementType =
   | "button"
   | "note"
   | "script"
-  | "input";
+  | "input"
+  | "page";
 
 /**
  * Code blocks an element reads (its value; containers pass it down, lists list it):
@@ -137,8 +138,14 @@ export interface LayoutElement {
   when?: string;
   /** Looks: card, title, muted, big, bold, accent, small, right, center, tag, end, wide, h1-h3, or the part's own classes (its CSS). May hold {expressions}. */
   style?: string;
-  /** Field: players can change it (a statblock field is written back into the note). */
+  /** Field, bar: players can change it (a statblock field is written back into the note). */
   editable?: boolean;
+  /** Field, bar: the statblock field written (default: its Value, when that is a field). */
+  writes?: string;
+  /** Bar: players change it only when this is true (e.g. !part.off('hp')). */
+  editWhen?: string;
+  /** Bar: its number ("12 / 20") after it (tapped to type another, when players can change it). */
+  showValue?: boolean;
   /** Text, field, button: bold, italic, size, color… (the editor's format bar). */
   format?: TextFormat;
   /** Run once the element is drawn, with ctx.el, ctx.value, ctx.item, ctx.tap(fn), ctx.drag(data), ctx.drop({ accept, drop })… */
@@ -161,7 +168,7 @@ export interface LayoutElement {
   tabInfo?: string;
   /** List: text when it has no entries. */
   empty?: string;
-  /** List: lines (separated rows), grid, or stack. */
+  /** List: lines (separated rows), grid, stack, or inline (side by side, as long as they fit). */
   layout?: string;
   /** Grid (or a list as grid): number of columns; none = as many as fit. */
   columns?: number;
@@ -208,6 +215,9 @@ export interface LayoutElement {
   choices?: string;
   choiceLabel?: string;
   choiceValue?: string;
+  /** Page: the action whose result ({ html, css }) it shows, and its arguments. */
+  action?: string;
+  params?: ActionParam[];
 }
 
 /** A variable of a menu: what whoever opens it gives (as a name in its elements' expressions). */
@@ -238,7 +248,7 @@ export interface ActionParam {
 }
 
 export type TriggerKind = "tap" | "double" | "hold" | "hover" | "swipe-left" | "swipe-right" | "drag";
-export type EffectKind = "none" | "show" | "hide" | "toggle" | "scroll" | "link" | "action" | "part" | "menu" | "close";
+export type EffectKind = "none" | "show" | "hide" | "toggle" | "scroll" | "link" | "action" | "part" | "menu" | "close" | "message";
 
 export const TRIGGERS: Record<TriggerKind, string> = {
   tap: "Tap",
@@ -260,6 +270,7 @@ export const EFFECTS: Record<EffectKind, string> = {
   part: "Call the part's function",
   menu: "Open a menu",
   close: "Close the menu",
+  message: "Show a message",
 };
 
 /** One trigger of an element and what it does: an effect (on a target), then an optional script. */
@@ -271,8 +282,10 @@ export interface ElementAction {
   target?: string;
   /** Drag: ids of the elements and parts it can be dropped on. */
   dropOn?: string[];
-  /** Drag: dropped only where this is true (target, targetParent, targetValue, targetPart: what it is dropped on). */
+  /** Done only when this is true (read when it happens: input.… is what the player filled). Drag: dropped only where it is true (target, targetParent, targetValue, targetPart: what it is dropped on). */
   when?: string;
+  /** Message: the text shown, with {expressions}. */
+  message?: string;
   /** Part's function: of this element's part (default), or of the part it is dropped on (drag). */
   fnOf?: "self" | "target";
   /** Link: [[note]], an item… with {expressions}. */
@@ -410,6 +423,7 @@ export const ELEMENT_TYPES: Record<ElementType, { name: string; icon: string; co
   note: { name: "Note text", icon: "file-text", container: false, desc: "The tab's text, as in the vault." },
   script: { name: "Script", icon: "code", container: false, desc: "Drawn by its script (ctx.el, ctx.h…)." },
   input: { name: "Input", icon: "pencil-line", container: false, desc: "A number, a text or a choice the player fills: input.<its name> for the buttons' actions." },
+  page: { name: "Note page", icon: "book-open", container: false, desc: "A page an action gives: a note drawn as in Obsidian." },
 };
 
 /** A new menu, with nothing in it. */

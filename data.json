@@ -94,10 +94,11 @@
                                     "when": "part.points > 0",
                                     "actions": [
                                       {
-                                        "id": "cs-a-points",
+                                        "id": "open-183",
                                         "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "unlockMenu"
+                                        "effect": "menu",
+                                        "menu": "char-spend",
+                                        "when": "editable"
                                       }
                                     ]
                                   },
@@ -109,10 +110,11 @@
                                     "when": "part.pending > 0",
                                     "actions": [
                                       {
-                                        "id": "cs-a-skills",
+                                        "id": "open-184",
                                         "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "unlockMenu"
+                                        "effect": "menu",
+                                        "menu": "char-spend",
+                                        "when": "editable"
                                       }
                                     ]
                                   }
@@ -149,15 +151,6 @@
                         "type": "group",
                         "style": "cs-vital{part.off('hp') || part.off('current_hp') ? ' cs-off' : ''}",
                         "when": "part.hpMax > 0",
-                        "actions": [
-                          {
-                            "id": "cs-a8",
-                            "trigger": "tap",
-                            "effect": "part",
-                            "fn": "vital",
-                            "args": "\"hp\""
-                          }
-                        ],
                         "children": [
                           {
                             "id": "cs-row-11",
@@ -169,12 +162,6 @@
                                 "type": "text",
                                 "label": "Vie",
                                 "style": "cs-label"
-                              },
-                              {
-                                "id": "cs-text-10",
-                                "type": "text",
-                                "label": "{part.hp} / {part.hpMax}",
-                                "style": "cs-vital-num"
                               }
                             ]
                           },
@@ -183,7 +170,12 @@
                             "type": "bar",
                             "path": "part.hp",
                             "max": "part.hpMax",
-                            "style": "cs-bar hp{part.hpLow ? ' low' : ''}"
+                            "style": "cs-bar hp{part.hpLow ? ' low' : ''}",
+                            "editable": true,
+                            "writes": "current_hp",
+                            "showValue": true,
+                            "min": "-part.hpMax",
+                            "editWhen": "!part.off('hp') && !part.off('current_hp')"
                           }
                         ]
                       },
@@ -192,15 +184,6 @@
                         "type": "group",
                         "style": "cs-vital{part.off('mp') || part.off('current_mp') ? ' cs-off' : ''}",
                         "when": "part.mpMax > 0",
-                        "actions": [
-                          {
-                            "id": "cs-a13",
-                            "trigger": "tap",
-                            "effect": "part",
-                            "fn": "vital",
-                            "args": "\"mp\""
-                          }
-                        ],
                         "children": [
                           {
                             "id": "cs-row-16",
@@ -212,12 +195,6 @@
                                 "type": "text",
                                 "label": "Crystal",
                                 "style": "cs-label"
-                              },
-                              {
-                                "id": "cs-text-15",
-                                "type": "text",
-                                "label": "{part.mp} / {part.mpMax}",
-                                "style": "cs-vital-num"
                               }
                             ]
                           },
@@ -226,7 +203,12 @@
                             "type": "bar",
                             "path": "part.mp",
                             "max": "part.mpMax",
-                            "style": "cs-bar mp{part.mpLow ? ' low' : ''}"
+                            "style": "cs-bar mp{part.mpLow ? ' low' : ''}",
+                            "editable": true,
+                            "writes": "current_mp",
+                            "showValue": true,
+                            "min": "0",
+                            "editWhen": "!part.off('mp') && !part.off('current_mp')"
                           }
                         ]
                       },
@@ -296,11 +278,16 @@
                         "style": "cs-cond{isOff ? ' cs-cond-off' : ''}",
                         "actions": [
                           {
-                            "id": "cs-applied-tap",
+                            "id": "open-189",
                             "trigger": "tap",
-                            "effect": "part",
-                            "fn": "appliedInfo",
-                            "args": "[item]"
+                            "effect": "menu",
+                            "menu": "char-effect",
+                            "params": [
+                              {
+                                "key": "applied",
+                                "value": "item"
+                              }
+                            ]
                           }
                         ],
                         "children": [
@@ -329,11 +316,24 @@
                         "style": "cs-slot filled{off ? ' cs-off' : ''}",
                         "actions": [
                           {
-                            "id": "cs-a26",
+                            "id": "open-190",
                             "trigger": "tap",
-                            "effect": "part",
-                            "fn": "statMenu",
-                            "args": "[item]"
+                            "effect": "message",
+                            "message": "{item.name} is turned off.",
+                            "when": "item.off"
+                          },
+                          {
+                            "id": "open-191",
+                            "trigger": "tap",
+                            "effect": "menu",
+                            "menu": "char-stat",
+                            "params": [
+                              {
+                                "key": "stat",
+                                "value": "item"
+                              }
+                            ],
+                            "when": "!item.off"
                           },
                           {
                             "id": "cs-a27",
@@ -396,11 +396,31 @@
                         "style": "cs-slot cs-magic {cls}{on ? ' filled' : ''}{off ? ' cs-off' : ''}",
                         "actions": [
                           {
-                            "id": "cs-a32",
+                            "id": "open-192",
                             "trigger": "tap",
-                            "effect": "part",
-                            "fn": "cast",
-                            "args": "[item]"
+                            "effect": "message",
+                            "message": "{item.name} is turned off.",
+                            "when": "item.off"
+                          },
+                          {
+                            "id": "open-193",
+                            "trigger": "tap",
+                            "effect": "message",
+                            "message": "No mastery of {item.name}.",
+                            "when": "!item.off && !item.on"
+                          },
+                          {
+                            "id": "open-194",
+                            "trigger": "tap",
+                            "effect": "menu",
+                            "menu": "char-magic",
+                            "params": [
+                              {
+                                "key": "magic",
+                                "value": "item"
+                              }
+                            ],
+                            "when": "item.on && !item.off"
                           }
                         ],
                         "children": [
@@ -539,8 +559,8 @@
                 "ownOnly": true,
                 "block": "statblock",
                 "statblock": "Aerethios - Player",
-                "setup": "// Character sheet: numbers read from the statblock, dice rolls, life and crystal changes.\n// Stat checks: 1d20 + modifier, modifier = (stat - 10) / 2 rounded down (20 → +5), or a skill's bonus (\"skills\" action).\n// Magic: (die + mastery) × crystals; the die comes from the element's value.\nconst d = ctx.data || {};\n// What the DM applied (effects of the \"conditions\" action, DM view → Players: effects). A field turned off is\n// greyed out here; a roll mode changes the dice of the field's rolls (advantage: 1d20 → 2d20kh1, 3d6 → 4d6kh3).\nconst ROLL_MODES = { advantage: \"Advantage\", disadvantage: \"Disadvantage\", average: \"Average\", sum: \"Sum\", dropLowest: \"Drop lowest\", dropHighest: \"Drop highest\", lowest: \"Lowest\", highest: \"Highest\", countOdd: \"Count odd\", countEven: \"Count even\", exploding: \"Exploding\" };\n/** Changes of the dice themselves, added up: how many dice (\"quantity\", +1 / -1), how many faces (\"faces\", +2: d6 → d8). */\nconst ADJUSTS = { quantity: \"dice\", faces: \"faces\" };\nconst MODE_MARKS = { advantage: \"▲\", disadvantage: \"▼\" };\nconst UNIT_NAMES = { tour: \"turn\", jour: \"day\" };\n/** The changes of an applied entry (older entries: one field and its value). */\nfunction changesOf(a) {\n  if (Array.isArray(a.changes)) return a.changes.filter((c) => c && c.field != null);\n  if (a.field == null) return [];\n  const v = String(a.value == null ? \"\" : a.value).trim();\n  const kind = !v ? \"off\" : /^(avantage|advantage)$/i.test(v) ? \"advantage\" : /^(d[ée]savantage|disadvantage)$/i.test(v) ? \"disadvantage\" : /^[+-]?\\s*\\d+([.,]\\d+)?$/.test(v) ? \"add\" : \"set\";\n  return [{ field: a.field, label: a.label, kind, value: v.replace(/^=\\s*/, \"\") }];\n}\n/** \"Force -2\", \"AC = 12\", \"Force: advantage\". */\nfunction changeText(c) {\n  const name = c.label || c.field;\n  const v = String(c.value == null ? \"\" : c.value).trim();\n  if (c.kind === \"add\") return name + \" \" + (/^[+-]/.test(v) ? v : \"+\" + v);\n  if (c.kind === \"set\") return name + \" = \" + v;\n  if (c.kind === \"item\") return name + \" + \" + v;\n  if (ADJUSTS[c.kind]) return name + \": \" + ADJUSTS[c.kind] + \" \" + (/^[+-]/.test(v) ? v : \"+\" + (v || 2));\n  return name + \": \" + (c.kind === \"off\" ? \"off\" : String(ROLL_MODES[c.kind] || c.kind).toLowerCase());\n}\nconst applied = (Array.isArray(d.applied) ? d.applied : [])\n  .filter((a) => a && a.name)\n  .map((a) => {\n    const changes = changesOf(a);\n    const left = Number(a.left) || 1;\n    const unit = UNIT_NAMES[a.unit] || a.unit;\n    return { ...a, changes, effects: changes.map(changeText).join(\"\\n\"), dur: unit ? left + \" \" + unit + (left > 1 ? \"s\" : \"\") : \"\", isOff: changes.length > 0 && changes.every((c) => c.kind === \"off\") };\n  });\n/** The applied changes on a field, or on the list holding it (\"stats\" holds \"stats.0\"). */\nconst changesOn = (f) => applied.flatMap((a) => a.changes).filter((c) => String(c.field) === String(f) || String(c.field) === String(f).split(\".\")[0]);\nconst off = (f) => changesOn(f).some((c) => c.kind === \"off\");\n/** How a field's rolls are made (\"\": as usual). Advantage and disadvantage cancel out; another mode wins (the latest applied). */\nfunction modeOf(f) {\n  let net = 0;\n  let other = \"\";\n  for (const c of changesOn(f)) {\n    if (c.kind === \"advantage\") net++;\n    else if (c.kind === \"disadvantage\") net--;\n    else if (ROLL_MODES[c.kind]) other = c.kind;\n  }\n  return other || (net > 0 ? \"advantage\" : net < 0 ? \"disadvantage\" : \"\");\n}\n/** A formula's dice rolled another way: advantage 1d20 → 2d20kh1, 3d6 → 4d6kh3; lowest 3d6 → 3d6kl1… */\n/** The dice changes on a field: { n: dice added, faces: faces added }. */\nfunction adjustOf(f) {\n  const out = { n: 0, faces: 0 };\n  for (const c of changesOn(f)) {\n    const v = parseInt(String(c.value == null ? \"\" : c.value).replace(/\\s/g, \"\"), 10);\n    if (c.kind === \"quantity\") out.n += v || 0;\n    else if (c.kind === \"faces\") out.faces += isNaN(v) ? 2 : v;\n  }\n  return out;\n}\n/** A field's formula: its dice changed (quantity, faces), then rolled its way (its mode). */\nfunction diceFor(formula, f) {\n  const a = adjustOf(f);\n  const changed = String(formula).replace(/(\\d*)d(\\d+)/gi, (all, n, sides) => Math.max(1, (n === \"\" ? 1 : Number(n)) + a.n) + \"d\" + Math.max(2, Number(sides) + a.faces));\n  return withMode(changed, modeOf(f));\n}\nfunction withMode(formula, mode) {\n  if (!mode || mode === \"sum\") return formula;\n  return String(formula).replace(/(\\d*)d(\\d+)/gi, (all, n, sides) => {\n    const k = n === \"\" ? 1 : Number(n);\n    const dice = k + \"d\" + sides;\n    if (mode === \"advantage\") return k + 1 + \"d\" + sides + \"kh\" + k;\n    if (mode === \"disadvantage\") return k + 1 + \"d\" + sides + \"kl\" + k;\n    if (mode === \"highest\") return dice + \"kh1\";\n    if (mode === \"lowest\") return dice + \"kl1\";\n    // (one die alone is never dropped)\n    if (mode === \"dropLowest\") return k > 1 ? dice + \"dl1\" : dice;\n    if (mode === \"dropHighest\") return k > 1 ? dice + \"dh1\" : dice;\n    if (mode === \"exploding\") return dice + \"!\";\n    if (mode === \"average\") return dice + \"avg\";\n    if (mode === \"countOdd\") return dice + \"odd\";\n    if (mode === \"countEven\") return dice + \"even\";\n    return dice;\n  });\n}\nconst STATS = [\"Force\", \"Dextérité\", \"Mental\", \"Perception\", \"Charisme\"];\nconst ELEMENTS = [[\"Air\", \"air\"], [\"Eau\", \"water\"], [\"Roche\", \"rock\"], [\"Feu\", \"fire\"], [\"Foudre\", \"storm\"], [\"Lumière\", \"light\"], [\"Ténèbres\", \"dark\"]];\nconst HOUSES = [\"Arvens\", \"Runild\", \"Scienctes\", \"Templis\"];\n\n/** \"10+10\" → 20, \"4 +100\" → 104, 13 → 13, \"Platine 2\" → 2. */\nconst total = (v) => (String(v ?? \"\").match(/[+-]?\\s*\\d+(\\.\\d+)?/g) || []).reduce((s, x) => s + parseFloat(x.replace(/\\s/g, \"\")), 0);\nconst signed = (n) => (n >= 0 ? \"+\" : \"\") + n;\nconst modOf = (score) => Math.floor((score - 10) / 2);\nconst blank = (v) => v === undefined || v === null || v === \"\";\nconst later = (fn) => setTimeout(fn, 1100); // after the dice land\n\n// ---------- numbers ----------\nconst hpMax = total(d.hp);\nconst mpMax = total(d.mp);\nconst hp = blank(d.current_hp) ? hpMax : total(d.current_hp);\nconst mp = blank(d.current_mp) ? mpMax : total(d.current_mp);\nconst mastery = total(d.magic_mastery);\n// Skills, and what can be unlocked (the \"skills\" action reads the rules notes); without it, plain rolls.\nconst known = await Promise.resolve(ctx.get(\"skills\", {})).catch(() => null);\nconst points = known ? known.points : 0;\n\nconst stats = STATS.map((name, i) => {\n  const score = total((d.stats || [])[i]);\n  const k = known && known.stats[i];\n  const mod = k ? k.mod : modOf(score);\n  return { ...(k || {}), pending: (k && k.pending) || 0, name, short: name.slice(0, 3).toUpperCase(), score, mod, modText: signed(mod) };\n});\nconst mental = stats[2].mod;\n\nconst dieOf = (b) => (b <= 0 ? null : b <= 4 ? \"1d4\" : b <= 8 ? \"1d6\" : b <= 12 ? \"1d8\" : b <= 16 ? \"1d10\" : b <= 19 ? \"1d12\" : \"1d20\");\nstats.forEach((s, i) => {\n  s.off = off(\"stats.\" + i);\n  s.field = \"stats.\" + i;\n  s.mode = modeOf(s.field);\n  if (diceFor(\"1d20\", s.field) !== \"1d20\") s.modText += \" \" + (MODE_MARKS[s.mode] || \"◆\");\n});\nconst magic = ELEMENTS.map(([name, cls], i) => {\n  const raw = (d.magic || [])[i] ?? 0;\n  const m = String(raw).replace(/\\s/g, \"\").match(/^(\\d+(?:\\.\\d+)?)(.*)$/);\n  const base = m ? parseFloat(m[1]) : 0;\n  const bonus = m ? total(m[2]) : 0;\n  const die = dieOf(base);\n  return { name, cls, raw, bonus, die, on: !!die, formula: die ? die + (bonus ? signed(bonus) : \"\") : \"—\" };\n});\n\nmagic.forEach((m, i) => {\n  m.off = off(\"magic.\" + i);\n  m.field = \"magic.\" + i;\n});\nconst houses = HOUSES.map((name, i) => {\n  const value = (d.houses || [])[i] ?? 0;\n  return { name, value, on: total(value) > 0 || /[a-z]/i.test(String(value)) };\n});\n\nhouses.forEach((h, i) => (h.off = off(\"houses.\" + i)));\n\n// ---------- writing the statblock ----------\n/** Sets a top-level key of the tab's statblock (added after its max line if missing), saves, redraws. */\nasync function setKey(key, value, after) {\n  if (!ctx.editable) return ctx.toast(\"This sheet is read-only.\");\n  const lines = ctx.markdown.split(\"\\n\");\n  const start = lines.findIndex((l) => /^\\s*(\\x60{3,}|~{3,})\\s*statblock\\s*$/i.test(l));\n  if (start < 0) return;\n  let end = lines.findIndex((l, i) => i > start && /^\\s*(\\x60{3,}|~{3,})\\s*$/.test(l));\n  if (end < 0) end = lines.length;\n  const line = key + \": \" + value;\n  const at = lines.findIndex((l, i) => i > start && i < end && new RegExp(\"^\" + key + \"\\\\s*:\").test(l));\n  if (at >= 0) lines[at] = line;\n  else {\n    const prev = lines.findIndex((l, i) => i > start && i < end && new RegExp(\"^\" + after + \"\\\\s*:\").test(l));\n    lines.splice(prev >= 0 ? prev + 1 : end, 0, line);\n  }\n  ctx.setMarkdown(lines.join(\"\\n\"));\n  await ctx.save();\n  ctx.redraw();\n}\n\n// ---------- rolls ----------\nfunction rollCheck(label, mod, extra = 0, field = \"\") {\n  // The field's dice (quantity, faces) and roll mode (advantage: the best of two d20…).\n  const r = ctx.roll(diceFor(\"1d20\", field) + signed(mod + extra));\n  const die = /^(average|countOdd|countEven)$/.test(modeOf(field)) ? {} : r.dice.find((x) => !x.dropped) || {};\n  const d20 = die.value === die.sides ? 20 : die.value;\n  if (d20 === 20) later(() => ctx.toast(\"✦ \" + label + \": critical success!\"));\n  else if (d20 === 1) later(() => ctx.toast(label + \": critical failure…\"));\n  return r;\n}\n\n// ---------- attributes and skills ----------\nconst plural = (n, word) => n + \" \" + word + (n > 1 ? \"s\" : \"\");\nconst leftText = (s) => [s.left.main && plural(s.left.main, \"main\"), s.left.secondary && plural(s.left.secondary, \"secondary\"), s.left.final && (s.open.cancel.length ? \"a 2nd final or a penalty to remove\" : plural(s.left.final, \"final\"))].filter(Boolean).join(\", \");\n/** A final's text once its penalty is removed (its \"-\" lines, up to the next \"+\"). */\nconst withoutMalus = (info) => {\n  let out = false;\n  return String(info || \"\").split(/<br\\s*\\/?>/i).filter((l) => !(out = /^\\s*-/.test(l) || (out && !/^\\s*\\+/.test(l)))).join(\"<br>\");\n};\n/** A rule's text without its markdown. */\nconst infoText = (info) => String(info || \"\").split(/<br\\s*\\/?>/i).map((l) => l.replace(/ \\\\?\\* /g, \" × \").replace(/\\[\\[(?:[^\\]|]*\\|)?([^\\]]*)\\]\\]/g, \"$1\").replace(/[*`\\\\]/g, \"\").trim()).filter(Boolean).join(\"\\n\");\n\nconst svg = (paths) => '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">' + paths + \"</svg>\";\nconst EYE = '<path d=\"M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>';\nconst ICONS = {\n  skills: svg('<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>'),\n  shown: svg(EYE),\n  hidden: svg(EYE + '<path d=\"m3 3 18 18\"/>'),\n};\n\nfunction statMenu(s) {\n  if (s.off) return ctx.toast(s.name + \" is turned off.\");\n  ctx.ui.sheet({\n    title: s.name + \" \" + s.score,\n    icons: s.owned ? [{ icon: ICONS.skills, label: \"Skills\", badge: ctx.editable && s.pending ? \"✦ \" + s.pending : \"\", run: () => skillList(s) }] : [],\n    fields: [[\"Die\", diceFor(\"1d20\", s.field)], [\"Modifier\", s.modText]],\n    actions: [\n      { label: (s.mode ? ROLL_MODES[s.mode] + \" (\" : \"Normal (\") + s.modText + \")\", cta: true, run: () => rollCheck(s.name, s.mod, 0, s.field) },\n      ...(s.skills || []).map((k) => ({ label: k.name + \" (\" + signed(k.bonus) + \")\", run: () => rollCheck(s.name + \" (\" + k.name + \")\", k.bonus, 0, s.field) })),\n      ...(ctx.editable && s.max > 0 ? [{ label: \"✦ Raise (\" + plural(points, \"point\") + \")\", run: () => raiseMenu(s) }] : []),\n    ],\n  });\n}\n\n/**\n * The skills of an attribute. The eye shows or hides those not unlocked (shown at first when one can be unlocked);\n * those marked ✦ can be unlocked now, by a tap.\n */\nfunction skillList(s, show = ctx.editable && s.pending > 0) {\n  const can = ctx.editable && s.pending > 0;\n  const about = (x) => [x.type, infoText(x.info)].filter(Boolean).join(\"\\n\");\n  const have = (kind) => s.owned.filter((x) => x.kind === kind);\n  const canPick = (kind, x) => can && s.left[kind] > 0 && s.open[kind].some((o) => o.name === x.name && o.of === x.of);\n  const owned = (x, more) => ({ label: \"✓ \" + x.name + (x.free ? \" (no penalty)\" : \"\"), text: about(x), ...more });\n  const pick = (kind, x) => ({ run: () => confirmPick(s, kind, x) });\n  const locked = (kind, x, more) => ({ dim: true, label: \"🔒 \" + x.name + (canPick(kind, x) ? \" ✦\" : \"\"), text: about(x), ...(canPick(kind, x) ? pick(kind, x) : {}), ...more });\n  const mains = { group: \"Main and secondary\" };\n  const under = { ...mains, indent: true };\n  const finals = { group: \"Finals\" };\n  const lockedOf = (kind) => (show ? s.locked[kind] : []);\n  const secondaries = (main) => [\n    ...have(\"secondary\").filter((x) => x.of === main).map((x) => owned(x, under)),\n    ...lockedOf(\"secondary\").filter((x) => x.of === main).map((x) => locked(\"secondary\", x, under)),\n    ...(show && can && s.left.secondary ? s.open.secondary : []).filter((x) => x.custom && x.of === main).map((x) => ({ ...under, dim: true, label: \"🔒 New secondary ✦\", text: \"To make with the DM\", ...pick(\"secondary\", x) })),\n  ];\n  const list = [\n    // Each main skill, then its secondaries.\n    ...have(\"main\").flatMap((m) => [owned(m, mains), ...secondaries(m.name)]),\n    ...lockedOf(\"main\").flatMap((m) => [locked(\"main\", m, mains), ...secondaries(m.name)]),\n    // Each final, then (attribute at 20) the choice to remove its penalty; the other finals are the other choice.\n    ...have(\"final\").flatMap((x) => [\n      owned(x.free ? { ...x, info: withoutMalus(x.info) } : x, finals),\n      ...(can && s.left.final ? s.open.cancel : []).filter((o) => o.name === x.name).map((o) => ({ ...finals, indent: true, dim: true, label: \"Remove the penalty ✦\", text: infoText(o.info), ...pick(\"cancel\", o) })),\n    ]),\n    ...lockedOf(\"final\").map((x) => locked(\"final\", x, finals)),\n  ];\n  ctx.ui.sheet({\n    title: \"Skills · \" + s.name,\n    icons: [{ icon: show ? ICONS.shown : ICONS.hidden, label: show ? \"Hide the skills not unlocked\" : \"Show the skills not unlocked\", run: () => skillList(s, !show) }],\n    text: can ? \"To unlock: \" + leftText(s) + \".\" + (show ? \" Tap a ✦ line to pick it.\" : \"\") : list.length ? \"\" : \"No skill unlocked.\",\n    list,\n    actions: [{ label: \"Back\", run: () => statMenu(s) }],\n  });\n}\n\nfunction confirmPick(s, kind, x) {\n  ctx.ui.sheet({\n    title: (kind === \"cancel\" ? \"Remove the penalty of \" + x.name : x.custom ? \"New secondary of \" + x.of : \"Unlock \" + x.name) + \"?\",\n    text: [x.custom ? \"\" : x.of, x.type].filter(Boolean).join(\" · \"),\n    list: x.info ? [{ label: kind === \"cancel\" ? \"Penalty removed\" : \"Effect\", text: infoText(x.info) }] : [],\n    inputs: x.custom ? [{ key: \"name\", label: \"Name (chosen with the DM)\", type: \"text\" }] : [],\n    actions: [\n      { label: \"Unlock\", cta: true, ready: (v) => !x.custom || String(v.name || \"\").trim(), run: (v) => ctx.call(\"skills\", { op: \"unlock\", kind, stat: s.name, name: x.custom ? v.name : x.name, of: x.of }) },\n      { label: \"Back\", run: () => skillList(s) },\n    ],\n    // Attribute at 20: one or the other.\n    notes: s.left.final === 1 && s.open.cancel.length ? [kind === \"final\" && \"With this 2nd final, you can't remove a penalty.\", kind === \"cancel\" && \"Removing this penalty, you can't take a 2nd final.\"] : [],\n  });\n}\n\nfunction raiseMenu(s) {\n  const raise = (n, lose) => ctx.call(\"skills\", { op: \"raise\", stat: s.name, n, lose });\n  ctx.ui.sheet({\n    title: \"Raise · \" + s.name + \" \" + s.base,\n    text: plural(points, \"point\") + \" to spend\",\n    inputs: [{ key: \"n\", label: \"Points\", type: \"number\", value: 1, min: 1, max: s.max, stepper: true }],\n    actions: [{ label: \"Confirm\", cta: true, run: (x) => (s.base + x.n > known.top && s.loses.length ? warnLoss(s, x.n, raise) : raise(x.n)) }],\n  });\n}\n\n/** The attribute goes above the highest one: the finals of that one are lost. */\nfunction warnLoss(s, n, raise) {\n  const many = s.loses.length > 1;\n  ctx.ui.sheet({\n    title: \"⚠ \" + (many ? \"Finals lost\" : \"Final lost\"),\n    text: s.name + \" would go to \" + (s.base + n) + \" and become your highest attribute. You will lose:\",\n    list: s.loses.map((f) => {\n      const own = (stats.find((x) => x.name === f.stat).owned || []).find((x) => x.kind === \"final\" && x.name === f.name) || {};\n      return { label: f.name + \" (\" + f.stat + \")\", text: infoText(own.free ? withoutMalus(own.info) : own.info) };\n    }),\n    actions: [\n      { label: \"Cancel\", cta: true, run: () => raiseMenu(s) },\n      { label: \"Raise and lose \" + (many ? \"these finals\" : \"this final\"), run: () => raise(n, true) },\n    ],\n  });\n}\n\nfunction unlockMenu() {\n  if (!ctx.editable) return;\n  const can = stats.filter((s) => s.pending || s.max > 0);\n  ctx.ui.sheet({\n    title: \"To spend\",\n    text: can.length ? [points && plural(points, \"attribute point\"), known.pending && plural(known.pending, \"skill\")].filter(Boolean).join(\" · \") : \"Nothing to unlock for now.\",\n    actions: can.flatMap((s) => [\n      ...(s.pending ? [{ label: s.name + \": \" + leftText(s), cta: true, run: () => skillList(s) }] : []),\n      ...(s.max > 0 ? [{ label: \"Raise \" + s.name + \" (\" + s.base + \")\", run: () => raiseMenu(s) }] : []),\n    ]),\n  });\n}\n\nconst VITALS = {\n  hp: { key: \"current_hp\", after: \"hp\", label: \"Life\", cur: hp, max: hpMax, down: \"Damage\", up: \"Heal\", floor: -Infinity },\n  mp: { key: \"current_mp\", after: \"mp\", label: \"Crystal\", cur: mp, max: mpMax, down: \"Spend\", up: \"Recover\", floor: 0 },\n};\n\nreturn {\n  applied,\n  off,\n  /** Tap on an effect: its name, then its description and how long it lasts, then what it changes. */\n  appliedInfo(a) {\n    ctx.ui.sheet({ title: a.name, text: [[a.desc, a.dur && \"⏱ \" + a.dur].filter(Boolean).join(\"\\t\"), a.effects].filter(Boolean).join(\"\\n\") });\n  },\n  hp, hpMax, mp, mpMax, mastery, points, stats, magic, houses,\n  hpLow: hp <= hpMax / 4,\n  mpLow: mp <= mpMax / 4,\n\n  /** Tap on a bar: damage, heal, refill. */\n  vital(kind) {\n    if (off(kind) || off(VITALS[kind].key)) return ctx.toast(VITALS[kind].label + \" is turned off.\");\n    const v = VITALS[kind];\n    const set = (n) => setKey(v.key, Math.max(v.floor, n), v.after);\n    ctx.ui.sheet({\n      title: v.label,\n      text: v.cur + \" / \" + v.max,\n      inputs: [{ key: \"n\", label: \"Amount\", type: \"number\", value: 1, min: 0, stepper: true }],\n      actions: [\n        { label: \"− \" + v.down, run: (x) => set(v.cur - (Number(x.n) || 0)) },\n        { label: \"+ \" + v.up, cta: true, run: (x) => set(v.cur + (Number(x.n) || 0)) },\n        { label: \"Back to max (\" + v.max + \")\", run: () => set(v.max) },\n      ],\n    });\n  },\n\n  pending: known ? known.pending : 0,\n\n  /** Hold on a stat: 1d20 + its modifier, at once. */\n  rollStat(s) {\n    if (s.off) return ctx.toast(s.name + \" is turned off.\");\n    rollCheck(s.name, s.mod, 0, s.field);\n  },\n\n  /** Tap on a stat: which roll (plain, or one of the character's skills), and what can be unlocked. */\n  statMenu,\n  /** Tap on the badges: the attributes with something to unlock or raise. */\n  unlockMenu,\n\n  /** Tap on an element: a spell for some crystals, or a utility check. */\n  cast(m) {\n    if (m.off) return ctx.toast(m.name + \" is turned off.\");\n    if (!m.on) return ctx.toast(\"No mastery of \" + m.name + \".\");\n    // One die per crystal, each with its bonus and the mastery: 3 crystals of 1d10+1 → 3d10+3.\n    const sides = m.die.slice(m.die.indexOf(\"d\"));\n    const flat = m.bonus + mastery;\n    const formula = (n) => n + sides + (n * flat ? signed(n * flat) : \"\");\n    ctx.ui.sheet({\n      title: \"Magic of \" + m.name,\n      text: \"(1\" + sides + (flat ? signed(flat) : \"\") + \") per crystal · \" + mp + \" crystals left\",\n      inputs: [{ key: \"n\", label: \"Crystals\", type: \"number\", value: 1, min: 1, max: Math.max(1, mp), stepper: true }],\n      actions: [\n        {\n          label: \"Cast\",\n          cta: true,\n          run: async (x) => {\n            const n = Math.max(1, Number(x.n) || 1);\n            if (n > mp) return ctx.toast(\"Not enough crystals.\");\n            const f = diceFor(formula(n), m.field);\n            const r = ctx.roll(f);\n            later(() => ctx.toast(m.name + \" (\" + f + \"): \" + r.total + \" damage\"));\n            await setKey(\"current_mp\", mp - n, \"mp\");\n          },\n        },\n        { label: \"Utility (1d20\" + signed(mental) + \")\", run: () => rollCheck(m.name, mental, 0, stats[2].field) },\n      ],\n    });\n  },\n\n  /** Tap on a learning: 1d20 + its level. */\n  rollLearning(l) {\n    if (off(\"learnings\")) return ctx.toast(\"Learnings are turned off.\");\n    rollCheck(l.name, total(l.desc), 0, \"learnings\");\n  },\n};\n",
-                "css": "/* Same look as the Inventaire tab: cards, slots (dashed when empty), small uppercase labels. */\n.cs-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px 4px; gap: 2px; text-align: center; align-items: center; transition: transform 0.1s, background 0.15s; user-select: none; -webkit-user-select: none; }\n.cs-slot.filled { border-style: solid; background: var(--background-secondary); }\n.cs-slot.filled:active, .cs-vital:active, .cs-avatar:active { transform: scale(0.95); }\n.cs-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }\n.cs-big { font-size: 22px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--text-normal); }\n.cs-mod { font-weight: 700; font-size: 13px; color: var(--text-accent); font-variant-numeric: tabular-nums; }\n.cs-hint { font-size: 11px; color: var(--text-faint); text-align: center; }\n\n/* Header */\n.cs-hero-top { flex-wrap: nowrap; gap: 14px; }\n.cs-avatar { width: 76px; height: 76px; flex: none; object-fit: cover; border-radius: 50%; border: 2px solid var(--interactive-accent); box-shadow: 0 0 0 3px var(--background-secondary), 0 2px 10px rgba(0, 0, 0, 0.35); transition: transform 0.1s; }\n.cs-portrait { width: 100%; max-height: 55vh; object-fit: contain; }\n.cs-id { gap: 4px; flex: 1; min-width: 0; }\n.cs-name { font-size: 1.5em; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }\n.cs-badges { gap: 6px; }\n.cs-badge { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--interactive-accent); color: var(--text-on-accent); white-space: nowrap; }\n.cs-glow { background: var(--color-yellow, #e0b000); color: #1e1e1e; animation: cs-glow 1.6s ease-in-out infinite; }\n@keyframes cs-glow { 50% { box-shadow: 0 0 12px var(--color-yellow, #e0b000); } }\n\n/* Life and crystals */\n.cs-vital { gap: 4px; transition: transform 0.1s; }\n.cs-vital-head { justify-content: space-between; flex-wrap: nowrap; }\n.cs-vital-num { font-weight: 800; font-variant-numeric: tabular-nums; }\n.cs-vital-max { color: var(--text-faint); font-weight: 600; }\n.cs-bar.ph-meter { height: 14px; border-radius: 7px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35); }\n.cs-bar.ph-meter > div { border-radius: 7px; transition: width 0.4s ease; }\n.cs-bar.hp > div { background: linear-gradient(90deg, #a1221b, var(--color-red, #e5484d)); }\n.cs-bar.mp > div { background: linear-gradient(90deg, #1f4fbf, var(--color-cyan, #3ab7e0)); }\n.cs-bar.full > div { background: linear-gradient(90deg, var(--color-orange, #f08c00), var(--color-yellow, #e0b000)); }\n.cs-bar.low > div { animation: cs-pulse 1s ease-in-out infinite; }\n@keyframes cs-pulse { 50% { opacity: 0.4; } }\n.cs-tiles { gap: 8px; }\n.cs-tiles .cs-slot { padding: 6px 4px; }\n.cs-tiles .cs-big { font-size: 18px; }\n\n/* Magic: a color per element */\n.cs-magic { border-top-width: 3px; }\n.cs-magic:not(.filled) { opacity: 0.45; }\n.cs-magic.air { border-top-color: #8fd6c4; }\n.cs-magic.water { border-top-color: #3a8ee6; }\n.cs-magic.rock { border-top-color: #a07a4f; }\n.cs-magic.fire { border-top-color: #e5533d; }\n.cs-magic.storm { border-top-color: #c9a7ff; }\n.cs-magic.light { border-top-color: #f2cc3a; }\n.cs-magic.dark { border-top-color: #6b3fa0; }\n.cs-res-name { font-weight: 700; white-space: nowrap; color: var(--text-accent); }\n\n/* What the DM applied (DM view → Players: effects) */\n.cs-applied .ph-group { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; }\n.cs-cond { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--color-orange, #f08c00); background: var(--background-secondary); font-size: 13px; font-weight: 600; flex: none; }\n.cs-cond:active { transform: scale(0.95); }\n.cs-cond.cs-cond-off { border-color: var(--text-faint); color: var(--text-muted); }\n/* A field the DM turned off */\n.cs-off { opacity: 0.35; filter: grayscale(1); }\n.cs-slot.cs-off { border-style: dashed; }\n"
+                "setup": "// Character sheet: numbers read from the statblock, dice rolls, life and crystal changes.\n// Stat checks: 1d20 + modifier, modifier = (stat - 10) / 2 rounded down (20 → +5), or a skill's bonus (\"skills\" action).\n// Magic: (die + mastery) × crystals; the die comes from the element's value.\nconst d = ctx.data || {};\n// What the DM applied (effects of the \"conditions\" action, DM view → Players: effects). A field turned off is\n// greyed out here; a roll mode changes the dice of the field's rolls (advantage: 1d20 → 2d20kh1, 3d6 → 4d6kh3).\nconst ROLL_MODES = { advantage: \"Advantage\", disadvantage: \"Disadvantage\", average: \"Average\", sum: \"Sum\", dropLowest: \"Drop lowest\", dropHighest: \"Drop highest\", lowest: \"Lowest\", highest: \"Highest\", countOdd: \"Count odd\", countEven: \"Count even\", exploding: \"Exploding\" };\n/** Changes of the dice themselves, added up: how many dice (\"quantity\", +1 / -1), how many faces (\"faces\", +2: d6 → d8). */\nconst ADJUSTS = { quantity: \"dice\", faces: \"faces\" };\nconst MODE_MARKS = { advantage: \"▲\", disadvantage: \"▼\" };\nconst UNIT_NAMES = { tour: \"turn\", jour: \"day\" };\n/** The changes of an applied entry (older entries: one field and its value). */\nfunction changesOf(a) {\n  if (Array.isArray(a.changes)) return a.changes.filter((c) => c && c.field != null);\n  if (a.field == null) return [];\n  const v = String(a.value == null ? \"\" : a.value).trim();\n  const kind = !v ? \"off\" : /^(avantage|advantage)$/i.test(v) ? \"advantage\" : /^(d[ée]savantage|disadvantage)$/i.test(v) ? \"disadvantage\" : /^[+-]?\\s*\\d+([.,]\\d+)?$/.test(v) ? \"add\" : \"set\";\n  return [{ field: a.field, label: a.label, kind, value: v.replace(/^=\\s*/, \"\") }];\n}\n/** \"Force -2\", \"AC = 12\", \"Force: advantage\". */\nfunction changeText(c) {\n  const name = c.label || c.field;\n  const v = String(c.value == null ? \"\" : c.value).trim();\n  if (c.kind === \"add\") return name + \" \" + (/^[+-]/.test(v) ? v : \"+\" + v);\n  if (c.kind === \"set\") return name + \" = \" + v;\n  if (c.kind === \"item\") return name + \" + \" + v;\n  if (ADJUSTS[c.kind]) return name + \": \" + ADJUSTS[c.kind] + \" \" + (/^[+-]/.test(v) ? v : \"+\" + (v || 2));\n  return name + \": \" + (c.kind === \"off\" ? \"off\" : String(ROLL_MODES[c.kind] || c.kind).toLowerCase());\n}\nconst applied = (Array.isArray(d.applied) ? d.applied : [])\n  .filter((a) => a && a.name)\n  .map((a) => {\n    const changes = changesOf(a);\n    const left = Number(a.left) || 1;\n    const unit = UNIT_NAMES[a.unit] || a.unit;\n    return { ...a, changes, effects: changes.map(changeText).join(\"\\n\"), dur: unit ? left + \" \" + unit + (left > 1 ? \"s\" : \"\") : \"\", isOff: changes.length > 0 && changes.every((c) => c.kind === \"off\") };\n  });\n/** The applied changes on a field, or on the list holding it (\"stats\" holds \"stats.0\"). */\nconst changesOn = (f) => applied.flatMap((a) => a.changes).filter((c) => String(c.field) === String(f) || String(c.field) === String(f).split(\".\")[0]);\nconst off = (f) => changesOn(f).some((c) => c.kind === \"off\");\n/** How a field's rolls are made (\"\": as usual). Advantage and disadvantage cancel out; another mode wins (the latest applied). */\nfunction modeOf(f) {\n  let net = 0;\n  let other = \"\";\n  for (const c of changesOn(f)) {\n    if (c.kind === \"advantage\") net++;\n    else if (c.kind === \"disadvantage\") net--;\n    else if (ROLL_MODES[c.kind]) other = c.kind;\n  }\n  return other || (net > 0 ? \"advantage\" : net < 0 ? \"disadvantage\" : \"\");\n}\n/** A formula's dice rolled another way: advantage 1d20 → 2d20kh1, 3d6 → 4d6kh3; lowest 3d6 → 3d6kl1… */\n/** The dice changes on a field: { n: dice added, faces: faces added }. */\nfunction adjustOf(f) {\n  const out = { n: 0, faces: 0 };\n  for (const c of changesOn(f)) {\n    const v = parseInt(String(c.value == null ? \"\" : c.value).replace(/\\s/g, \"\"), 10);\n    if (c.kind === \"quantity\") out.n += v || 0;\n    else if (c.kind === \"faces\") out.faces += isNaN(v) ? 2 : v;\n  }\n  return out;\n}\n/** A field's formula: its dice changed (quantity, faces), then rolled its way (its mode). */\nfunction diceFor(formula, f) {\n  const a = adjustOf(f);\n  const changed = String(formula).replace(/(\\d*)d(\\d+)/gi, (all, n, sides) => Math.max(1, (n === \"\" ? 1 : Number(n)) + a.n) + \"d\" + Math.max(2, Number(sides) + a.faces));\n  return withMode(changed, modeOf(f));\n}\nfunction withMode(formula, mode) {\n  if (!mode || mode === \"sum\") return formula;\n  return String(formula).replace(/(\\d*)d(\\d+)/gi, (all, n, sides) => {\n    const k = n === \"\" ? 1 : Number(n);\n    const dice = k + \"d\" + sides;\n    if (mode === \"advantage\") return k + 1 + \"d\" + sides + \"kh\" + k;\n    if (mode === \"disadvantage\") return k + 1 + \"d\" + sides + \"kl\" + k;\n    if (mode === \"highest\") return dice + \"kh1\";\n    if (mode === \"lowest\") return dice + \"kl1\";\n    // (one die alone is never dropped)\n    if (mode === \"dropLowest\") return k > 1 ? dice + \"dl1\" : dice;\n    if (mode === \"dropHighest\") return k > 1 ? dice + \"dh1\" : dice;\n    if (mode === \"exploding\") return dice + \"!\";\n    if (mode === \"average\") return dice + \"avg\";\n    if (mode === \"countOdd\") return dice + \"odd\";\n    if (mode === \"countEven\") return dice + \"even\";\n    return dice;\n  });\n}\nconst STATS = [\"Force\", \"Dextérité\", \"Mental\", \"Perception\", \"Charisme\"];\nconst ELEMENTS = [[\"Air\", \"air\"], [\"Eau\", \"water\"], [\"Roche\", \"rock\"], [\"Feu\", \"fire\"], [\"Foudre\", \"storm\"], [\"Lumière\", \"light\"], [\"Ténèbres\", \"dark\"]];\nconst HOUSES = [\"Arvens\", \"Runild\", \"Scienctes\", \"Templis\"];\n\n/** \"10+10\" → 20, \"4 +100\" → 104, 13 → 13, \"Platine 2\" → 2. */\nconst total = (v) => (String(v ?? \"\").match(/[+-]?\\s*\\d+(\\.\\d+)?/g) || []).reduce((s, x) => s + parseFloat(x.replace(/\\s/g, \"\")), 0);\nconst signed = (n) => (n >= 0 ? \"+\" : \"\") + n;\nconst modOf = (score) => Math.floor((score - 10) / 2);\nconst blank = (v) => v === undefined || v === null || v === \"\";\nconst later = (fn) => setTimeout(fn, 1100); // after the dice land\n\n// ---------- numbers ----------\nconst hpMax = total(d.hp);\nconst mpMax = total(d.mp);\nconst hp = blank(d.current_hp) ? hpMax : total(d.current_hp);\nconst mp = blank(d.current_mp) ? mpMax : total(d.current_mp);\nconst mastery = total(d.magic_mastery);\n// Skills, and what can be unlocked (the \"skills\" action reads the rules notes); without it, plain rolls.\nconst known = await Promise.resolve(ctx.get(\"skills\", {})).catch(() => null);\nconst points = known ? known.points : 0;\n\nconst stats = STATS.map((name, i) => {\n  const score = total((d.stats || [])[i]);\n  const k = known && known.stats[i];\n  const mod = k ? k.mod : modOf(score);\n  return { ...(k || {}), pending: (k && k.pending) || 0, name, short: name.slice(0, 3).toUpperCase(), score, mod, modText: signed(mod) };\n});\nconst mental = stats[2].mod;\n\nconst dieOf = (b) => (b <= 0 ? null : b <= 4 ? \"1d4\" : b <= 8 ? \"1d6\" : b <= 12 ? \"1d8\" : b <= 16 ? \"1d10\" : b <= 19 ? \"1d12\" : \"1d20\");\nstats.forEach((s, i) => {\n  s.off = off(\"stats.\" + i);\n  s.field = \"stats.\" + i;\n  s.mode = modeOf(s.field);\n  if (diceFor(\"1d20\", s.field) !== \"1d20\") s.modText += \" \" + (MODE_MARKS[s.mode] || \"◆\");\n});\nconst magic = ELEMENTS.map(([name, cls], i) => {\n  const raw = (d.magic || [])[i] ?? 0;\n  const m = String(raw).replace(/\\s/g, \"\").match(/^(\\d+(?:\\.\\d+)?)(.*)$/);\n  const base = m ? parseFloat(m[1]) : 0;\n  const bonus = m ? total(m[2]) : 0;\n  const die = dieOf(base);\n  return { name, cls, raw, bonus, die, on: !!die, formula: die ? die + (bonus ? signed(bonus) : \"\") : \"—\" };\n});\n\nmagic.forEach((m, i) => {\n  m.off = off(\"magic.\" + i);\n  m.field = \"magic.\" + i;\n});\nconst houses = HOUSES.map((name, i) => {\n  const value = (d.houses || [])[i] ?? 0;\n  return { name, value, on: total(value) > 0 || /[a-z]/i.test(String(value)) };\n});\n\nhouses.forEach((h, i) => (h.off = off(\"houses.\" + i)));\n\n// ---------- writing the statblock ----------\n/** Sets a top-level key of the tab's statblock (added after its max line if missing), saves, redraws. */\nasync function setKey(key, value, after) {\n  if (!ctx.editable) return ctx.toast(\"This sheet is read-only.\");\n  const lines = ctx.markdown.split(\"\\n\");\n  const start = lines.findIndex((l) => /^\\s*(\\x60{3,}|~{3,})\\s*statblock\\s*$/i.test(l));\n  if (start < 0) return;\n  let end = lines.findIndex((l, i) => i > start && /^\\s*(\\x60{3,}|~{3,})\\s*$/.test(l));\n  if (end < 0) end = lines.length;\n  const line = key + \": \" + value;\n  const at = lines.findIndex((l, i) => i > start && i < end && new RegExp(\"^\" + key + \"\\\\s*:\").test(l));\n  if (at >= 0) lines[at] = line;\n  else {\n    const prev = lines.findIndex((l, i) => i > start && i < end && new RegExp(\"^\" + after + \"\\\\s*:\").test(l));\n    lines.splice(prev >= 0 ? prev + 1 : end, 0, line);\n  }\n  ctx.setMarkdown(lines.join(\"\\n\"));\n  await ctx.save();\n  ctx.redraw();\n}\n\n// ---------- rolls ----------\nfunction rollCheck(label, mod, extra = 0, field = \"\") {\n  // The field's dice (quantity, faces) and roll mode (advantage: the best of two d20…).\n  const r = ctx.roll(diceFor(\"1d20\", field) + signed(mod + extra));\n  const die = /^(average|countOdd|countEven)$/.test(modeOf(field)) ? {} : r.dice.find((x) => !x.dropped) || {};\n  const d20 = die.value === die.sides ? 20 : die.value;\n  if (d20 === 20) later(() => ctx.toast(\"✦ \" + label + \": critical success!\"));\n  else if (d20 === 1) later(() => ctx.toast(label + \": critical failure…\"));\n  return r;\n}\n\n// ---------- attributes and skills ----------\nconst plural = (n, word) => n + \" \" + word + (n > 1 ? \"s\" : \"\");\nconst leftText = (s) => [s.left.main && plural(s.left.main, \"main\"), s.left.secondary && plural(s.left.secondary, \"secondary\"), s.left.final && (s.open.cancel.length ? \"a 2nd final or a penalty to remove\" : plural(s.left.final, \"final\"))].filter(Boolean).join(\", \");\n/** A final's text once its penalty is removed (its \"-\" lines, up to the next \"+\"). */\nconst withoutMalus = (info) => {\n  let out = false;\n  return String(info || \"\").split(/<br\\s*\\/?>/i).filter((l) => !(out = /^\\s*-/.test(l) || (out && !/^\\s*\\+/.test(l)))).join(\"<br>\");\n};\n/** A rule's text without its markdown. */\nconst infoText = (info) => String(info || \"\").split(/<br\\s*\\/?>/i).map((l) => l.replace(/ \\\\?\\* /g, \" × \").replace(/\\[\\[(?:[^\\]|]*\\|)?([^\\]]*)\\]\\]/g, \"$1\").replace(/[*`\\\\]/g, \"\").trim()).filter(Boolean).join(\"\\n\");\n\n// The menus (Settings → Menus: Stat, Skills, Unlock a skill, Raise, Finals lost, To spend, Effect, Magic)\n// draw what these give; their buttons call the functions returned below or the \"skills\" action.\n\n/** The skills of an attribute for the Skills menu, by group: [{ title, rows: [{ label, text, dim, indent, pick? }] }]; show: those not unlocked too. */\nfunction skillGroups(s, show) {\n  const can = ctx.editable && s.pending > 0;\n  const about = (x) => [x.type, infoText(x.info)].filter(Boolean).join(\"\\n\");\n  const have = (kind) => (s.owned || []).filter((x) => x.kind === kind);\n  const canPick = (kind, x) => can && s.left[kind] > 0 && s.open[kind].some((o) => o.name === x.name && o.of === x.of);\n  const owned = (x, more) => ({ label: \"✓ \" + x.name + (x.free ? \" (no penalty)\" : \"\"), text: about(x), ...more });\n  const pick = (kind, x) => ({ pick: { kind, skill: x } });\n  const locked = (kind, x, more) => ({ dim: true, label: \"🔒 \" + x.name + (canPick(kind, x) ? \" ✦\" : \"\"), text: about(x), ...(canPick(kind, x) ? pick(kind, x) : {}), ...more });\n  const mains = { group: \"Main and secondary\" };\n  const under = { ...mains, indent: true };\n  const finals = { group: \"Finals\" };\n  const lockedOf = (kind) => (show && s.locked ? s.locked[kind] : []);\n  const secondaries = (main) => [\n    ...have(\"secondary\").filter((x) => x.of === main).map((x) => owned(x, under)),\n    ...lockedOf(\"secondary\").filter((x) => x.of === main).map((x) => locked(\"secondary\", x, under)),\n    ...(show && can && s.left.secondary ? s.open.secondary : []).filter((x) => x.custom && x.of === main).map((x) => ({ ...under, dim: true, label: \"🔒 New secondary ✦\", text: \"To make with the DM\", ...pick(\"secondary\", x) })),\n  ];\n  const list = [\n    // Each main skill, then its secondaries.\n    ...have(\"main\").flatMap((m) => [owned(m, mains), ...secondaries(m.name)]),\n    ...lockedOf(\"main\").flatMap((m) => [locked(\"main\", m, mains), ...secondaries(m.name)]),\n    // Each final, then (attribute at 20) the choice to remove its penalty; the other finals are the other choice.\n    ...have(\"final\").flatMap((x) => [\n      owned(x.free ? { ...x, info: withoutMalus(x.info) } : x, finals),\n      ...(can && s.left.final ? s.open.cancel : []).filter((o) => o.name === x.name).map((o) => ({ ...finals, indent: true, dim: true, label: \"Remove the penalty ✦\", text: infoText(o.info), ...pick(\"cancel\", o) })),\n    ]),\n    ...lockedOf(\"final\").map((x) => locked(\"final\", x, finals)),\n  ];\n  const groups = [];\n  for (const r of list) {\n    let g = groups.find((x) => x.title === r.group);\n    if (!g) groups.push((g = { title: r.group, rows: [] }));\n    g.rows.push(r);\n  }\n  return groups;\n}\n\n/** The line above the skills: what is left to unlock. */\nfunction skillIntro(s, show) {\n  const can = ctx.editable && s.pending > 0;\n  if (can) return \"To unlock: \" + leftText(s) + \".\" + (show ? \" Tap a ✦ line to pick it.\" : \"\");\n  return skillGroups(s, show).length ? \"\" : \"No skill unlocked.\";\n}\n\n/** The finals lost if the attribute goes above the highest one. */\nconst losses = (s) =>\n  (s.loses || []).map((f) => {\n    const own = ((stats.find((x) => x.name === f.stat) || {}).owned || []).find((x) => x.kind === \"final\" && x.name === f.name) || {};\n    return { label: f.name + \" (\" + f.stat + \")\", text: infoText(own.free ? withoutMalus(own.info) : own.info) };\n  });\n\n/** The attributes with something to unlock or raise (To spend menu). */\nconst spendable = stats.filter((s) => s.pending || s.max > 0);\nconst spendText = spendable.length ? [points && plural(points, \"attribute point\"), known && known.pending && plural(known.pending, \"skill\")].filter(Boolean).join(\" · \") : \"Nothing to unlock for now.\";\n\n/** A spell's dice: (die + bonus + mastery) per crystal. */\nconst spellDie = (m) => ({ sides: m.die.slice(m.die.indexOf(\"d\")), flat: m.bonus + mastery });\n\nreturn {\n  applied,\n  off,\n  hp, hpMax, mp, mpMax, mastery, points, stats, magic, houses,\n  hpLow: hp <= hpMax / 4,\n  mpLow: mp <= mpMax / 4,\n  pending: known ? known.pending : 0,\n  /** The highest attribute (raising one above it loses the finals of that one). */\n  top: known ? known.top : 0,\n  mental,\n\n  // ---------- for the menus ----------\n  signed,\n  plural,\n  leftText,\n  infoText,\n  skillGroups,\n  skillIntro,\n  losses,\n  spendable,\n  spendText,\n  /** A roll mode's name (\"\" for none). */\n  modeName: (mode) => ROLL_MODES[mode] || \"\",\n  /** The d20 of a field's rolls (its dice changes and roll mode applied). */\n  dice: (field) => diceFor(\"1d20\", field),\n  /** 1d20 + mod (rolled the field's way); a crit is the kept die's highest face. */\n  rollCheck,\n\n  /** Hold on a stat: 1d20 + its modifier, at once. */\n  rollStat(s) {\n    if (s.off) return ctx.toast(s.name + \" is turned off.\");\n    rollCheck(s.name, s.mod, 0, s.field);\n  },\n\n  /** The Magic menu's line: the dice per crystal and the crystals left. */\n  spellText(m) {\n    const { sides, flat } = spellDie(m);\n    return \"(1\" + sides + (flat ? signed(flat) : \"\") + \") per crystal · \" + mp + \" crystals left\";\n  },\n  /** One die per crystal, each with its bonus and the mastery: 3 crystals of 1d10+1 → 3d10+3. */\n  async castSpell(m, n) {\n    n = Math.max(1, Number(n) || 1);\n    if (n > mp) return ctx.toast(\"Not enough crystals.\");\n    const { sides, flat } = spellDie(m);\n    const f = diceFor(n + sides + (n * flat ? signed(n * flat) : \"\"), m.field);\n    const r = ctx.roll(f);\n    later(() => ctx.toast(m.name + \" (\" + f + \"): \" + r.total + \" damage\"));\n    await setKey(\"current_mp\", mp - n, \"mp\");\n  },\n  /** An element's utility check: 1d20 + Mental. */\n  utility: (m) => rollCheck(m.name, mental, 0, stats[2].field),\n\n  /** Tap on a learning: 1d20 + its level. */\n  rollLearning(l) {\n    if (off(\"learnings\")) return ctx.toast(\"Learnings are turned off.\");\n    rollCheck(l.name, total(l.desc), 0, \"learnings\");\n  },\n};\n",
+                "css": "/* Same look as the Inventaire tab: cards, slots (dashed when empty), small uppercase labels. */\n.cs-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px 4px; gap: 2px; text-align: center; align-items: center; transition: transform 0.1s, background 0.15s; user-select: none; -webkit-user-select: none; }\n.cs-slot.filled { border-style: solid; background: var(--background-secondary); }\n.cs-slot.filled:active, .cs-avatar:active { transform: scale(0.95); }\n.cs-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }\n.cs-big { font-size: 22px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--text-normal); }\n.cs-mod { font-weight: 700; font-size: 13px; color: var(--text-accent); font-variant-numeric: tabular-nums; }\n.cs-hint { font-size: 11px; color: var(--text-faint); text-align: center; }\n\n/* Header */\n.cs-hero-top { flex-wrap: nowrap; gap: 14px; }\n.cs-avatar { width: 76px; height: 76px; flex: none; object-fit: cover; border-radius: 50%; border: 2px solid var(--interactive-accent); box-shadow: 0 0 0 3px var(--background-secondary), 0 2px 10px rgba(0, 0, 0, 0.35); transition: transform 0.1s; }\n.cs-portrait { width: 100%; max-height: 55vh; object-fit: contain; }\n.cs-id { gap: 4px; flex: 1; min-width: 0; }\n.cs-name { font-size: 1.5em; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }\n.cs-badges { gap: 6px; }\n.cs-badge { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--interactive-accent); color: var(--text-on-accent); white-space: nowrap; }\n.cs-glow { background: var(--color-yellow, #e0b000); color: #1e1e1e; animation: cs-glow 1.6s ease-in-out infinite; }\n@keyframes cs-glow { 50% { box-shadow: 0 0 12px var(--color-yellow, #e0b000); } }\n\n/* Life and crystals */\n.cs-vital { gap: 4px; transition: transform 0.1s; }\n.cs-vital-head { justify-content: space-between; flex-wrap: nowrap; }\n.cs-vital-num { font-weight: 800; font-variant-numeric: tabular-nums; }\n.cs-vital-max { color: var(--text-faint); font-weight: 600; }\n.cs-bar.ph-meter { height: 14px; border-radius: 7px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35); }\n.cs-bar.ph-meter > div { border-radius: 7px; transition: width 0.4s ease; }\n.cs-bar.hp > div { background: linear-gradient(90deg, #a1221b, var(--color-red, #e5484d)); }\n.cs-bar.mp > div { background: linear-gradient(90deg, #1f4fbf, var(--color-cyan, #3ab7e0)); }\n.cs-bar.full > div { background: linear-gradient(90deg, var(--color-orange, #f08c00), var(--color-yellow, #e0b000)); }\n.cs-bar.low > div { animation: cs-pulse 1s ease-in-out infinite; }\n@keyframes cs-pulse { 50% { opacity: 0.4; } }\n.cs-tiles { gap: 8px; }\n.cs-tiles .cs-slot { padding: 6px 4px; }\n.cs-tiles .cs-big { font-size: 18px; }\n\n/* Magic: a color per element */\n.cs-magic { border-top-width: 3px; }\n.cs-magic:not(.filled) { opacity: 0.45; }\n.cs-magic.air { border-top-color: #8fd6c4; }\n.cs-magic.water { border-top-color: #3a8ee6; }\n.cs-magic.rock { border-top-color: #a07a4f; }\n.cs-magic.fire { border-top-color: #e5533d; }\n.cs-magic.storm { border-top-color: #c9a7ff; }\n.cs-magic.light { border-top-color: #f2cc3a; }\n.cs-magic.dark { border-top-color: #6b3fa0; }\n.cs-res-name { font-weight: 700; white-space: nowrap; color: var(--text-accent); }\n\n/* What the DM applied (DM view → Players: effects) */\n.cs-applied .ph-group { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; }\n.cs-cond { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--color-orange, #f08c00); background: var(--background-secondary); font-size: 13px; font-weight: 600; flex: none; }\n.cs-cond:active { transform: scale(0.95); }\n.cs-cond.cs-cond-off { border-color: var(--text-faint); color: var(--text-muted); }\n/* A field the DM turned off */\n.cs-off { opacity: 0.35; filter: grayscale(1); }\n.cs-slot.cs-off { border-style: dashed; }\n\n\n/* The bars' numbers (players slide the bar or tap its number) */\n.cs-vital .ph-bar-value { font-weight: 800; }\n"
               }
             ]
           }
@@ -558,7 +578,7 @@
                 "action": "inventory",
                 "ownOnly": true,
                 "when": "equipment",
-                "setup": "// Equipment: what its elements' scripts use (ctx.part.…): the sheet of an equipped item, equipping.\n// ctx.data is what the \"inventory\" action returns; its slots come from EQUIPMENT.slots of the \"config\" library.\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst slotName = (id) => ((data.equipment || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (to, it) => (qty) => ctx.call(\"move\", { from: me.loc, to, index: it.index, key: it.key, qty });\n\nreturn {\n  /** The sheet of an equipped item, tapped in slot `inSlot`. */\n  select(it, inSlot) {\n    const actions = [];\n    if (it.inSlots.length > 1) actions.push({ label: \"Unequip (\" + slotName(inSlot) + \")\", run: () => unequip(it, inSlot) });\n    actions.push({ label: \"Unequip (\" + slotNames(it.inSlots) + \")\", run: () => unequip(it) });\n    for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s, inSlot) });\n    if (data.others.length)\n      actions.push({\n        label: \"Give…\",\n        withQty: true,\n        run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move({ kind: \"inventory\", path }, it)(qty) }),\n      });\n    if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(data.bank.loc, it) });\n    for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(s.loc, it) });\n    for (const shop of data.shops) {\n      const p = shop.sell[it.index];\n      if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n    }\n    itemSheet({ item: it, actions, maxQty: it.qty, subtitle: \"Equipped: \" + slotNames(it.inSlots) });\n  },\n\n  /** The item in a slot, as a one-entry list (empty when the slot is free). */\n  inSlot: (slot) => (slot.item === null ? [] : [me.items[slot.item]]),\n\n  /** Items from the bag or another slot that fit in `slot`. */\n  accepts: (slot, src) => !!src.item && (src.from === \"bag\" || src.from === \"slot\") && src.item.slots.includes(slot.id) && !src.item.inSlots.includes(slot.id),\n  dropped: (slot, src) => equip(src.item, slot.id, src.slot),\n};\n",
+                "setup": "// Equipment: what its elements use (part.…): an equipped item's menu (Settings → Menus → Bag item), equipping.\n// ctx.data is what the \"inventory\" action returns; its slots come from EQUIPMENT.slots of the \"config\" library.\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst slotName = (id) => ((data.equipment || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n/** Where an item (it) or coins (no it) can go: other players, the bank, stashes, and shops buying the item. */\nconst targetsFor = (it) => [\n  ...data.others.map((o) => ({ label: \"👤 \" + o.name, to: { kind: \"inventory\", path: o.path } })),\n  ...(data.bank ? [{ label: \"🏦 Bank\", to: data.bank.loc }] : []),\n  ...data.stashes.map((s) => ({ label: \"📦 \" + s.title, to: s.loc })),\n  ...(it ? data.shops.filter((s) => s.sell[it.index]).map((s) => ({ label: \"💰 \" + s.name + \" · \" + s.sell[it.index], merchant: s.path })) : []),\n];\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (to, it) => (qty) => ctx.call(\"move\", { from: me.loc, to, index: it.index, key: it.key, qty });\n\nreturn {\n  /** An equipped item, tapped in slot `inSlot`: its menu. */\n  select(it, inSlot) {\n    ctx.menu(\"bag-item\", {\n      object: it,\n      from: me.loc,\n      inSlot,\n      inSlotName: slotName(inSlot),\n      equippedIn: slotNames(it.inSlots),\n      hasSlots: true,\n      freeSlots: it.slots.filter((x) => !it.inSlots.includes(x)).map((id) => ({ id, name: slotName(id) })),\n      usable: [],\n      targets: targetsFor(it),\n    });\n  },\n\n  /** The item in a slot, as a one-entry list (empty when the slot is free). */\n  inSlot: (slot) => (slot.item === null ? [] : [me.items[slot.item]]),\n\n  /** Items from the bag or another slot that fit in `slot`. */\n  accepts: (slot, src) => !!src.item && (src.from === \"bag\" || src.from === \"slot\") && src.item.slots.includes(slot.id) && !src.item.inSlots.includes(slot.id),\n  dropped: (slot, src) => equip(src.item, slot.id, src.slot),\n};\n",
                 "css": ".ph-slot { border: 1px dashed var(--background-modifier-border); border-radius: 10px; padding: 8px; min-height: 64px; gap: 4px; transition: background 0.15s, border-color 0.15s, opacity 0.15s; }\n.ph-slot.filled { border-style: solid; background: var(--background-secondary); }\n.ph-slot.shared .ph-slot-item { opacity: 0.6; }\n.ph-slot-name { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); }\n.ph-slot-item { font-weight: 600; font-size: 15px; color: var(--text-normal); overflow-wrap: anywhere; gap: 2px; }\n.ph-slot-label { gap: 0; flex-wrap: nowrap; }\n.ph-slot .ph-summary { margin-left: 0; font-size: 12px; }\n.ph-slot .ph-empty { padding: 0; text-align: left; font-style: italic; font-size: 14px; color: var(--text-faint); }",
                 "elements": [
                   {
@@ -667,7 +687,7 @@
                 "source": "action",
                 "action": "inventory",
                 "ownOnly": true,
-                "setup": "// Bag: what its elements' scripts use (ctx.part.…): the item sheet, equip, move… (the coins: Settings → Menus → Coins)\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\n// Items bringing effects (\"conditions\" action): { key: [names] }.\nconst usable = (await Promise.resolve(ctx.get(\"conditions\", { op: \"usable\" })).catch(() => null)) || {};\nconst slots = data.equipment;\nconst slotName = (id) => ((slots || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// ---------- actions ----------\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\n\nreturn {\n  /** The sheet of an item of the bag (tapped in the Container list). */\n  select(it) {\n    const actions = [];\n    const fx = usable[it.key];\n    if (fx && fx.length) actions.push({ label: \"Use (\" + fx.join(\", \") + \")\", cta: true, run: () => ctx.call(\"conditions\", { op: \"use\", index: it.index, key: it.key }) });\n    if (it.equipped) actions.push({ label: it.inSlots.length ? \"Unequip (\" + slotNames(it.inSlots) + \")\" : \"Unequip\", run: () => unequip(it) });\n    if (!slots) {\n      if (!it.equipped) actions.push({ label: \"Equip\", run: () => equip(it) });\n    } else for (const s of it.slots.filter((x) => !it.inSlots.includes(x))) actions.push({ label: \"Equip: \" + slotName(s), run: () => equip(it, s) });\n    if (data.others.length)\n      actions.push({\n        label: \"Give…\",\n        withQty: true,\n        run: async (qty) => ui.pickPlayer({ players: data.others, title: \"Give \" + (qty > 1 ? qty + \" × \" : \"\") + it.name + \" to…\", run: (path) => move(me.loc, { kind: \"inventory\", path }, it)(qty) }),\n      });\n    if (data.bank) actions.push({ label: \"Put in bank\", withQty: true, run: move(me.loc, data.bank.loc, it) });\n    for (const s of data.stashes) actions.push({ label: \"Put in \" + s.title, withQty: true, run: move(me.loc, s.loc, it) });\n    for (const shop of data.shops) {\n      const p = shop.sell[it.index];\n      if (p) actions.push({ label: \"Sell to \" + shop.name + \" (\" + p + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }) });\n    }\n    itemSheet({ item: it, actions, maxQty: it.qty, subtitle: it.inSlots.length ? \"Equipped: \" + slotNames(it.inSlots) : undefined });\n  },\n\n  /** \"used (with equipped) unit\" for a capacity { used, all }. */\n  cap(v) {\n    return v ? v.used + (v.all !== v.used ? \" (\" + v.all + \")\" : \"\") + \" \" + data.unit : \"\";\n  },\n\n  /** The capacity of an inventory tab (null: All). */\n  tabCap(tab) {\n    if (tab === null) return me.max !== null || me.used ? this.cap({ used: me.used, all: me.usedAll }) : \"\";\n    return this.cap(me.tabCap && me.tabCap[tab]);\n  },\n\n  /** What an item of the bag carries when dragged (the Container list asks the part it is in). */\n  carry: (it) => ({ from: \"bag\", item: it }),\n\n  /** Dropped on the bag: out of a slot, or out of the bank, a stash or a shop (the source says how). */\n  accepts: (bag, src) => !!src.item && src.from !== \"bag\" && (src.from === \"slot\" || !!src.toBag),\n  dropped: (bag, src) => (src.from === \"slot\" ? unequip(src.item, src.slot) : src.toBag()),\n};\n",
+                "setup": "// Bag: what its elements use (part.…): an item's menu (Settings → Menus → Bag item), equip, move… (the coins: Menus → Coins)\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\n// Items bringing effects (\"conditions\" action): { key: [names] }.\nconst usable = (await Promise.resolve(ctx.get(\"conditions\", { op: \"usable\" })).catch(() => null)) || {};\nconst slots = data.equipment;\nconst slotName = (id) => ((slots || []).find((s) => s.id === id) || {}).name || id;\nconst slotNames = (ids) => ids.map(slotName).join(\", \");\n\n/** Where an item (it) or coins (no it) can go: other players, the bank, stashes, and shops buying the item. */\nconst targetsFor = (it) => [\n  ...data.others.map((o) => ({ label: \"👤 \" + o.name, to: { kind: \"inventory\", path: o.path } })),\n  ...(data.bank ? [{ label: \"🏦 Bank\", to: data.bank.loc }] : []),\n  ...data.stashes.map((s) => ({ label: \"📦 \" + s.title, to: s.loc })),\n  ...(it ? data.shops.filter((s) => s.sell[it.index]).map((s) => ({ label: \"💰 \" + s.name + \" · \" + s.sell[it.index], merchant: s.path })) : []),\n];\n/** What the \"Bag item\" menu gets for an item of the bag. */\nconst itemVars = (it) => ({\n  object: it,\n  from: me.loc,\n  inSlot: \"\",\n  inSlotName: \"\",\n  equippedIn: it.inSlots.length ? slotNames(it.inSlots) : \"\",\n  hasSlots: !!slots,\n  freeSlots: slots ? it.slots.filter((x) => !it.inSlots.includes(x)).map((id) => ({ id, name: slotName(id) })) : [],\n  usable: usable[it.key] || [],\n  targets: targetsFor(it),\n});\n// ---------- actions ----------\nconst run = (name, args) => ctx.call(name, args).catch(() => {});\nconst equip = (it, slot, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: true, slot, from });\nconst unequip = (it, from) => run(\"equip\", { path: me.loc.path, index: it.index, key: it.key, equipped: false, from });\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\n\nreturn {\n  /** Where coins can go (the Coins menu's To…). */\n  coinTargets: targetsFor(null),\n\n  /** An item of the bag tapped (in the Container list): its menu. */\n  select(it) {\n    ctx.menu(\"bag-item\", itemVars(it));\n  },\n\n  /** \"used (with equipped) unit\" for a capacity { used, all }. */\n  cap(v) {\n    return v ? v.used + (v.all !== v.used ? \" (\" + v.all + \")\" : \"\") + \" \" + data.unit : \"\";\n  },\n\n  /** The capacity of an inventory tab (null: All). */\n  tabCap(tab) {\n    if (tab === null) return me.max !== null || me.used ? this.cap({ used: me.used, all: me.usedAll }) : \"\";\n    return this.cap(me.tabCap && me.tabCap[tab]);\n  },\n\n  /** What an item of the bag carries when dragged (the Container list asks the part it is in). */\n  carry: (it) => ({ from: \"bag\", item: it }),\n\n  /** Dropped on the bag: out of a slot, or out of the bank, a stash or a shop (the source says how). */\n  accepts: (bag, src) => !!src.item && src.from !== \"bag\" && (src.from === \"slot\" || !!src.toBag),\n  dropped: (bag, src) => (src.from === \"slot\" ? unequip(src.item, src.slot) : src.toBag()),\n};\n",
                 "elements": [
                   {
                     "id": "bag-18",
@@ -726,16 +746,8 @@
                                         "value": "currencies"
                                       },
                                       {
-                                        "key": "others",
-                                        "value": "others"
-                                      },
-                                      {
-                                        "key": "bank",
-                                        "value": "bank"
-                                      },
-                                      {
-                                        "key": "stashes",
-                                        "value": "stashes"
+                                        "key": "targets",
+                                        "value": "part.coinTargets"
                                       }
                                     ]
                                   }
@@ -875,7 +887,7 @@
                 "action": "inventory",
                 "ownOnly": true,
                 "when": "part.of('bank').length || part.of('stash').length || part.of('shop').length",
-                "setup": "// Bank, stashes and shops (one setup for the three parts): what their elements read and their scripts use (ctx.part.…).\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\nconst pct = (r) => Math.round(r * 100) + \"%\";\n\n// What the DM opened, one list: { id, label, kind, stored (bank or stash) or shop }.\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", kind: \"bank\", stored: data.bank, shop: null });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, kind: \"stash\", stored: c, shop: null });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, kind: \"shop\", stored: null, shop });\n\n// An item's sheet: its note (the \"item-note\" action) or its details, a quantity, and buttons.\n// actions: [{ label, cta?, withQty?, run(qty) }]; the quantity is asked when an action uses it.\nfunction itemSheet({ item: it, actions = [], maxQty = it.qty, subtitle }) {\n  const many = maxQty > 1 && actions.some((a) => a.withQty);\n  ui.sheet({\n    title: it.name,\n    text: subtitle,\n    page: it.hasNote ? () => ctx.get(\"item-note\", { key: it.key, ref: it.ref }) : undefined,\n    fields: [[\"Quantity\", it.qty], [\"Category\", it.category], [\"Rarity\", it.rarity], [\"Value\", it.value], ...Object.entries(it.details || {})],\n    pageFields: [\"Quantity\", \"Value\"],\n    inputs: many ? [{ key: \"qty\", label: \"Quantity (max \" + maxQty + \")\", min: 1, max: maxQty, value: 1, stepper: true }] : [],\n    actions: actions.map((a) => ({ label: a.label, cta: a.cta, run: (v) => a.run(v.qty || 1) })),\n  });\n}\n// A sheet asking for coins (one field per currency of the config), then where they go:\n// targets [{ label, note?, run(amount) }], amount like \"2 po 5 pa\".\nfunction coinSheet(title, available, targets) {\n  const amount = (v) => data.currencies.filter((c) => v[c] > 0).map((c) => v[c] + \" \" + c).join(\" \");\n  ui.sheet({\n    title,\n    text: \"Available: \" + available,\n    inputs: data.currencies.map((c) => ({ key: c, min: 0 })),\n    actions: targets.map((t) => ({ label: t.label, cta: true, ready: amount, run: (v) => t.run(amount(v)) })),\n    notes: targets.map((t) => t.note),\n  });\n}\n\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\nconst pay = (from, to) => (amount) => ctx.call(\"pay\", { from, to, amount });\n\n/** One unit goes at once; for a stack, the sheet asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) itemSheet({ item: it, maxQty: it.qty, subtitle, actions: [{ label, cta: true, withQty: true, run: go }] });\n  else go(1).catch(() => {});\n}\n\nfunction toBagOf(place, it) {\n  if (place.shop) return selectStock(place.shop, it);\n  withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const actions =\n    it.price && max > 0 ? [{ label: \"Buy (\" + it.price + \" each)\", cta: true, withQty: true, run: (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty }) }] : [];\n  itemSheet({\n    item: it,\n    maxQty: Math.max(1, max),\n    subtitle: !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\",\n    actions,\n  });\n}\n\nreturn {\n  places,\n\n  /** The places of one kind (bank, stash, shop): what a part lists. */\n  of: (kind) => places.filter((p) => p.kind === kind),\n\n  /** The items of a place: stored ones, or a shop's stock. */\n  items: (place) => (place.stored ? place.stored.items : place.shop.stock),\n\n  /** Tapped item of a place (the Container list gives the item, then its place). */\n  select(it, place) {\n    if (place.shop) return selectStock(place.shop, it);\n    itemSheet({ item: it, maxQty: it.qty, actions: [{ label: \"Take\", cta: true, withQty: true, run: move(place.stored.loc, me.loc, it) }] });\n  },\n\n  /** What an item of a place carries when dragged: taken (or bought) when dropped on the bag. */\n  carry: (it, place) => ({ from: place.kind, item: it, place, toBag: () => toBagOf(place, it) }),\n\n  /** No capacity per tab in a place. */\n  tabCap: () => \"\",\n\n  /** Dropped on the bag. */\n  toBag(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  /** Take coins from a bank (withdraw, with its fee) or a stash. */\n  coins(place) {\n    const c = place.stored;\n    const bank = c.loc.kind === \"bank\";\n    const note = bank && data.bankFee > 0 ? \"Withdrawal fee: \" + pct(data.bankFee) + \".\" : undefined;\n    coinSheet(bank ? \"Withdraw\" : \"Take from \" + c.title, c.purse, [{ label: bank ? \"Withdraw\" : \"Take\", note, run: pay(c.loc, me.loc) }]);\n  },\n\n  haggle: (place) => ctx.call(\"haggle\", { merchant: place.shop.path }).catch(() => {}),\n\n  /** From the bag or a slot: put in a bank or stash, or sell to a shop. */\n  accepts(place, src) {\n    if (!src.item || (src.from !== \"bag\" && src.from !== \"slot\")) return false;\n    return place.shop ? !!place.shop.sell[src.item.index] : true;\n  },\n  dropped(place, src) {\n    const it = src.item;\n    if (!place.shop) return withQty(it, \"Put in \" + place.label, move(me.loc, place.stored.loc, it));\n    const shop = place.shop;\n    const p = shop.sell[it.index];\n    withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n  },\n};\n",
+                "setup": "// Bank, stashes and shops: what their elements read and use (part.…). An item's quantity: Settings → Menus → Item, how many; coins: Take coins.\n// ctx.data is what the \"inventory\" action returns (on the player's own note).\nconst { ui } = ctx;\nconst data = ctx.data;\nconst me = data.me;\n\n// What the DM opened, one list: { id, label, kind, stored (bank or stash) or shop }.\nconst places = [];\nif (data.bank) places.push({ id: \"bank\", label: \"Bank\", kind: \"bank\", stored: data.bank, shop: null });\nfor (const c of data.stashes) places.push({ id: \"stash:\" + c.loc.path, label: c.title, kind: \"stash\", stored: c, shop: null });\nfor (const shop of data.shops) places.push({ id: \"shop:\" + shop.path, label: shop.name, kind: \"shop\", stored: null, shop });\n\nconst move = (from, to, it) => (qty) => ctx.call(\"move\", { from, to, index: it.index, key: it.key, qty });\n\n/** The \"Item, how many\" menu: the item, a quantity up to `max`, and a button `label` (none: no button) running `done(qty)`. */\nconst askQty = (it, max, label, done, subtitle) => ctx.menu(\"item-qty\", { object: it, max, label, done, subtitle: subtitle || \"\" });\n\n/** One unit goes at once; for a stack, the menu asks how many. */\nfunction withQty(it, label, go, subtitle) {\n  if (it.qty > 1) askQty(it, it.qty, label, go, subtitle);\n  else go(1).catch(() => {});\n}\n\nfunction toBagOf(place, it) {\n  if (place.shop) return selectStock(place.shop, it);\n  withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n}\n\nfunction selectStock(shop, it) {\n  const affordable = it.priceValue ? Math.floor(me.purseValue / it.priceValue) : it.qty;\n  const max = Math.max(0, Math.min(it.qty, affordable));\n  const buy = (qty) => ctx.call(\"buy\", { merchant: shop.path, index: it.index, key: it.key, qty });\n  const subtitle = !it.price ? \"Not for sale\" : max === 0 ? (it.qty === 0 ? \"Out of stock\" : \"You can't afford it\") : it.price + \" each\";\n  askQty(it, Math.max(1, max), it.price && max > 0 ? \"Buy (\" + it.price + \" each)\" : \"\", buy, subtitle);\n}\n\nreturn {\n  places,\n\n  /** The places of one kind (bank, stash, shop): what a part lists. */\n  of: (kind) => places.filter((p) => p.kind === kind),\n\n  /** The items of a place: stored ones, or a shop's stock. */\n  items: (place) => (place.stored ? place.stored.items : place.shop.stock),\n\n  /** Tapped item of a place (the Container list gives the item, then its place). */\n  select(it, place) {\n    if (place.shop) return selectStock(place.shop, it);\n    askQty(it, it.qty, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  /** What an item of a place carries when dragged: taken (or bought) when dropped on the bag. */\n  carry: (it, place) => ({ from: place.kind, item: it, place, toBag: () => toBagOf(place, it) }),\n\n  /** No capacity per tab in a place. */\n  tabCap: () => \"\",\n\n  /** Dropped on the bag. */\n  toBag(place, it) {\n    if (place.shop) return selectStock(place.shop, it);\n    withQty(it, \"Take\", move(place.stored.loc, me.loc, it));\n  },\n\n  haggle: (place) => ctx.call(\"haggle\", { merchant: place.shop.path }).catch(() => {}),\n\n  /** From the bag or a slot: put in a bank or stash, or sell to a shop. */\n  accepts(place, src) {\n    if (!src.item || (src.from !== \"bag\" && src.from !== \"slot\")) return false;\n    return place.shop ? !!place.shop.sell[src.item.index] : true;\n  },\n  dropped(place, src) {\n    const it = src.item;\n    if (!place.shop) return withQty(it, \"Put in \" + place.label, move(me.loc, place.stored.loc, it));\n    const shop = place.shop;\n    const p = shop.sell[it.index];\n    withQty(it, \"Sell (\" + p + \" each)\", (qty) => ctx.call(\"sell\", { merchant: shop.path, index: it.index, key: it.key, qty }), shop.name + \" pays \" + p + \" each\");\n  },\n};\n",
                 "elements": [
                   {
                     "id": "f79pg2ou-el",
@@ -935,11 +947,28 @@
                                             "style": "end",
                                             "actions": [
                                               {
-                                                "id": "bank-coins",
+                                                "id": "open-195",
                                                 "trigger": "tap",
-                                                "effect": "part",
-                                                "fn": "coins",
-                                                "args": "item"
+                                                "effect": "menu",
+                                                "menu": "take-coins",
+                                                "params": [
+                                                  {
+                                                    "key": "place",
+                                                    "value": "item"
+                                                  },
+                                                  {
+                                                    "key": "to",
+                                                    "value": "me.loc"
+                                                  },
+                                                  {
+                                                    "key": "currencies",
+                                                    "value": "currencies"
+                                                  },
+                                                  {
+                                                    "key": "fee",
+                                                    "value": "item.kind === 'bank' && bankFee > 0 ? 'Withdrawal fee: ' + Math.round(bankFee * 100) + '%.' : ''"
+                                                  }
+                                                ]
                                               }
                                             ]
                                           }
@@ -1138,11 +1167,28 @@
                                                 "style": "end",
                                                 "actions": [
                                                   {
-                                                    "id": "stashes-coins",
+                                                    "id": "open-196",
                                                     "trigger": "tap",
-                                                    "effect": "part",
-                                                    "fn": "coins",
-                                                    "args": "item"
+                                                    "effect": "menu",
+                                                    "menu": "take-coins",
+                                                    "params": [
+                                                      {
+                                                        "key": "place",
+                                                        "value": "item"
+                                                      },
+                                                      {
+                                                        "key": "to",
+                                                        "value": "me.loc"
+                                                      },
+                                                      {
+                                                        "key": "currencies",
+                                                        "value": "currencies"
+                                                      },
+                                                      {
+                                                        "key": "fee",
+                                                        "value": "''"
+                                                      }
+                                                    ]
                                                   }
                                                 ]
                                               }
@@ -1570,7 +1616,7 @@
                 "name": "Crafting",
                 "source": "none",
                 "ownOnly": true,
-                "setup": "// Crafting page: the character's trades, works in progress, recipes, and a new recipe from the bag's ingredients.\n// Every number comes from the \"crafting\" action (which reads the rules notes). What is chosen here\n// (trade, helpers, ingredients of the new recipe) stays on the phone; the DM picks the place.\nconst store = ctx.store;\nconst helpers = store.get(\"helpers\") || {};\nconst picked = store.get(\"items\") || {};\nconst chosen = store.get(\"trade\");\nconst ask = (t) => ctx.get(\"crafting\", { helpers, draft: t ? { trade: t.name, category: t.category, items: picked } : null });\n\nlet data = await ask(chosen);\nlet trade = data.trades.find((t) => chosen && t.id === chosen.id);\n// First time (or the trade is gone): the first one.\nif (!trade && data.trades.length) {\n  trade = data.trades[0];\n  data = await ask(trade);\n}\nconst composing = !!store.get(\"composing\");\nconst here = data.places.find((p) => p.name === data.place);\nconst later = (fn) => setTimeout(fn, 1100); // after the dice land\nconst signed = (n) => (n >= 0 ? \"+\" : \"\") + n;\nconst keep = (k, v) => {\n  store.set(k, v);\n  ctx.redraw();\n};\nconst call = (op, more) => ctx.call(\"crafting\", { op, helpers, ...more });\nconst sameTrade = (x) => trade && x.trade === trade.name && x.category === trade.category;\nconst about = (c) => \"Difficulty \" + c.difficulty + \" · Fails under \" + c.rate + \" (\" + c.fail + \" %) · +\" + c.xp + \" xp\";\nconst guess = (c) => \"≈ \" + c.rolls + \" roll\" + (c.rolls > 1 ? \"s\" : \"\") + \", \" + c.hours + \" h\";\n\nreturn {\n  ...data,\n  trade,\n  composing,\n  about,\n  guess,\n  signed,\n  trades: data.trades.map((t) => ({ ...t, on: !!trade && t.id === trade.id })),\n  recipes: data.recipes.filter(sameTrade),\n  otherRecipes: data.recipes.filter((r) => !sameTrade(r)).length,\n  ingredients: data.ingredients.map((i) => ({ ...i, n: Math.min(i.qty, picked[i.key] || 0) })),\n\n  pickTrade: (t) => keep(\"trade\", { id: t.id, name: t.name, category: t.category }),\n\n  /** First trade: its category comes with it. */\n  choose(t) {\n    ctx.ui.sheet({\n      title: t.name + \" · \" + t.category,\n      text: t.info,\n      page: () => ctx.get(\"crafting\", { op: \"rules\", trade: t.name, category: t.category }),\n      actions: [{ label: \"Pick this trade\", cta: true, run: () => call(\"choose\", { trade: t.name, category: t.category }) }],\n      notes: [\"For good: this will be your affinity trade, and \" + t.category + \" your category.\", t.others && \"You can also practise these, with +50% difficulty: \" + t.others + \".\"],\n    });\n  },\n\n  compose: () => keep(\"composing\", !composing),\n  add(i, n) {\n    const next = Math.max(0, Math.min(i.qty, i.n + n));\n    const items = { ...picked, [i.key]: next };\n    if (!next) delete items[i.key];\n    keep(\"items\", items);\n  },\n\n  /** Tap on the place: every place and what it changes (the DM says where the characters are). */\n  placeInfo() {\n    ctx.ui.sheet({\n      title: \"Place: \" + data.place,\n      text: \"The DM picks where you are.\",\n      list: data.places.map((p) => ({ label: (p === here ? \"📍 \" : \"\") + p.name, text: (p.dice || p.divide > 1 ? p.effect : \"Normal roll\") + \"\\nIngredients up to \" + p.maxText + (p.divide > 1 ? \"\\nNo tools needed\" : \"\"), dim: p !== here })),\n    });\n  },\n\n  harvestMenu() {\n    ctx.ui.sheet({\n      title: \"Harvest\",\n      text: \"Once per day of travel.\",\n      fields: data.harvest.map((h) => [h.name, h.from + \" to \" + h.to + \" · \" + h.dice]),\n      actions: [\n        {\n          label: \"🎲 Roll 1d100\",\n          cta: true,\n          run: async () => {\n            const r = await call(\"harvest\");\n            ctx.roll(\"1d100\", [r.roll]);\n            later(() => ctx.toast(r.text));\n          },\n        },\n      ],\n    });\n  },\n\n  tradeRules(t) {\n    ctx.ui.sheet({ title: t.name + \" · \" + t.category, text: t.info, page: () => ctx.get(\"crafting\", { op: \"rules\", trade: t.name, category: t.category }) });\n  },\n\n  /** Who helps with this trade (half their level on each roll). */\n  helper(p) {\n    const pick = (path) => keep(\"helpers\", { ...helpers, [p.trade]: path });\n    ctx.ui.sheet({\n      title: \"Who helps you?\",\n      text: \"One person only, with the same trade.\",\n      actions: [\n        ...p.helpers.map((h) => ({ label: h.name + \" (level \" + h.level + \", \" + signed(h.bonus) + \")\", cta: helpers[p.trade] === h.path, run: () => pick(h.path) })),\n        { label: \"Nobody\", run: () => pick(null) },\n      ],\n    });\n  },\n\n  propose() {\n    if (!data.draft || !data.draft.count) return ctx.toast(\"Pick at least one ingredient.\");\n    ctx.ui.sheet({\n      title: \"New recipe · \" + trade.name,\n      text: data.draft.text,\n      inputs: [\n        { key: \"name\", label: \"Name\", type: \"text\" },\n        { key: \"result\", label: \"Expected result\", type: \"text\" },\n        { key: \"steps\", label: \"Methods used\", type: \"text\" },\n      ],\n      actions: [\n        {\n          label: \"Propose to the DM\",\n          cta: true,\n          ready: (v) => String(v.name || \"\").trim(),\n          run: async (v) => {\n            await call(\"propose\", { trade: trade.name, category: trade.category, items: picked, name: v.name, result: v.result, steps: v.steps });\n            store.set(\"items\", null);\n            keep(\"composing\", null);\n          },\n        },\n      ],\n      notes: [\"The DM approves the recipe, or changes what it gives. The ingredients are only used when the work starts.\"],\n    });\n  },\n\n  /** Tap on a recipe: its details. */\n  recipe(r) {\n    const c = r.calc;\n    ctx.ui.sheet({\n      title: r.name,\n      text: r.statusText,\n      fields: [\n        [\"Result\", (r.qty > 1 ? r.qty + \" × \" : \"\") + (r.result || r.name)],\n        [\"Ingredients\", r.text],\n        [\"Methods\", r.steps],\n        [\"Difficulty\", c && c.difficulty],\n        [\"Failure rate\", c && c.rate + \" (\" + c.fail + \" %)\"],\n        [\"Experience\", c && \"+\" + c.xp],\n        [\"Estimate\", c && guess(c)],\n        [\"Without dice\", r.usedText],\n      ],\n      actions: r.status === \"ok\" ? [] : [{ label: \"Take out the recipe\", run: () => call(\"forget\", { name: r.name }) }],\n    });\n  },\n\n  start(r) {\n    const c = r.calc;\n    ctx.ui.sheet({\n      title: \"Make \" + r.name + \"?\",\n      text: \"Ingredients used at once: \" + r.text,\n      fields: [[\"Place\", data.place], [\"Difficulty\", c.difficulty], [\"Failure rate\", c.rate + \" (\" + c.fail + \" %)\"], [\"Estimate\", guess(c)]],\n      actions: [{ label: \"Start\", cta: true, run: () => call(\"start\", { name: r.name }) }],\n      notes: [\n        !trade.pause && \"This work can't be paused.\",\n        trade.crystals && \"1 raw crystal per hour (you have \" + data.crystals + \").\",\n      ],\n    });\n  },\n\n  repeat(r) {\n    ctx.ui.sheet({\n      title: \"Make \" + r.name + \" again?\",\n      text: \"Without dice: \" + r.usedText,\n      actions: [{ label: \"Make again\", cta: true, run: () => call(\"repeat\", { name: r.name }) }],\n    });\n  },\n\n  async roll(p) {\n    const r = await call(\"roll\", { id: p.id });\n    if (!r || !r.roll) return;\n    // The dice the action rolled.\n    ctx.roll(\"1d20\" + (r.roll.bonus ? signed(r.roll.bonus) : \"\"), [r.roll.die]);\n    later(() => ctx.toast((r.roll.dice.length > 1 ? \"Dice: \" + r.roll.dice.join(\" and \") + \". \" : \"\") + r.text));\n  },\n\n  catalyst(p) {\n    ctx.ui.sheet({\n      title: \"Save \" + p.recipe,\n      text: (p.catalysts.length ? \"\" : \"No ingredient of your bag fits. \") + p.needText,\n      actions: p.catalysts.map((i) => ({ label: i.name + \" (\" + i.rarity + \", difficulty +\" + i.difficulty + \") · \" + i.qty, run: () => call(\"catalyst\", { id: p.id, key: i.key }) })),\n    });\n  },\n\n  abandon(p) {\n    ctx.ui.sheet({\n      title: \"Abandon \" + p.recipe + \"?\",\n      text: \"The ingredients used are lost.\",\n      actions: [{ label: \"Abandon\", run: () => call(\"abandon\", { id: p.id }) }],\n    });\n  },\n};\n",
+                "setup": "// Crafting page: the character's trades, works in progress, recipes, and a new recipe from the bag's ingredients.\n// Its windows are menus (Settings → Menus: Place, Harvest, Trade, Who helps, New recipe, Recipe, Make, Make again, Save a work, Abandon).\n// Every number comes from the \"crafting\" action (which reads the rules notes). What is chosen here\n// (trade, helpers, ingredients of the new recipe) stays on the phone; the DM picks the place.\nconst store = ctx.store;\nconst helpers = store.get(\"helpers\") || {};\nconst picked = store.get(\"items\") || {};\nconst chosen = store.get(\"trade\");\nconst ask = (t) => ctx.get(\"crafting\", { helpers, draft: t ? { trade: t.name, category: t.category, items: picked } : null });\n\nlet data = await ask(chosen);\nlet trade = data.trades.find((t) => chosen && t.id === chosen.id);\n// First time (or the trade is gone): the first one.\nif (!trade && data.trades.length) {\n  trade = data.trades[0];\n  data = await ask(trade);\n}\nconst composing = !!store.get(\"composing\");\nconst here = data.places.find((p) => p.name === data.place);\nconst later = (fn) => setTimeout(fn, 1100); // after the dice land\nconst signed = (n) => (n >= 0 ? \"+\" : \"\") + n;\nconst keep = (k, v) => {\n  store.set(k, v);\n  ctx.redraw();\n};\nconst call = (op, more) => ctx.call(\"crafting\", { op, helpers, ...more });\nconst sameTrade = (x) => trade && x.trade === trade.name && x.category === trade.category;\nconst about = (c) => \"Difficulty \" + c.difficulty + \" · Fails under \" + c.rate + \" (\" + c.fail + \" %) · +\" + c.xp + \" xp\";\nconst guess = (c) => \"≈ \" + c.rolls + \" roll\" + (c.rolls > 1 ? \"s\" : \"\") + \", \" + c.hours + \" h\";\n\nreturn {\n  ...data,\n  trade,\n  composing,\n  about,\n  guess,\n  signed,\n  trades: data.trades.map((t) => ({ ...t, on: !!trade && t.id === trade.id })),\n  recipes: data.recipes.filter(sameTrade),\n  otherRecipes: data.recipes.filter((r) => !sameTrade(r)).length,\n  ingredients: data.ingredients.map((i) => ({ ...i, n: Math.min(i.qty, picked[i.key] || 0) })),\n\n  pickTrade: (t) => keep(\"trade\", { id: t.id, name: t.name, category: t.category }),\n\n  compose: () => keep(\"composing\", !composing),\n  add(i, n) {\n    const next = Math.max(0, Math.min(i.qty, i.n + n));\n    const items = { ...picked, [i.key]: next };\n    if (!next) delete items[i.key];\n    keep(\"items\", items);\n  },\n\n  /** The Place menu's line for a place: what it changes. */\n  placeText: (p) => (p.dice || p.divide > 1 ? p.effect : \"Normal roll\") + \"\\nIngredients up to \" + p.maxText + (p.divide > 1 ? \"\\nNo tools needed\" : \"\"),\n\n  /** The crafting action with this character's helpers: op \"forget\", \"start\", \"repeat\", \"catalyst\", \"abandon\"… */\n  craft: (op, more) => call(op, more),\n\n  /** Harvest: the action rolls 1d100, the dice show it. */\n  async harvestRoll() {\n    const r = await call(\"harvest\");\n    ctx.roll(\"1d100\", [r.roll]);\n    later(() => ctx.toast(r.text));\n  },\n\n  /** Who helps with a trade (half their level on each roll): their path, or null. */\n  helperOf: (trade) => helpers[trade] || null,\n  pickHelper: (trade, path) => keep(\"helpers\", { ...helpers, [trade]: path }),\n\n  /** The new recipe (its name, result and methods typed in the New recipe menu) goes to the DM. */\n  async propose(v) {\n    await call(\"propose\", { trade: trade.name, category: trade.category, items: picked, name: v.name, result: v.result, steps: v.steps });\n    store.set(\"items\", null);\n    keep(\"composing\", null);\n  },\n\n  async roll(p) {\n    const r = await call(\"roll\", { id: p.id });\n    if (!r || !r.roll) return;\n    // The dice the action rolled.\n    ctx.roll(\"1d20\" + (r.roll.bonus ? signed(r.roll.bonus) : \"\"), [r.roll.die]);\n    later(() => ctx.toast((r.roll.dice.length > 1 ? \"Dice: \" + r.roll.dice.join(\" and \") + \". \" : \"\") + r.text));\n  },\n};\n",
                 "css": "/* Same look as the Character and Inventaire tabs: cards, slots, small uppercase labels. */\n.cr-slot { border: 1px solid var(--background-modifier-border); border-radius: 10px; padding: 8px 6px; gap: 2px; text-align: center; align-items: center; background: var(--background-secondary); transition: transform 0.1s; user-select: none; -webkit-user-select: none; }\n.cr-slot:active { transform: scale(0.96); }\n.cr-slot.on { border-color: var(--interactive-accent); box-shadow: inset 0 0 0 1px var(--interactive-accent); }\n.cr-slot.far { border-style: dashed; }\n.cr-slot.far:not(.on) { opacity: 0.65; }\n.cr-slot.locked { border-style: dashed; opacity: 0.6; }\n.cr-slot .ph-meter { width: 100%; margin-top: 4px; }\n.cr-name { font-weight: 700; overflow-wrap: anywhere; }\n.cr-label { font-size: 11px; color: var(--text-faint); }\n.cr-level { font-weight: 700; font-size: 13px; color: var(--text-accent); font-variant-numeric: tabular-nums; }\n.cr-entry { gap: 6px; border-top: 1px solid var(--background-modifier-border); padding-top: 8px; }\n.cr-head { justify-content: space-between; flex-wrap: nowrap; }\n.cr-num { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }\n.cr-bar.ph-meter { height: 12px; border-radius: 6px; }\n.cr-bar.ph-meter > div { transition: width 0.4s ease; }\n.cr-place { padding: 4px 12px; border: 1px solid var(--background-modifier-border); border-radius: 999px; background: var(--background-secondary); font-size: 0.9em; font-weight: 700; }\n.cr-warn { color: var(--text-error); font-size: 0.9em; }\n.cr-count { min-width: 1.6em; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }\n.cr-line { flex-wrap: nowrap; }\n.cr-line .ph-btn { min-width: 38px; flex: none; }\n.cr-grow { flex: 1; min-width: 0; gap: 0; }\n",
                 "elements": [
                   {
@@ -1585,10 +1631,10 @@
                         "style": "cr-place",
                         "actions": [
                           {
-                            "id": "cr-a-1",
+                            "id": "open-197",
                             "trigger": "tap",
-                            "effect": "part",
-                            "fn": "placeInfo"
+                            "effect": "menu",
+                            "menu": "craft-place"
                           }
                         ],
                         "dmSwitch": {
@@ -1611,10 +1657,10 @@
                         "when": "part.trade && part.harvest.length",
                         "actions": [
                           {
-                            "id": "cr-a-3",
+                            "id": "open-198",
                             "trigger": "tap",
-                            "effect": "part",
-                            "fn": "harvestMenu"
+                            "effect": "menu",
+                            "menu": "craft-harvest"
                           }
                         ]
                       }
@@ -1719,11 +1765,20 @@
                                 "style": "cr-slot locked",
                                 "actions": [
                                   {
-                                    "id": "cr-a-16",
+                                    "id": "open-199",
                                     "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "choose",
-                                    "args": "[item]"
+                                    "effect": "menu",
+                                    "menu": "craft-trade",
+                                    "params": [
+                                      {
+                                        "key": "trade",
+                                        "value": "item"
+                                      },
+                                      {
+                                        "key": "choosing",
+                                        "value": "true"
+                                      }
+                                    ]
                                   }
                                 ],
                                 "children": [
@@ -1771,11 +1826,20 @@
                             "style": "end",
                             "actions": [
                               {
-                                "id": "cr-a-24",
+                                "id": "open-200",
                                 "trigger": "tap",
-                                "effect": "part",
-                                "fn": "tradeRules",
-                                "args": "[part.trade]"
+                                "effect": "menu",
+                                "menu": "craft-trade",
+                                "params": [
+                                  {
+                                    "key": "trade",
+                                    "value": "part.trade"
+                                  },
+                                  {
+                                    "key": "choosing",
+                                    "value": "false"
+                                  }
+                                ]
                               }
                             ]
                           }
@@ -1905,11 +1969,16 @@
                                 "when": "item.canFix",
                                 "actions": [
                                   {
-                                    "id": "cr-a-42",
+                                    "id": "open-201",
                                     "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "catalyst",
-                                    "args": "[item]"
+                                    "effect": "menu",
+                                    "menu": "craft-catalyst",
+                                    "params": [
+                                      {
+                                        "key": "work",
+                                        "value": "item"
+                                      }
+                                    ]
                                   }
                                 ]
                               },
@@ -1920,11 +1989,16 @@
                                 "when": "item.helpers && item.helpers.length",
                                 "actions": [
                                   {
-                                    "id": "cr-a-44",
+                                    "id": "open-202",
                                     "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "helper",
-                                    "args": "[item]"
+                                    "effect": "menu",
+                                    "menu": "craft-helper",
+                                    "params": [
+                                      {
+                                        "key": "work",
+                                        "value": "item"
+                                      }
+                                    ]
                                   }
                                 ]
                               },
@@ -1935,11 +2009,16 @@
                                 "style": "ghost",
                                 "actions": [
                                   {
-                                    "id": "cr-a-46",
+                                    "id": "open-203",
                                     "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "abandon",
-                                    "args": "[item]"
+                                    "effect": "menu",
+                                    "menu": "craft-abandon",
+                                    "params": [
+                                      {
+                                        "key": "work",
+                                        "value": "item"
+                                      }
+                                    ]
                                   }
                                 ]
                               }
@@ -1974,11 +2053,16 @@
                                 "style": "cr-grow",
                                 "actions": [
                                   {
-                                    "id": "cr-a-51",
+                                    "id": "open-204",
                                     "trigger": "tap",
-                                    "effect": "part",
-                                    "fn": "recipe",
-                                    "args": "[item]"
+                                    "effect": "menu",
+                                    "menu": "craft-recipe",
+                                    "params": [
+                                      {
+                                        "key": "recipe",
+                                        "value": "item"
+                                      }
+                                    ]
                                   }
                                 ],
                                 "children": [
@@ -2044,11 +2128,16 @@
                                     "when": "canStart",
                                     "actions": [
                                       {
-                                        "id": "cr-a-60",
+                                        "id": "open-205",
                                         "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "start",
-                                        "args": "[item]"
+                                        "effect": "menu",
+                                        "menu": "craft-start",
+                                        "params": [
+                                          {
+                                            "key": "recipe",
+                                            "value": "item"
+                                          }
+                                        ]
                                       }
                                     ]
                                   },
@@ -2059,11 +2148,16 @@
                                     "when": "canRepeat",
                                     "actions": [
                                       {
-                                        "id": "cr-a-62",
+                                        "id": "open-206",
                                         "trigger": "tap",
-                                        "effect": "part",
-                                        "fn": "repeat",
-                                        "args": "[item]"
+                                        "effect": "menu",
+                                        "menu": "craft-repeat",
+                                        "params": [
+                                          {
+                                            "key": "recipe",
+                                            "value": "item"
+                                          }
+                                        ]
                                       }
                                     ]
                                   }
@@ -2202,10 +2296,18 @@
                             "style": "cta",
                             "actions": [
                               {
-                                "id": "cr-a-84",
+                                "id": "open-207",
                                 "trigger": "tap",
-                                "effect": "part",
-                                "fn": "propose"
+                                "effect": "message",
+                                "message": "Pick at least one ingredient.",
+                                "when": "!part.draft || !part.draft.count"
+                              },
+                              {
+                                "id": "open-208",
+                                "trigger": "tap",
+                                "effect": "menu",
+                                "menu": "craft-propose",
+                                "when": "part.draft && part.draft.count"
                               }
                             ]
                           }
@@ -3291,9 +3393,741 @@
           ]
         }
       ]
+    },
+    {
+      "id": "item-details",
+      "type": "group",
+      "global": "item-details",
+      "globalName": "Item details",
+      "children": [
+        {
+          "id": "itemd-1",
+          "type": "page",
+          "action": "item-note",
+          "params": [
+            {
+              "key": "key",
+              "value": "object.key"
+            },
+            {
+              "key": "ref",
+              "value": "object.ref"
+            }
+          ],
+          "when": "object.hasNote"
+        },
+        {
+          "id": "itemd-4",
+          "type": "row",
+          "when": "object.hasNote",
+          "children": [
+            {
+              "id": "itemd-2",
+              "type": "field",
+              "label": "Quantity",
+              "path": "object.qty",
+              "display": "inline"
+            },
+            {
+              "id": "itemd-3",
+              "type": "field",
+              "label": "Value",
+              "path": "object.value",
+              "display": "inline"
+            }
+          ]
+        },
+        {
+          "id": "itemd-11",
+          "type": "group",
+          "when": "!object.hasNote",
+          "children": [
+            {
+              "id": "itemd-5",
+              "type": "field",
+              "label": "Quantity",
+              "path": "object.qty",
+              "display": "inline"
+            },
+            {
+              "id": "itemd-6",
+              "type": "field",
+              "label": "Category",
+              "path": "object.category",
+              "display": "inline"
+            },
+            {
+              "id": "itemd-7",
+              "type": "field",
+              "label": "Rarity",
+              "path": "object.rarity",
+              "display": "inline"
+            },
+            {
+              "id": "itemd-8",
+              "type": "field",
+              "label": "Value",
+              "path": "object.value",
+              "display": "inline"
+            },
+            {
+              "id": "itemd-10",
+              "type": "list",
+              "path": "Object.entries(object.details || {})",
+              "layout": "stack",
+              "empty": "",
+              "children": [
+                {
+                  "id": "itemd-9",
+                  "type": "field",
+                  "label": "{item[0]}",
+                  "path": "item[1]",
+                  "display": "inline"
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "menus": [
+    {
+      "id": "bag-item",
+      "name": "Bag item",
+      "title": "{object.name}",
+      "vars": [
+        {
+          "name": "object",
+          "desc": "The item"
+        },
+        {
+          "name": "from",
+          "desc": "Where it is (the character's inventory)"
+        },
+        {
+          "name": "inSlot",
+          "desc": "The slot it was tapped in (equipment), or empty"
+        },
+        {
+          "name": "inSlotName",
+          "desc": "That slot's name"
+        },
+        {
+          "name": "equippedIn",
+          "desc": "The slots it is equipped in, as text"
+        },
+        {
+          "name": "hasSlots",
+          "desc": "Whether the game has equipment slots"
+        },
+        {
+          "name": "freeSlots",
+          "desc": "Slots it may go in that it is not in: { id, name }"
+        },
+        {
+          "name": "usable",
+          "desc": "Effects it brings when used (names)"
+        },
+        {
+          "name": "targets",
+          "desc": "Where it can go: { label, to } (a player, the bank, a stash) or { label, merchant } (a shop buying it)"
+        }
+      ],
+      "elements": [
+        {
+          "id": "bagitem-13",
+          "type": "text",
+          "label": "Equipped: {equippedIn}",
+          "style": "muted",
+          "when": "equippedIn"
+        },
+        {
+          "id": "item-details",
+          "type": "group",
+          "global": "item-details",
+          "globalName": "Item details",
+          "children": [
+            {
+              "id": "itemd-1",
+              "type": "page",
+              "action": "item-note",
+              "params": [
+                {
+                  "key": "key",
+                  "value": "object.key"
+                },
+                {
+                  "key": "ref",
+                  "value": "object.ref"
+                }
+              ],
+              "when": "object.hasNote"
+            },
+            {
+              "id": "itemd-4",
+              "type": "row",
+              "when": "object.hasNote",
+              "children": [
+                {
+                  "id": "itemd-2",
+                  "type": "field",
+                  "label": "Quantity",
+                  "path": "object.qty",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-3",
+                  "type": "field",
+                  "label": "Value",
+                  "path": "object.value",
+                  "display": "inline"
+                }
+              ]
+            },
+            {
+              "id": "itemd-11",
+              "type": "group",
+              "when": "!object.hasNote",
+              "children": [
+                {
+                  "id": "itemd-5",
+                  "type": "field",
+                  "label": "Quantity",
+                  "path": "object.qty",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-6",
+                  "type": "field",
+                  "label": "Category",
+                  "path": "object.category",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-7",
+                  "type": "field",
+                  "label": "Rarity",
+                  "path": "object.rarity",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-8",
+                  "type": "field",
+                  "label": "Value",
+                  "path": "object.value",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-10",
+                  "type": "list",
+                  "path": "Object.entries(object.details || {})",
+                  "layout": "stack",
+                  "empty": "",
+                  "children": [
+                    {
+                      "id": "itemd-9",
+                      "type": "field",
+                      "label": "{item[0]}",
+                      "path": "item[1]",
+                      "display": "inline"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "bagitem-14",
+          "type": "input",
+          "label": "Quantity (max {object.qty})",
+          "key": "qty",
+          "inputKind": "number",
+          "when": "object.qty > 1",
+          "min": "1",
+          "max": "object.qty",
+          "path": "1"
+        },
+        {
+          "id": "bagitem-28",
+          "type": "row",
+          "children": [
+            {
+              "id": "bagitem-16",
+              "type": "button",
+              "label": "Use ({usable.join(', ')})",
+              "when": "usable && usable.length",
+              "style": "cta",
+              "actions": [
+                {
+                  "id": "bagitem-15",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "conditions",
+                  "params": [
+                    {
+                      "key": "op",
+                      "value": "\"use\""
+                    },
+                    {
+                      "key": "index",
+                      "value": "object.index"
+                    },
+                    {
+                      "key": "key",
+                      "value": "object.key"
+                    }
+                  ],
+                  "closeMenu": true
+                }
+              ]
+            },
+            {
+              "id": "bagitem-18",
+              "type": "button",
+              "label": "Unequip ({inSlotName})",
+              "when": "inSlot && object.inSlots.length > 1",
+              "actions": [
+                {
+                  "id": "bagitem-17",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "equip",
+                  "params": [
+                    {
+                      "key": "path",
+                      "value": "from.path"
+                    },
+                    {
+                      "key": "index",
+                      "value": "object.index"
+                    },
+                    {
+                      "key": "key",
+                      "value": "object.key"
+                    },
+                    {
+                      "key": "equipped",
+                      "value": "false"
+                    },
+                    {
+                      "key": "from",
+                      "value": "inSlot"
+                    }
+                  ],
+                  "closeMenu": true
+                }
+              ]
+            },
+            {
+              "id": "bagitem-20",
+              "type": "button",
+              "label": "{equippedIn ? 'Unequip (' + equippedIn + ')' : 'Unequip'}",
+              "when": "object.equipped",
+              "actions": [
+                {
+                  "id": "bagitem-19",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "equip",
+                  "params": [
+                    {
+                      "key": "path",
+                      "value": "from.path"
+                    },
+                    {
+                      "key": "index",
+                      "value": "object.index"
+                    },
+                    {
+                      "key": "key",
+                      "value": "object.key"
+                    },
+                    {
+                      "key": "equipped",
+                      "value": "false"
+                    }
+                  ],
+                  "closeMenu": true
+                }
+              ]
+            },
+            {
+              "id": "bagitem-22",
+              "type": "button",
+              "label": "Equip",
+              "when": "!hasSlots && !object.equipped",
+              "actions": [
+                {
+                  "id": "bagitem-21",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "equip",
+                  "params": [
+                    {
+                      "key": "path",
+                      "value": "from.path"
+                    },
+                    {
+                      "key": "index",
+                      "value": "object.index"
+                    },
+                    {
+                      "key": "key",
+                      "value": "object.key"
+                    },
+                    {
+                      "key": "equipped",
+                      "value": "true"
+                    }
+                  ],
+                  "closeMenu": true
+                }
+              ]
+            },
+            {
+              "id": "bagitem-25",
+              "type": "list",
+              "path": "freeSlots",
+              "layout": "inline",
+              "empty": "",
+              "children": [
+                {
+                  "id": "bagitem-24",
+                  "type": "button",
+                  "label": "Equip: {name}",
+                  "actions": [
+                    {
+                      "id": "bagitem-23",
+                      "trigger": "tap",
+                      "effect": "action",
+                      "action": "equip",
+                      "params": [
+                        {
+                          "key": "path",
+                          "value": "from.path"
+                        },
+                        {
+                          "key": "index",
+                          "value": "object.index"
+                        },
+                        {
+                          "key": "key",
+                          "value": "object.key"
+                        },
+                        {
+                          "key": "equipped",
+                          "value": "true"
+                        },
+                        {
+                          "key": "slot",
+                          "value": "item.id"
+                        },
+                        {
+                          "key": "from",
+                          "value": "inSlot || undefined"
+                        }
+                      ],
+                      "closeMenu": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "bagitem-27",
+              "type": "button",
+              "label": "To…",
+              "when": "targets && targets.length",
+              "actions": [
+                {
+                  "id": "bagitem-26",
+                  "trigger": "tap",
+                  "effect": "menu",
+                  "menu": "send-item",
+                  "params": [
+                    {
+                      "key": "object",
+                      "value": "object"
+                    },
+                    {
+                      "key": "from",
+                      "value": "from"
+                    },
+                    {
+                      "key": "qty",
+                      "value": "input.qty || 1"
+                    },
+                    {
+                      "key": "targets",
+                      "value": "targets"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "send-item",
+      "name": "Send an item",
+      "title": "{qty > 1 ? qty + ' × ' : ''}{object.name} to…",
+      "vars": [
+        {
+          "name": "object",
+          "desc": "The item"
+        },
+        {
+          "name": "from",
+          "desc": "Where it is"
+        },
+        {
+          "name": "qty",
+          "desc": "How many"
+        },
+        {
+          "name": "targets",
+          "desc": "Where it can go: { label, to } or { label, merchant } (sold)"
+        }
+      ],
+      "elements": [
+        {
+          "id": "bagitem-32",
+          "type": "list",
+          "path": "targets",
+          "layout": "inline",
+          "empty": "Nowhere to send it right now.",
+          "children": [
+            {
+              "id": "bagitem-31",
+              "type": "button",
+              "label": "{label}",
+              "actions": [
+                {
+                  "id": "bagitem-29",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "sell",
+                  "params": [
+                    {
+                      "key": "merchant",
+                      "value": "item.merchant"
+                    },
+                    {
+                      "key": "index",
+                      "value": "object.index"
+                    },
+                    {
+                      "key": "key",
+                      "value": "object.key"
+                    },
+                    {
+                      "key": "qty",
+                      "value": "qty"
+                    }
+                  ],
+                  "closeMenu": true,
+                  "when": "item.merchant"
+                },
+                {
+                  "id": "bagitem-30",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "move",
+                  "params": [
+                    {
+                      "key": "from",
+                      "value": "from"
+                    },
+                    {
+                      "key": "to",
+                      "value": "item.to"
+                    },
+                    {
+                      "key": "index",
+                      "value": "object.index"
+                    },
+                    {
+                      "key": "key",
+                      "value": "object.key"
+                    },
+                    {
+                      "key": "qty",
+                      "value": "qty"
+                    }
+                  ],
+                  "closeMenu": true,
+                  "when": "!item.merchant"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "item-qty",
+      "name": "Item, how many",
+      "title": "{object.name}",
+      "vars": [
+        {
+          "name": "object",
+          "desc": "The item"
+        },
+        {
+          "name": "max",
+          "desc": "The most that can go"
+        },
+        {
+          "name": "label",
+          "desc": "The button's text (empty: no button)"
+        },
+        {
+          "name": "done",
+          "desc": "What the button does, given the quantity (a function)"
+        },
+        {
+          "name": "subtitle",
+          "desc": "A line under the title"
+        }
+      ],
+      "elements": [
+        {
+          "id": "itemqty-33",
+          "type": "text",
+          "label": "{subtitle}",
+          "style": "muted",
+          "when": "subtitle"
+        },
+        {
+          "id": "item-details",
+          "type": "group",
+          "global": "item-details",
+          "globalName": "Item details",
+          "children": [
+            {
+              "id": "itemd-1",
+              "type": "page",
+              "action": "item-note",
+              "params": [
+                {
+                  "key": "key",
+                  "value": "object.key"
+                },
+                {
+                  "key": "ref",
+                  "value": "object.ref"
+                }
+              ],
+              "when": "object.hasNote"
+            },
+            {
+              "id": "itemd-4",
+              "type": "row",
+              "when": "object.hasNote",
+              "children": [
+                {
+                  "id": "itemd-2",
+                  "type": "field",
+                  "label": "Quantity",
+                  "path": "object.qty",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-3",
+                  "type": "field",
+                  "label": "Value",
+                  "path": "object.value",
+                  "display": "inline"
+                }
+              ]
+            },
+            {
+              "id": "itemd-11",
+              "type": "group",
+              "when": "!object.hasNote",
+              "children": [
+                {
+                  "id": "itemd-5",
+                  "type": "field",
+                  "label": "Quantity",
+                  "path": "object.qty",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-6",
+                  "type": "field",
+                  "label": "Category",
+                  "path": "object.category",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-7",
+                  "type": "field",
+                  "label": "Rarity",
+                  "path": "object.rarity",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-8",
+                  "type": "field",
+                  "label": "Value",
+                  "path": "object.value",
+                  "display": "inline"
+                },
+                {
+                  "id": "itemd-10",
+                  "type": "list",
+                  "path": "Object.entries(object.details || {})",
+                  "layout": "stack",
+                  "empty": "",
+                  "children": [
+                    {
+                      "id": "itemd-9",
+                      "type": "field",
+                      "label": "{item[0]}",
+                      "path": "item[1]",
+                      "display": "inline"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "itemqty-34",
+          "type": "input",
+          "label": "Quantity (max {max})",
+          "key": "qty",
+          "inputKind": "number",
+          "when": "label && max > 1",
+          "min": "1",
+          "max": "max",
+          "path": "1"
+        },
+        {
+          "id": "itemqty-36",
+          "type": "button",
+          "label": "{label}",
+          "when": "label",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "itemqty-35",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "done",
+              "args": "input.qty || 1",
+              "closeMenu": true
+            }
+          ]
+        }
+      ]
+    },
     {
       "id": "coins-menu",
       "name": "Coins",
@@ -3312,97 +4146,279 @@
           "desc": "The currencies (one input each)"
         },
         {
-          "name": "others",
-          "desc": "The other players (to give to)"
-        },
-        {
-          "name": "bank",
-          "desc": "The open bank, if any"
-        },
-        {
-          "name": "stashes",
-          "desc": "The open stashes"
+          "name": "targets",
+          "desc": "Where they can go: { label, to } (players, the bank, stashes)"
         }
       ],
       "elements": [
         {
-          "id": "coins-1",
+          "id": "coins-37",
           "type": "text",
           "label": "Available: {purse}",
           "style": "muted"
         },
         {
-          "id": "coins-amount",
-          "type": "group",
-          "label": "Amount",
-          "style": "card",
+          "id": "coins-39",
+          "type": "list",
+          "path": "currencies",
+          "layout": "grid",
+          "empty": "",
           "children": [
             {
-              "id": "coins-2",
-              "type": "list",
-              "path": "currencies",
-              "layout": "grid",
-              "empty": "",
-              "children": [
-                {
-                  "id": "coins-3",
-                  "type": "input",
-                  "label": "{item}",
-                  "key": "coins.{item}",
-                  "inputKind": "number",
-                  "min": "0"
-                }
-              ]
+              "id": "coins-38",
+              "type": "input",
+              "label": "{item}",
+              "key": "coins.{item}",
+              "inputKind": "number",
+              "min": "0"
             }
           ]
         },
         {
-          "id": "coins-give",
-          "type": "group",
-          "label": "Give",
-          "style": "card",
-          "when": "others.length",
-          "children": [
+          "id": "coins-42",
+          "type": "button",
+          "label": "To…",
+          "style": "cta",
+          "when": "targets && targets.length",
+          "actions": [
             {
-              "id": "coins-4",
-              "type": "row",
-              "children": [
+              "id": "coins-40",
+              "trigger": "tap",
+              "effect": "menu",
+              "menu": "send-coins",
+              "params": [
                 {
-                  "id": "coins-5",
-                  "type": "input",
-                  "label": "To",
-                  "key": "to",
-                  "inputKind": "choice",
-                  "choices": "others",
-                  "choiceLabel": "item.name",
-                  "choiceValue": "item.path",
-                  "style": "wide"
+                  "key": "from",
+                  "value": "from"
                 },
                 {
-                  "id": "coins-6",
-                  "type": "button",
-                  "label": "Give",
-                  "actions": [
+                  "key": "amount",
+                  "value": "input.coins"
+                },
+                {
+                  "key": "targets",
+                  "value": "targets"
+                }
+              ],
+              "when": "Object.values(input.coins || {}).some((n) => n > 0)"
+            },
+            {
+              "id": "coins-41",
+              "trigger": "tap",
+              "effect": "message",
+              "message": "Choose an amount.",
+              "when": "!(Object.values(input.coins || {}).some((n) => n > 0))"
+            }
+          ]
+        },
+        {
+          "id": "coins-43",
+          "type": "text",
+          "label": "Nobody to give coins to right now.",
+          "style": "muted",
+          "when": "!targets || !targets.length"
+        }
+      ]
+    },
+    {
+      "id": "send-coins",
+      "name": "Send coins",
+      "title": "Coins to…",
+      "vars": [
+        {
+          "name": "from",
+          "desc": "Where the coins are taken from"
+        },
+        {
+          "name": "amount",
+          "desc": "How many of each currency"
+        },
+        {
+          "name": "targets",
+          "desc": "Where they can go: { label, to }"
+        }
+      ],
+      "elements": [
+        {
+          "id": "coins-46",
+          "type": "list",
+          "path": "targets",
+          "layout": "inline",
+          "empty": "Nowhere to send them right now.",
+          "children": [
+            {
+              "id": "coins-45",
+              "type": "button",
+              "label": "{label}",
+              "actions": [
+                {
+                  "id": "coins-44",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "pay",
+                  "params": [
                     {
-                      "id": "coins-7",
-                      "trigger": "tap",
-                      "effect": "action",
-                      "action": "pay",
-                      "closeMenu": true,
-                      "params": [
-                        {
-                          "key": "from",
-                          "value": "from"
-                        },
-                        {
-                          "key": "to",
-                          "value": "{ kind: \"inventory\", path: input.to }"
-                        },
-                        {
-                          "key": "amount",
-                          "value": "input.coins"
-                        }
-                      ]
+                      "key": "from",
+                      "value": "from"
+                    },
+                    {
+                      "key": "to",
+                      "value": "item.to"
+                    },
+                    {
+                      "key": "amount",
+                      "value": "amount"
+                    }
+                  ],
+                  "closeMenu": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "take-coins",
+      "name": "Take coins",
+      "title": "{place.kind === 'bank' ? 'Withdraw' : 'Take from ' + place.label}",
+      "vars": [
+        {
+          "name": "place",
+          "desc": "The bank or stash (its stored coins)"
+        },
+        {
+          "name": "to",
+          "desc": "Where the coins go (the character's inventory)"
+        },
+        {
+          "name": "currencies",
+          "desc": "The currencies (one input each)"
+        },
+        {
+          "name": "fee",
+          "desc": "A line about a fee, or empty"
+        }
+      ],
+      "elements": [
+        {
+          "id": "takecoins-47",
+          "type": "text",
+          "label": "Available: {place.stored.purse}",
+          "style": "muted"
+        },
+        {
+          "id": "takecoins-49",
+          "type": "list",
+          "path": "currencies",
+          "layout": "grid",
+          "empty": "",
+          "children": [
+            {
+              "id": "takecoins-48",
+              "type": "input",
+              "label": "{item}",
+              "key": "coins.{item}",
+              "inputKind": "number",
+              "min": "0"
+            }
+          ]
+        },
+        {
+          "id": "takecoins-50",
+          "type": "text",
+          "label": "{fee}",
+          "style": "muted",
+          "when": "fee"
+        },
+        {
+          "id": "takecoins-53",
+          "type": "button",
+          "label": "{place.kind === 'bank' ? 'Withdraw' : 'Take'}",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "takecoins-51",
+              "trigger": "tap",
+              "effect": "action",
+              "action": "pay",
+              "params": [
+                {
+                  "key": "from",
+                  "value": "place.stored.loc"
+                },
+                {
+                  "key": "to",
+                  "value": "to"
+                },
+                {
+                  "key": "amount",
+                  "value": "input.coins"
+                }
+              ],
+              "closeMenu": true,
+              "when": "Object.values(input.coins || {}).some((n) => n > 0)"
+            },
+            {
+              "id": "takecoins-52",
+              "trigger": "tap",
+              "effect": "message",
+              "message": "Choose an amount.",
+              "when": "!Object.values(input.coins || {}).some((n) => n > 0)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "char-stat",
+      "name": "Stat",
+      "title": "{stat.name} {stat.score}",
+      "vars": [
+        {
+          "name": "stat",
+          "desc": "The attribute (from part.stats)"
+        }
+      ],
+      "elements": [
+        {
+          "id": "char-58",
+          "type": "row",
+          "children": [
+            {
+              "id": "char-54",
+              "type": "field",
+              "label": "Die",
+              "path": "part.dice(stat.field)",
+              "display": "inline"
+            },
+            {
+              "id": "char-55",
+              "type": "field",
+              "label": "Modifier",
+              "path": "stat.modText",
+              "display": "inline"
+            },
+            {
+              "id": "char-57",
+              "type": "button",
+              "label": "📖 Skills{editable && stat.pending ? ' ✦ ' + stat.pending : ''}",
+              "when": "stat.owned",
+              "style": "ghost compact end",
+              "actions": [
+                {
+                  "id": "char-56",
+                  "trigger": "tap",
+                  "effect": "menu",
+                  "menu": "char-skills",
+                  "params": [
+                    {
+                      "key": "stat",
+                      "value": "stat"
+                    },
+                    {
+                      "key": "show",
+                      "value": "editable && stat.pending > 0"
                     }
                   ]
                 }
@@ -3411,94 +4427,1313 @@
           ]
         },
         {
-          "id": "coins-put",
-          "type": "group",
-          "label": "Put away",
-          "style": "card",
-          "when": "bank || stashes.length",
+          "id": "char-66",
+          "type": "row",
           "children": [
             {
-              "id": "coins-bank",
-              "type": "group",
-              "when": "bank",
-              "children": [
+              "id": "char-60",
+              "type": "button",
+              "label": "{stat.mode ? part.modeName(stat.mode) : 'Normal'} ({stat.modText})",
+              "style": "cta",
+              "actions": [
                 {
-                  "id": "coins-8",
-                  "type": "button",
-                  "label": "Deposit in bank",
-                  "actions": [
-                    {
-                      "id": "coins-9",
-                      "trigger": "tap",
-                      "effect": "action",
-                      "action": "pay",
-                      "closeMenu": true,
-                      "params": [
-                        {
-                          "key": "from",
-                          "value": "from"
-                        },
-                        {
-                          "key": "to",
-                          "value": "bank.loc"
-                        },
-                        {
-                          "key": "amount",
-                          "value": "input.coins"
-                        }
-                      ]
-                    }
-                  ],
-                  "style": "wide"
+                  "id": "char-59",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "rollCheck",
+                  "args": "[stat.name, stat.mod, 0, stat.field]",
+                  "closeMenu": true
                 }
               ]
             },
             {
-              "id": "coins-10",
+              "id": "char-63",
               "type": "list",
-              "path": "stashes",
+              "path": "stat.skills",
+              "layout": "inline",
               "empty": "",
               "children": [
                 {
-                  "id": "coins-11",
+                  "id": "char-62",
                   "type": "button",
-                  "label": "Put in {item.title}",
+                  "label": "{name} ({part.signed(bonus)})",
                   "actions": [
                     {
-                      "id": "coins-12",
+                      "id": "char-61",
                       "trigger": "tap",
-                      "effect": "action",
-                      "action": "pay",
-                      "closeMenu": true,
-                      "params": [
-                        {
-                          "key": "from",
-                          "value": "from"
-                        },
-                        {
-                          "key": "to",
-                          "value": "item.loc"
-                        },
-                        {
-                          "key": "amount",
-                          "value": "input.coins"
-                        }
-                      ]
+                      "effect": "part",
+                      "fn": "rollCheck",
+                      "args": "[stat.name + ' (' + item.name + ')', item.bonus, 0, stat.field]",
+                      "closeMenu": true
                     }
-                  ],
-                  "style": "wide"
+                  ]
                 }
-              ],
-              "layout": "stack"
+              ]
+            },
+            {
+              "id": "char-65",
+              "type": "button",
+              "label": "✦ Raise ({part.plural(part.points, 'point')})",
+              "when": "editable && stat.max > 0",
+              "actions": [
+                {
+                  "id": "char-64",
+                  "trigger": "tap",
+                  "effect": "menu",
+                  "menu": "char-raise",
+                  "params": [
+                    {
+                      "key": "stat",
+                      "value": "stat"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "char-skills",
+      "name": "Skills",
+      "title": "Skills · {stat.name}",
+      "vars": [
+        {
+          "name": "stat",
+          "desc": "The attribute"
+        },
+        {
+          "name": "show",
+          "desc": "Show the skills not unlocked too"
+        }
+      ],
+      "elements": [
+        {
+          "id": "char-72",
+          "type": "row",
+          "children": [
+            {
+              "id": "char-67",
+              "type": "text",
+              "label": "{part.skillIntro(stat, show)}",
+              "style": "muted wide"
+            },
+            {
+              "id": "char-69",
+              "type": "icon",
+              "path": "\"<svg viewBox=\\\"0 0 24 24\\\" width=\\\"20\\\" height=\\\"20\\\" fill=\\\"none\\\" stroke=\\\"currentColor\\\" stroke-width=\\\"2\\\" stroke-linecap=\\\"round\\\" stroke-linejoin=\\\"round\\\"><path d=\\\"M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0\\\"/><circle cx=\\\"12\\\" cy=\\\"12\\\" r=\\\"3\\\"/></svg>\"",
+              "when": "!show",
+              "style": "end",
+              "label": "Show the skills not unlocked",
+              "actions": [
+                {
+                  "id": "char-68",
+                  "trigger": "tap",
+                  "effect": "menu",
+                  "menu": "char-skills",
+                  "params": [
+                    {
+                      "key": "stat",
+                      "value": "stat"
+                    },
+                    {
+                      "key": "show",
+                      "value": "true"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "char-71",
+              "type": "icon",
+              "path": "\"<svg viewBox=\\\"0 0 24 24\\\" width=\\\"20\\\" height=\\\"20\\\" fill=\\\"none\\\" stroke=\\\"currentColor\\\" stroke-width=\\\"2\\\" stroke-linecap=\\\"round\\\" stroke-linejoin=\\\"round\\\"><path d=\\\"M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0\\\"/><circle cx=\\\"12\\\" cy=\\\"12\\\" r=\\\"3\\\"/><path d=\\\"m3 3 18 18\\\"/></svg>\"",
+              "when": "show",
+              "style": "end",
+              "label": "Hide the skills not unlocked",
+              "actions": [
+                {
+                  "id": "char-70",
+                  "trigger": "tap",
+                  "effect": "menu",
+                  "menu": "char-skills",
+                  "params": [
+                    {
+                      "key": "stat",
+                      "value": "stat"
+                    },
+                    {
+                      "key": "show",
+                      "value": "false"
+                    }
+                  ]
+                }
+              ]
             }
           ]
         },
         {
-          "id": "coins-13",
+          "id": "char-79",
+          "type": "list",
+          "path": "part.skillGroups(stat, show)",
+          "layout": "stack",
+          "empty": "",
+          "children": [
+            {
+              "id": "char-73",
+              "type": "text",
+              "label": "{title}",
+              "style": "title"
+            },
+            {
+              "id": "char-78",
+              "type": "list",
+              "path": "rows",
+              "layout": "stack",
+              "empty": "",
+              "children": [
+                {
+                  "id": "char-77",
+                  "type": "group",
+                  "style": "{dim ? 'muted' : ''} {indent ? 'indent' : ''}",
+                  "actions": [
+                    {
+                      "id": "char-76",
+                      "trigger": "tap",
+                      "effect": "menu",
+                      "menu": "char-unlock",
+                      "params": [
+                        {
+                          "key": "stat",
+                          "value": "stat"
+                        },
+                        {
+                          "key": "kind",
+                          "value": "item.pick.kind"
+                        },
+                        {
+                          "key": "skill",
+                          "value": "item.pick.skill"
+                        }
+                      ],
+                      "when": "item.pick"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "char-74",
+                      "type": "text",
+                      "label": "{label}",
+                      "style": "bold"
+                    },
+                    {
+                      "id": "char-75",
+                      "type": "text",
+                      "label": "{text}",
+                      "style": "muted",
+                      "when": "text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "char-81",
+          "type": "button",
+          "label": "Back",
+          "actions": [
+            {
+              "id": "char-80",
+              "trigger": "tap",
+              "effect": "menu",
+              "menu": "char-stat",
+              "params": [
+                {
+                  "key": "stat",
+                  "value": "stat"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "char-unlock",
+      "name": "Unlock a skill",
+      "title": "{kind === 'cancel' ? 'Remove the penalty of ' + skill.name : skill.custom ? 'New secondary of ' + skill.of : 'Unlock ' + skill.name}?",
+      "vars": [
+        {
+          "name": "stat",
+          "desc": "The attribute"
+        },
+        {
+          "name": "kind",
+          "desc": "main, secondary, final or cancel (a final's penalty)"
+        },
+        {
+          "name": "skill",
+          "desc": "The skill"
+        }
+      ],
+      "elements": [
+        {
+          "id": "char-82",
           "type": "text",
-          "label": "Nobody to give coins to right now.",
+          "label": "{[skill.custom ? '' : skill.of, skill.type].filter(Boolean).join(' · ')}",
+          "style": "muted"
+        },
+        {
+          "id": "char-85",
+          "type": "group",
+          "when": "skill.info",
+          "children": [
+            {
+              "id": "char-83",
+              "type": "text",
+              "label": "{kind === 'cancel' ? 'Penalty removed' : 'Effect'}",
+              "style": "bold"
+            },
+            {
+              "id": "char-84",
+              "type": "text",
+              "label": "{part.infoText(skill.info)}"
+            }
+          ]
+        },
+        {
+          "id": "char-86",
+          "type": "input",
+          "label": "Name (chosen with the DM)",
+          "key": "name",
+          "inputKind": "text",
+          "when": "skill.custom"
+        },
+        {
+          "id": "char-92",
+          "type": "row",
+          "children": [
+            {
+              "id": "char-89",
+              "type": "button",
+              "label": "Unlock",
+              "style": "cta",
+              "actions": [
+                {
+                  "id": "char-87",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "skills",
+                  "params": [
+                    {
+                      "key": "op",
+                      "value": "\"unlock\""
+                    },
+                    {
+                      "key": "kind",
+                      "value": "kind"
+                    },
+                    {
+                      "key": "stat",
+                      "value": "stat.name"
+                    },
+                    {
+                      "key": "name",
+                      "value": "skill.custom ? input.name : skill.name"
+                    },
+                    {
+                      "key": "of",
+                      "value": "skill.of"
+                    }
+                  ],
+                  "closeMenu": true,
+                  "when": "!skill.custom || String(input.name || '').trim()"
+                },
+                {
+                  "id": "char-88",
+                  "trigger": "tap",
+                  "effect": "message",
+                  "message": "Give it a name.",
+                  "when": "skill.custom && !String(input.name || '').trim()"
+                }
+              ]
+            },
+            {
+              "id": "char-91",
+              "type": "button",
+              "label": "Back",
+              "actions": [
+                {
+                  "id": "char-90",
+                  "trigger": "tap",
+                  "effect": "menu",
+                  "menu": "char-skills",
+                  "params": [
+                    {
+                      "key": "stat",
+                      "value": "stat"
+                    },
+                    {
+                      "key": "show",
+                      "value": "true"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "char-93",
+          "type": "text",
+          "label": "With this 2nd final, you can't remove a penalty.",
           "style": "muted",
-          "when": "!others.length && !bank && !stashes.length"
+          "when": "kind === 'final' && stat.left.final === 1 && stat.open.cancel.length"
+        },
+        {
+          "id": "char-94",
+          "type": "text",
+          "label": "Removing this penalty, you can't take a 2nd final.",
+          "style": "muted",
+          "when": "kind === 'cancel' && stat.left.final === 1 && stat.open.cancel.length"
+        }
+      ]
+    },
+    {
+      "id": "char-raise",
+      "name": "Raise",
+      "title": "Raise · {stat.name} {stat.base}",
+      "vars": [
+        {
+          "name": "stat",
+          "desc": "The attribute"
+        }
+      ],
+      "elements": [
+        {
+          "id": "char-95",
+          "type": "text",
+          "label": "{part.plural(part.points, 'point')} to spend",
+          "style": "muted"
+        },
+        {
+          "id": "char-96",
+          "type": "input",
+          "label": "Points",
+          "key": "n",
+          "inputKind": "number",
+          "min": "1",
+          "max": "stat.max",
+          "path": "1"
+        },
+        {
+          "id": "char-99",
+          "type": "button",
+          "label": "Confirm",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "char-97",
+              "trigger": "tap",
+              "effect": "menu",
+              "menu": "char-loss",
+              "params": [
+                {
+                  "key": "stat",
+                  "value": "stat"
+                },
+                {
+                  "key": "n",
+                  "value": "input.n"
+                }
+              ],
+              "when": "stat.base + input.n > part.top && stat.loses && stat.loses.length"
+            },
+            {
+              "id": "char-98",
+              "trigger": "tap",
+              "effect": "action",
+              "action": "skills",
+              "params": [
+                {
+                  "key": "op",
+                  "value": "\"raise\""
+                },
+                {
+                  "key": "stat",
+                  "value": "stat.name"
+                },
+                {
+                  "key": "n",
+                  "value": "input.n"
+                }
+              ],
+              "closeMenu": true,
+              "when": "!(stat.base + input.n > part.top && stat.loses && stat.loses.length)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "char-loss",
+      "name": "Finals lost",
+      "title": "⚠ {stat.loses.length > 1 ? 'Finals lost' : 'Final lost'}",
+      "vars": [
+        {
+          "name": "stat",
+          "desc": "The attribute"
+        },
+        {
+          "name": "n",
+          "desc": "The points it would get"
+        }
+      ],
+      "elements": [
+        {
+          "id": "char-100",
+          "type": "text",
+          "label": "{stat.name} would go to {stat.base + n} and become your highest attribute. You will lose:"
+        },
+        {
+          "id": "char-104",
+          "type": "list",
+          "path": "part.losses(stat)",
+          "layout": "stack",
+          "empty": "",
+          "children": [
+            {
+              "id": "char-103",
+              "type": "group",
+              "children": [
+                {
+                  "id": "char-101",
+                  "type": "text",
+                  "label": "{label}",
+                  "style": "bold"
+                },
+                {
+                  "id": "char-102",
+                  "type": "text",
+                  "label": "{text}",
+                  "style": "muted",
+                  "when": "text"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "char-109",
+          "type": "row",
+          "children": [
+            {
+              "id": "char-106",
+              "type": "button",
+              "label": "Cancel",
+              "style": "cta",
+              "actions": [
+                {
+                  "id": "char-105",
+                  "trigger": "tap",
+                  "effect": "menu",
+                  "menu": "char-raise",
+                  "params": [
+                    {
+                      "key": "stat",
+                      "value": "stat"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "char-108",
+              "type": "button",
+              "label": "Raise and lose {stat.loses.length > 1 ? 'these finals' : 'this final'}",
+              "actions": [
+                {
+                  "id": "char-107",
+                  "trigger": "tap",
+                  "effect": "action",
+                  "action": "skills",
+                  "params": [
+                    {
+                      "key": "op",
+                      "value": "\"raise\""
+                    },
+                    {
+                      "key": "stat",
+                      "value": "stat.name"
+                    },
+                    {
+                      "key": "n",
+                      "value": "n"
+                    },
+                    {
+                      "key": "lose",
+                      "value": "true"
+                    }
+                  ],
+                  "closeMenu": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "char-spend",
+      "name": "To spend",
+      "title": "To spend",
+      "vars": [],
+      "elements": [
+        {
+          "id": "char-110",
+          "type": "text",
+          "label": "{part.spendText}",
+          "style": "muted"
+        },
+        {
+          "id": "char-116",
+          "type": "list",
+          "path": "part.spendable",
+          "layout": "stack",
+          "empty": "",
+          "children": [
+            {
+              "id": "char-115",
+              "type": "row",
+              "children": [
+                {
+                  "id": "char-112",
+                  "type": "button",
+                  "label": "{name}: {part.leftText(item)}",
+                  "when": "item.pending",
+                  "style": "cta",
+                  "actions": [
+                    {
+                      "id": "char-111",
+                      "trigger": "tap",
+                      "effect": "menu",
+                      "menu": "char-skills",
+                      "params": [
+                        {
+                          "key": "stat",
+                          "value": "item"
+                        },
+                        {
+                          "key": "show",
+                          "value": "true"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "char-114",
+                  "type": "button",
+                  "label": "Raise {name} ({base})",
+                  "when": "item.max > 0",
+                  "actions": [
+                    {
+                      "id": "char-113",
+                      "trigger": "tap",
+                      "effect": "menu",
+                      "menu": "char-raise",
+                      "params": [
+                        {
+                          "key": "stat",
+                          "value": "item"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "char-effect",
+      "name": "Effect",
+      "title": "{applied.name}",
+      "vars": [
+        {
+          "name": "applied",
+          "desc": "The effect (from part.applied)"
+        }
+      ],
+      "elements": [
+        {
+          "id": "char-117",
+          "type": "text",
+          "label": "{[applied.desc, applied.dur && '⏱ ' + applied.dur].filter(Boolean).join(' · ')}",
+          "when": "applied.desc || applied.dur"
+        },
+        {
+          "id": "char-118",
+          "type": "text",
+          "label": "{applied.effects}",
+          "style": "muted",
+          "when": "applied.effects"
+        }
+      ]
+    },
+    {
+      "id": "char-magic",
+      "name": "Magic",
+      "title": "Magic of {magic.name}",
+      "vars": [
+        {
+          "name": "magic",
+          "desc": "The element (from part.magic)"
+        }
+      ],
+      "elements": [
+        {
+          "id": "char-119",
+          "type": "text",
+          "label": "{part.spellText(magic)}",
+          "style": "muted"
+        },
+        {
+          "id": "char-120",
+          "type": "input",
+          "label": "Crystals",
+          "key": "n",
+          "inputKind": "number",
+          "min": "1",
+          "max": "Math.max(1, part.mp)",
+          "path": "1"
+        },
+        {
+          "id": "char-125",
+          "type": "row",
+          "children": [
+            {
+              "id": "char-122",
+              "type": "button",
+              "label": "Cast",
+              "style": "cta",
+              "actions": [
+                {
+                  "id": "char-121",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "castSpell",
+                  "args": "[magic, input.n]",
+                  "closeMenu": true
+                }
+              ]
+            },
+            {
+              "id": "char-124",
+              "type": "button",
+              "label": "Utility (1d20{part.signed(part.mental)})",
+              "actions": [
+                {
+                  "id": "char-123",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "utility",
+                  "args": "magic",
+                  "closeMenu": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "craft-place",
+      "name": "Place",
+      "title": "Place: {part.place}",
+      "vars": [],
+      "elements": [
+        {
+          "id": "craft-126",
+          "type": "text",
+          "label": "The DM picks where you are.",
+          "style": "muted"
+        },
+        {
+          "id": "craft-130",
+          "type": "list",
+          "path": "part.places",
+          "layout": "stack",
+          "empty": "",
+          "children": [
+            {
+              "id": "craft-129",
+              "type": "group",
+              "style": "{name === part.place ? '' : 'muted'}",
+              "children": [
+                {
+                  "id": "craft-127",
+                  "type": "text",
+                  "label": "{name === part.place ? '📍 ' + name : name}",
+                  "style": "bold"
+                },
+                {
+                  "id": "craft-128",
+                  "type": "text",
+                  "label": "{part.placeText(item)}",
+                  "style": "muted"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "craft-harvest",
+      "name": "Harvest",
+      "title": "Harvest",
+      "vars": [],
+      "elements": [
+        {
+          "id": "craft-131",
+          "type": "text",
+          "label": "Once per day of travel.",
+          "style": "muted"
+        },
+        {
+          "id": "craft-133",
+          "type": "list",
+          "path": "part.harvest",
+          "layout": "stack",
+          "empty": "",
+          "children": [
+            {
+              "id": "craft-132",
+              "type": "field",
+              "label": "{name}",
+              "path": "from + ' to ' + to + ' · ' + dice",
+              "display": "inline"
+            }
+          ]
+        },
+        {
+          "id": "craft-135",
+          "type": "button",
+          "label": "🎲 Roll 1d100",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "craft-134",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "harvestRoll",
+              "closeMenu": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "craft-trade",
+      "name": "Trade",
+      "title": "{trade.name} · {trade.category}",
+      "vars": [
+        {
+          "name": "trade",
+          "desc": "The trade"
+        },
+        {
+          "name": "choosing",
+          "desc": "Picking a first trade (the button and its notes)"
+        }
+      ],
+      "elements": [
+        {
+          "id": "craft-136",
+          "type": "text",
+          "label": "{trade.info}",
+          "style": "muted",
+          "when": "trade.info"
+        },
+        {
+          "id": "craft-137",
+          "type": "page",
+          "action": "crafting",
+          "params": [
+            {
+              "key": "op",
+              "value": "\"rules\""
+            },
+            {
+              "key": "trade",
+              "value": "trade.name"
+            },
+            {
+              "key": "category",
+              "value": "trade.category"
+            }
+          ]
+        },
+        {
+          "id": "craft-139",
+          "type": "button",
+          "label": "Pick this trade",
+          "when": "choosing",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "craft-138",
+              "trigger": "tap",
+              "effect": "action",
+              "action": "crafting",
+              "params": [
+                {
+                  "key": "op",
+                  "value": "\"choose\""
+                },
+                {
+                  "key": "trade",
+                  "value": "trade.name"
+                },
+                {
+                  "key": "category",
+                  "value": "trade.category"
+                }
+              ],
+              "closeMenu": true
+            }
+          ]
+        },
+        {
+          "id": "craft-140",
+          "type": "text",
+          "label": "For good: this will be your affinity trade, and {trade.category} your category.",
+          "style": "muted",
+          "when": "choosing"
+        },
+        {
+          "id": "craft-141",
+          "type": "text",
+          "label": "You can also practise these, with +50% difficulty: {trade.others}.",
+          "style": "muted",
+          "when": "choosing && trade.others"
+        }
+      ]
+    },
+    {
+      "id": "craft-helper",
+      "name": "Who helps",
+      "title": "Who helps you?",
+      "vars": [
+        {
+          "name": "work",
+          "desc": "The work in progress (its trade and helpers)"
+        }
+      ],
+      "elements": [
+        {
+          "id": "craft-142",
+          "type": "text",
+          "label": "One person only, with the same trade.",
+          "style": "muted"
+        },
+        {
+          "id": "craft-148",
+          "type": "row",
+          "children": [
+            {
+              "id": "craft-145",
+              "type": "list",
+              "path": "work.helpers",
+              "layout": "inline",
+              "empty": "",
+              "children": [
+                {
+                  "id": "craft-144",
+                  "type": "button",
+                  "label": "{name} (level {level}, {part.signed(bonus)})",
+                  "style": "{part.helperOf(work.trade) === item.path ? 'cta' : ''}",
+                  "actions": [
+                    {
+                      "id": "craft-143",
+                      "trigger": "tap",
+                      "effect": "part",
+                      "fn": "pickHelper",
+                      "args": "[work.trade, item.path]",
+                      "closeMenu": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "craft-147",
+              "type": "button",
+              "label": "Nobody",
+              "actions": [
+                {
+                  "id": "craft-146",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "pickHelper",
+                  "args": "[work.trade, null]",
+                  "closeMenu": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "craft-propose",
+      "name": "New recipe",
+      "title": "New recipe · {part.trade.name}",
+      "vars": [],
+      "elements": [
+        {
+          "id": "craft-149",
+          "type": "text",
+          "label": "{part.draft.text}",
+          "style": "muted"
+        },
+        {
+          "id": "craft-150",
+          "type": "input",
+          "label": "Name",
+          "key": "name",
+          "inputKind": "text"
+        },
+        {
+          "id": "craft-151",
+          "type": "input",
+          "label": "Expected result",
+          "key": "result",
+          "inputKind": "text"
+        },
+        {
+          "id": "craft-152",
+          "type": "input",
+          "label": "Methods used",
+          "key": "steps",
+          "inputKind": "text"
+        },
+        {
+          "id": "craft-155",
+          "type": "button",
+          "label": "Propose to the DM",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "craft-153",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "propose",
+              "args": "input",
+              "closeMenu": true,
+              "when": "String(input.name || '').trim()"
+            },
+            {
+              "id": "craft-154",
+              "trigger": "tap",
+              "effect": "message",
+              "message": "Give it a name.",
+              "when": "!String(input.name || '').trim()"
+            }
+          ]
+        },
+        {
+          "id": "craft-156",
+          "type": "text",
+          "label": "The DM approves the recipe, or changes what it gives. The ingredients are only used when the work starts.",
+          "style": "muted"
+        }
+      ]
+    },
+    {
+      "id": "craft-recipe",
+      "name": "Recipe",
+      "title": "{recipe.name}",
+      "vars": [
+        {
+          "name": "recipe",
+          "desc": "The recipe"
+        }
+      ],
+      "elements": [
+        {
+          "id": "craft-157",
+          "type": "text",
+          "label": "{recipe.statusText}",
+          "style": "muted",
+          "when": "recipe.statusText"
+        },
+        {
+          "id": "craft-158",
+          "type": "field",
+          "label": "Result",
+          "path": "(recipe.qty > 1 ? recipe.qty + ' × ' : '') + (recipe.result || recipe.name)",
+          "display": "inline"
+        },
+        {
+          "id": "craft-159",
+          "type": "field",
+          "label": "Ingredients",
+          "path": "recipe.text",
+          "display": "inline"
+        },
+        {
+          "id": "craft-160",
+          "type": "field",
+          "label": "Methods",
+          "path": "recipe.steps",
+          "display": "inline"
+        },
+        {
+          "id": "craft-161",
+          "type": "field",
+          "label": "Difficulty",
+          "path": "recipe.calc && recipe.calc.difficulty",
+          "display": "inline"
+        },
+        {
+          "id": "craft-162",
+          "type": "field",
+          "label": "Failure rate",
+          "path": "recipe.calc && recipe.calc.rate + ' (' + recipe.calc.fail + ' %)'",
+          "display": "inline"
+        },
+        {
+          "id": "craft-163",
+          "type": "field",
+          "label": "Experience",
+          "path": "recipe.calc && '+' + recipe.calc.xp",
+          "display": "inline"
+        },
+        {
+          "id": "craft-164",
+          "type": "field",
+          "label": "Estimate",
+          "path": "recipe.calc && part.guess(recipe.calc)",
+          "display": "inline"
+        },
+        {
+          "id": "craft-165",
+          "type": "field",
+          "label": "Without dice",
+          "path": "recipe.usedText",
+          "display": "inline"
+        },
+        {
+          "id": "craft-167",
+          "type": "button",
+          "label": "Take out the recipe",
+          "when": "recipe.status !== 'ok'",
+          "actions": [
+            {
+              "id": "craft-166",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "craft",
+              "args": "[\"forget\", { name: recipe.name }]",
+              "closeMenu": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "craft-start",
+      "name": "Make",
+      "title": "Make {recipe.name}?",
+      "vars": [
+        {
+          "name": "recipe",
+          "desc": "The recipe"
+        }
+      ],
+      "elements": [
+        {
+          "id": "craft-168",
+          "type": "text",
+          "label": "Ingredients used at once: {recipe.text}",
+          "style": "muted"
+        },
+        {
+          "id": "craft-169",
+          "type": "field",
+          "label": "Place",
+          "path": "part.place",
+          "display": "inline"
+        },
+        {
+          "id": "craft-170",
+          "type": "field",
+          "label": "Difficulty",
+          "path": "recipe.calc.difficulty",
+          "display": "inline"
+        },
+        {
+          "id": "craft-171",
+          "type": "field",
+          "label": "Failure rate",
+          "path": "recipe.calc.rate + ' (' + recipe.calc.fail + ' %)'",
+          "display": "inline"
+        },
+        {
+          "id": "craft-172",
+          "type": "field",
+          "label": "Estimate",
+          "path": "part.guess(recipe.calc)",
+          "display": "inline"
+        },
+        {
+          "id": "craft-174",
+          "type": "button",
+          "label": "Start",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "craft-173",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "craft",
+              "args": "[\"start\", { name: recipe.name }]",
+              "closeMenu": true
+            }
+          ]
+        },
+        {
+          "id": "craft-175",
+          "type": "text",
+          "label": "This work can't be paused.",
+          "style": "muted",
+          "when": "!part.trade.pause"
+        },
+        {
+          "id": "craft-176",
+          "type": "text",
+          "label": "1 raw crystal per hour (you have {part.crystals}).",
+          "style": "muted",
+          "when": "part.trade.crystals"
+        }
+      ]
+    },
+    {
+      "id": "craft-repeat",
+      "name": "Make again",
+      "title": "Make {recipe.name} again?",
+      "vars": [
+        {
+          "name": "recipe",
+          "desc": "The recipe"
+        }
+      ],
+      "elements": [
+        {
+          "id": "craft-177",
+          "type": "text",
+          "label": "Without dice: {recipe.usedText}",
+          "style": "muted"
+        },
+        {
+          "id": "craft-179",
+          "type": "button",
+          "label": "Make again",
+          "style": "cta",
+          "actions": [
+            {
+              "id": "craft-178",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "craft",
+              "args": "[\"repeat\", { name: recipe.name }]",
+              "closeMenu": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "craft-catalyst",
+      "name": "Save a work",
+      "title": "Save {work.recipe}",
+      "vars": [
+        {
+          "name": "work",
+          "desc": "The work in progress"
+        }
+      ],
+      "elements": [
+        {
+          "id": "craft-180",
+          "type": "text",
+          "label": "{(work.catalysts.length ? '' : 'No ingredient of your bag fits. ') + work.needText}",
+          "style": "muted"
+        },
+        {
+          "id": "craft-183",
+          "type": "list",
+          "path": "work.catalysts",
+          "layout": "inline",
+          "empty": "",
+          "children": [
+            {
+              "id": "craft-182",
+              "type": "button",
+              "label": "{name} ({rarity}, difficulty +{difficulty}) · {qty}",
+              "actions": [
+                {
+                  "id": "craft-181",
+                  "trigger": "tap",
+                  "effect": "part",
+                  "fn": "craft",
+                  "args": "[\"catalyst\", { id: work.id, key: item.key }]",
+                  "closeMenu": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "craft-abandon",
+      "name": "Abandon",
+      "title": "Abandon {work.recipe}?",
+      "vars": [
+        {
+          "name": "work",
+          "desc": "The work in progress"
+        }
+      ],
+      "elements": [
+        {
+          "id": "craft-184",
+          "type": "text",
+          "label": "The ingredients used are lost.",
+          "style": "muted"
+        },
+        {
+          "id": "craft-186",
+          "type": "button",
+          "label": "Abandon",
+          "actions": [
+            {
+              "id": "craft-185",
+              "trigger": "tap",
+              "effect": "part",
+              "fn": "craft",
+              "args": "[\"abandon\", { id: work.id }]",
+              "closeMenu": true
+            }
+          ]
         }
       ]
     }
@@ -3575,7 +5810,7 @@
       "token": "YrcKzjLsjFZTSL-De75QLBZu",
       "name": "Test",
       "characterPath": "Jeu/Archives/Sessions du Masque/Joueurs/Dara.md",
-      "lastSeen": 1798016959690
+      "lastSeen": 1798017967663
     }
   },
   "session": {

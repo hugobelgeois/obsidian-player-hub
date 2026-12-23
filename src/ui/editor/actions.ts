@@ -108,6 +108,9 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
           }),
       );
   }
+  if (a.trigger !== "drag")
+    textField(ed, card, "Only when", "Optional: done only when this is true, read at the moment (e.g. !item.off, input.name: what the player filled). Several actions on the same trigger with different conditions: one or the other.", () => a.when, (v) => (a.when = v.trim() || undefined), "!item.off");
+  if (effect === "message") textField(ed, card, "Message", "Shown at the bottom of the screen; may hold {expressions}.", () => a.message, (v) => (a.message = v.trim() || undefined), "{item.name} is turned off.", true);
   if (effect === "link") textField(ed, card, "Link", "A note, an item… as [[link]]; may hold {expressions} (e.g. {item.ref}).", () => a.link, (v) => (a.link = v.trim() || undefined), "[[Note]]");
   if (effect === "action") {
     const names = Object.fromEntries([["", "Choose…"], ...ed.o.actions.map((n) => [n, n])]);
@@ -127,7 +130,8 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
   if (effect === "menu") {
     const menus = ed.o.menus ?? [];
     const names: Record<string, string> = { "": menus.length ? "Choose…" : "None yet (Settings → Menus)" };
-    for (const m of menus) if (m !== ed.o.menu) names[m.id] = m.name;
+    // (this menu too: opened again with other values, e.g. a list shown another way)
+    for (const m of menus) names[m.id] = m === ed.o.menu ? `${m.name} (this one)` : m.name;
     if (a.menu && !names[a.menu]) names[a.menu] = "(removed)";
     new Setting(card).setName("Menu").addDropdown((d) =>
       d
@@ -165,7 +169,7 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
           }),
       );
     textField(ed, card, "Function", "A name of what the part's setup script returns (ctx.part), e.g. select.", () => a.fn, (v) => (a.fn = v.trim() || undefined), "select");
-    if (ed.o.developer) textField(ed, card, "Arguments", "An expression; an array gives several arguments (item is the list entry, parent the outer one).", () => a.args, (v) => (a.args = v.trim() || undefined), "[parent, item]");
+    textField(ed, card, "Arguments", "What the function gets: a value (drag a field from the Data list), or several in [brackets], e.g. [item, input.qty] (item is the list entry, parent the outer one).", () => a.args, (v) => (a.args = v.trim() || undefined), "[parent, item]");
   }
   if (ed.o.developer)
     codeField(ed, card, "Script (optional)", "Runs after it, with the element's ctx plus ctx.event, ctx.trigger and ctx.targets (the shown or hidden nodes).", () => a.script, (v) => (a.script = v.trim() ? v : undefined), 4);
@@ -176,7 +180,7 @@ function drawAction(ed: LayoutEditor, box: HTMLElement, e: LayoutElement, a: Ele
 const VALUE_HINT = "Drag a field from the Data list, or type a value (\"text\" in quotes, numbers as they are).";
 
 /** An action's arguments, one per line: a name and its value (an expression), filled by dragging Data fields. */
-function paramRows(ed: LayoutEditor, card: HTMLElement, a: ElementAction, redraw: () => void) {
+export function paramRows(ed: LayoutEditor, card: HTMLElement, a: { params?: ActionParam[] }, redraw: () => void) {
   new Setting(card)
     .setName("Arguments")
     .setDesc(`What the action gets, by name. ${VALUE_HINT}`)

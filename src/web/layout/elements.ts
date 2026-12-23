@@ -5,7 +5,7 @@
  * Makes DOM only through `h` and `ui`.
  */
 import { evaluate, fill, show, shown, type Scope } from "../../layout/expr";
-import { formatCss, tableColumns, type LayoutElement } from "../../layout/model";
+import { actionArgs, formatCss, tableColumns, type LayoutElement } from "../../layout/model";
 import { unwrapLink } from "../../layout/links";
 import type { BaseCtx, Place } from "./render";
 
@@ -150,10 +150,75 @@ export const DRAWERS: Record<string, Drawer> = {
   },
 
   bar(r, { e, scope, value }) {
+    const { h } = r.base;
     const max = Number(evaluate(e.max, scope, r.onError));
     const n = Number(value);
-    const pct = max > 0 && Number.isFinite(n) ? Math.min(100, Math.max(0, (n / max) * 100)) : 0;
-    return r.base.h("div", { class: r.classes(e, scope, "ph-meter" + (max > 0 && n > max ? " full" : "")) }, r.base.h("div", { style: `width:${pct}%` }));
+    const pct = (x: number) => (max > 0 && Number.isFinite(x) ? Math.min(100, Math.max(0, (x / max) * 100)) : 0);
+    // Players change it: a statblock field (its Value or "Field written"), when "Only when" allows.
+    const set = e.editable && r.base.editable && (!e.editWhen?.trim() || shown(e.editWhen, scope, r.onError)) ? r.setter(e) : null;
+    const fill = h("div", { style: `width:${pct(n)}%` });
+    const meter = h("div", { class: r.classes(e, scope, "ph-meter" + (max > 0 && n > max ? " full" : "") + (set ? " ph-meter-edit" : "")) }, fill);
+    if (!set && !e.showValue) return meter;
+    const label = (x: number) => `${Number.isFinite(x) ? x : "—"}${max > 0 ? ` / ${max}` : ""}`;
+    const num = h("span", { class: "ph-bar-value" + (set ? " ph-editable" : ""), text: label(n) });
+    const node = h("div", { class: "ph-bar" }, meter, e.showValue ? num : null);
+    if (!set) return node;
+    const smallest = e.min?.trim() ? Number(evaluate(e.min, scope, r.onError)) : 0;
+    const lo = Number.isFinite(smallest) ? smallest : 0;
+    // Held and slid: the value follows the finger, written when it lets go.
+    let dragging: number | null = null;
+    const at = (ev: PointerEvent) => {
+      const box = (meter as HTMLElement).getBoundingClientRect();
+      // (slid: from 0 to the maximum; typed: down to Smallest)
+      return box.width > 0 ? Math.round(Math.min(1, Math.max(0, (ev.clientX - box.left) / box.width)) * max) : n;
+    };
+    const show = (x: number) => {
+      (fill as HTMLElement).style.width = `${pct(x)}%`;
+      num.textContent = label(x);
+    };
+    meter.addEventListener("pointerdown", (ev: Event) => {
+      const p = ev as PointerEvent;
+      if (!(max > 0)) return;
+      p.preventDefault();
+      (meter as HTMLElement).setPointerCapture?.(p.pointerId);
+      dragging = at(p);
+      show(dragging);
+    });
+    meter.addEventListener("pointermove", (ev: Event) => {
+      if (dragging === null) return;
+      dragging = at(ev as PointerEvent);
+      show(dragging);
+    });
+    const release = () => {
+      if (dragging === null) return;
+      const v = dragging;
+      dragging = null;
+      if (v !== n) void set(v);
+    };
+    meter.addEventListener("pointerup", release);
+    meter.addEventListener("pointercancel", () => ((dragging = null), show(n)));
+    // The number tapped: typed instead.
+    num.addEventListener("click", () => {
+      const input = h("input", { type: "number", inputmode: "numeric", class: "ph-bar-input", value: String(Number.isFinite(n) ? n : "") }) as HTMLInputElement;
+      let gone = false;
+      const done = (keep: boolean) => {
+        if (gone) return;
+        gone = true;
+        const v = Number(input.value);
+        node.replaceChildren(meter, num);
+        if (keep && input.value.trim() !== "" && Number.isFinite(v) && v !== n) void set(Math.round(Math.max(lo, v)));
+      };
+      input.addEventListener("keydown", (ev: Event) => {
+        const k = (ev as KeyboardEvent).key;
+        if (k === "Enter") done(true);
+        else if (k === "Escape") done(false);
+      });
+      input.addEventListener("blur", () => done(true));
+      node.replaceChildren(meter, input);
+      input.focus?.();
+      input.select?.();
+    });
+    return node;
   },
 
   image(r, { e, scope, value }) {
@@ -176,6 +241,18 @@ export const DRAWERS: Record<string, Drawer> = {
     if (e.piece && !e.html) return;
     const node = r.base.h("div", { class: r.classes(e, scope, e.hideStatblocks ? "ph-note ph-no-statblock" : "ph-note") });
     r.base.ui.text(node, e.piece ? e.html : undefined);
+    return node;
+  },
+
+  /** What an action gives as a page ({ html, css }: a note drawn by Obsidian); nothing when it gives none. */
+  async page(r, { e, scope }) {
+    const name = e.action?.trim();
+    if (!name) return;
+    const args = actionArgs({ params: e.params }, (x) => evaluate(x, scope, r.onError)) ?? {};
+    const got = (await Promise.resolve(r.base.get(name, args)).catch((err: Error) => (r.onError(err), null))) as { html?: unknown; css?: unknown } | null;
+    if (!got || typeof got.html !== "string" || !got.html) return;
+    const node = r.base.h("div", { class: r.classes(e, scope, "ph-page") });
+    r.base.ui.text(node, got.html, typeof got.css === "string" ? got.css : undefined);
     return node;
   },
 
